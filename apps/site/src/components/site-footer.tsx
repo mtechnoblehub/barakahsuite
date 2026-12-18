@@ -74,7 +74,7 @@ export function SiteFooter() {
               </li>
               <li>
                 <span className="footer-label">{t('phone')}</span>
-                <a href="tel:+2348063890629">+234 806 389 0629</a>
+                <a href="tel:+2347040906022">+234 704 090 6022</a>
               </li>
               <li>
                 <span className="footer-label">{t('office')}</span>

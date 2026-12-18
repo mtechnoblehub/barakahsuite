@@ -28,9 +28,9 @@ describe('the console sections', () => {
       'customers',
       'sales-crm',
       'implementations',
+      'staff-performance',
       'permissions',
       'monitoring',
-      'staff-performance',
       'audit',
       'settings',
     ]);
@@ -57,9 +57,9 @@ describe('the console sections', () => {
       'customers',
       'sales-crm',
       'implementations',
+      'staff-performance',
       'permissions',
       'monitoring',
-      'staff-performance',
       'audit',
       'settings',
     ]);

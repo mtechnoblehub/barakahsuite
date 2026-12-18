@@ -19,6 +19,7 @@ import {
   useToast,
 } from '@barakah/ui';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { VendorPlans } from '@/components/vendor-plans';
 import { act, ApiError, get } from '@/lib/api';
 
 type PlanTier = 'free' | 'starter' | 'growth' | 'enterprise' | 'foundation';
@@ -625,6 +626,8 @@ export default function AdminPlansPage() {
           </div>
         </form>
       </Modal>
+
+      <VendorPlans />
 
       <Modal
         open={Boolean(historyOf)}
