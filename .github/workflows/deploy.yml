@@ -1,16 +1,27 @@
 name: Deploy
-# Builds the five images, pushes them to GitHub's container registry, then releases them on the Lightsail server.
-# Run it from the Actions tab (Deploy > Run workflow). Settings it needs: docs/deploy-aws.md, step 6.
+# Every push to main that passes CI is released to the production server (docs/deploy-aws.md):
+#   1. builds the five images and pushes them to the private image store (ECR) in the AWS account,
+#   2. copies the server's files (compose, Caddy, scripts) and runs scripts/deploy.sh on the server.
+# AWS is reached with a short-lived sign-in (OIDC): the role barakah-suite-github-deploy trusts only this repository's
+# main branch, and may only push to the barakah-suite/* image repositories. Run it by hand from the Actions tab too.
 on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 concurrency: { group: deploy-production, cancel-in-progress: false }
 permissions:
   contents: read
-  packages: write # push the images; the server pulls them with this run's short-lived token
+  id-token: write # the short-lived sign-in to AWS
 env:
+  AWS_REGION: eu-central-1
   DOMAIN: ${{ vars.DOMAIN }}
+  # the commit CI passed, not whatever main is by the time this starts
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 jobs:
   images:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
@@ -18,22 +29,21 @@ jobs:
         app: [api, web, site, admin, partners]
     steps:
       - uses: actions/checkout@v4
-      - name: The image's name
-        id: name
-        run: echo "prefix=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/barakah" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+        with: { ref: '${{ env.SHA }}' }
+      - uses: aws-actions/configure-aws-credentials@v4
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
       - uses: docker/build-push-action@v6
         with:
           context: .
           file: infra/docker/${{ matrix.app }}.Dockerfile
           platforms: linux/amd64 # the server is x86: the virus scanner has no ARM image
           push: true
-          tags: ${{ steps.name.outputs.prefix }}/${{ matrix.app }}:${{ github.sha }}
+          tags: ${{ steps.ecr.outputs.registry }}/barakah-suite/${{ matrix.app }}:${{ env.SHA }}
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
           # the web apps' public addresses are baked in at build time; the API image ignores these
@@ -47,9 +57,15 @@ jobs:
   release:
     needs: images
     runs-on: ubuntu-latest
-    environment: production
     steps:
       - uses: actions/checkout@v4
+        with: { ref: '${{ env.SHA }}' }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
       - name: Trust only the server's own key
         env:
           SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
@@ -64,7 +80,11 @@ jobs:
             "ubuntu@${{ secrets.SERVER_HOST }}:/opt/barakah/"
       - name: Release
         env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
         run: |
-          printf '%s' "$TOKEN" | ssh "ubuntu@${{ secrets.SERVER_HOST }}" \
-            "docker login ghcr.io -u ${{ github.actor }} --password-stdin >/dev/null && /opt/barakah/scripts/deploy.sh ${{ github.sha }}"
+          set -euo pipefail
+          server="ubuntu@${{ secrets.SERVER_HOST }}"
+          ssh "$server" "sed -i 's#^IMAGE_PREFIX=.*#IMAGE_PREFIX=$REGISTRY/barakah-suite#' /opt/barakah/.env"
+          # a 12-hour sign-in to the image store, handed to the server for this release only
+          aws ecr get-login-password | ssh "$server" "docker login --username AWS --password-stdin $REGISTRY >/dev/null"
+          ssh "$server" "/opt/barakah/scripts/deploy.sh $SHA"
