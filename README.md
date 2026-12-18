@@ -1,7 +1,6 @@
 # Barakah Suite
 
 Multi-tenant business and Islamic finance platform for Nigerian small and medium businesses.
-                                                                                                                                                                                  |
 
 ## What you can run today
 
