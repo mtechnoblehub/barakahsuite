@@ -1,0 +1,169 @@
+# Barakah Suite
+
+Multi-tenant business and Islamic finance platform for Nigerian small and medium businesses.
+Client: MTECH Noble Hub International Ltd. See [docs/](docs/) for the PRD and TRD.
+
+## Project status
+
+| Milestone                      | Status                                                                                                                                                                                                   |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M1 Discovery and documentation | Accepted. See `docs/`                                                                                                                                                                                    |
+| M2 UI/UX design                | Accepted. See `design/`                                                                                                                                                                                  |
+| M3 Core platform               | Built and tested locally across S1 to S7; S8 (staging on AWS) and live Paystack verification require deployment keys. [docs/M3_Build_Plan.md](docs/M3_Build_Plan.md). Decisions: [docs/adr/](docs/adr/). |
+| M4 ERP & Operations            | Implemented (Inventory, HR/Leave, Payroll, CRM, Fixed Assets, Projects, Workflows, Attachments, Reports).                                                                                                |
+| M5 Ecosystem, Islamic & Admin  | Implemented across M5-S1 to M5-S5, PRD Module 13 (Halal Finance), Module 14 (Investments), and all 15 Admin Console sections. [docs/M5_Build_Plan.md](docs/M5_Build_Plan.md).                            |
+
+## What you can run today
+
+### 1. The design prototype (M2)
+
+Open `design/prototype.html` in a browser. It links to the four journeys and all 82 screens. It is plain HTML, so no install is needed.
+
+To serve it over HTTP, for example to open it on a phone on the same network:
+
+```bash
+cd design
+python3 -m http.server 8000
+# then open http://localhost:8000/prototype.html
+```
+
+The design system (tokens and components) is at `design/index.html`. All data on screen is sample data and nothing is saved.
+
+Design checks (need Google Chrome on macOS and Python 3):
+
+```bash
+python3 design/tools/check.py      # layout at 390px width and broken links
+python3 design/tools/a11y.py       # WCAG 2.1 A and AA scan of every screen
+python3 design/tools/contrast.py   # colour contrast ratios
+python3 design/tools/gen/build.py auth business_core accounting operations islamic admin states   # rebuild screens/
+```
+
+`design/screens/` is generated from `design/tools/gen/`. To change a screen, edit the generator and rebuild.
+
+### 2. The platform (API, web app, public site)
+
+Requirements: Node 24 (`nvm use`), pnpm 9 (`corepack enable`), Docker Desktop running.
+
+**First time only**
+
+```bash
+pnpm install
+cp .env.example .env                  # development settings; no real secrets in it
+pnpm db:up                            # Postgres on :5440 and Redis on :6390 (creates the database roles)
+pnpm build                            # the shared packages are used from their built output
+pnpm --filter @barakah/api migrate    # create the tables
+pnpm --filter @barakah/api seed:plans # the plans. Example prices, development only
+pnpm --filter @barakah/api seed:demo  # optional: a demo business with three logins and sample books
+```
+
+After pulling new code, run `pnpm install`, `pnpm build` and `pnpm --filter @barakah/api migrate` again.
+
+**Every time** (one terminal each)
+
+```bash
+pnpm db:up                            # if Docker was restarted
+pnpm --filter @barakah/api dev        # API         http://localhost:3000   (check /health/ready)
+pnpm --filter @barakah/api worker     # background jobs: notifications and e-mail (needed for notifications to appear)
+pnpm --filter @barakah/web dev        # business app http://localhost:3001
+pnpm --filter @barakah/site dev       # public site  http://localhost:3002   (its pricing page needs the API)
+pnpm --filter @barakah/admin dev      # admin console http://localhost:3003  (staff only; see "Staff sign-in" below)
+```
+
+**Demo logins** (after `seed:demo`; development only, and it refuses to run on anything but this machine). Everyone's password is `Harmattan-wind-2026`. Sign in at http://localhost:3001/login.
+
+| Person     | E-mail                       | Can                                                                  |
+| ---------- | ---------------------------- | -------------------------------------------------------------------- |
+| Owner      | `owner@demo.example.ng`      | Everything in the business, including users and roles                |
+| Accountant | `accountant@demo.example.ng` | Work with the books and approve payments; cannot manage users        |
+| Read-only  | `readonly@demo.example.ng`   | Look at everything allowed to them; cannot create or change anything |
+
+The demo business, Demo Traders Ltd, has customers and suppliers, six invoices (paid, part-paid, overdue, awaiting payment and a draft), a till sale and a supplier bill. Run `seed:demo` again and it changes nothing. To start over, erase the local database (see "Other commands") and repeat the first-time steps.
+
+**Staff sign-in (the admin console).** Staff are not people who sign up: the first account comes from a command, run by whoever holds the platform database credentials. It prints a password and an authenticator secret **once**. Add the secret to an authenticator app, then sign in at http://localhost:3003.
+
+```bash
+pnpm --filter @barakah/api platform:create-staff --email you@company.com --name "Your Name"
+# add --reset to issue a new password and secret for an existing account; --role support|kyc_reviewer|finance for other roles
+```
+
+It needs `DATABASE_PLATFORM_URL` and `PLATFORM_JWT_SECRET` in `.env` (both are in `.env.example`). Staff sign-in always asks for a code from the app. Business logins do not work here, and staff logins do not work in the business app. All 15 admin console sections are built under `apps/admin`.
+
+**Or make your own:** open http://localhost:3001/signup, create a business, then confirm your e-mail. E-mail is not sent in development: the API prints it in its terminal, so copy the link from there. After logging in you have a 14-day trial of the default plan. Paying for a plan uses a stand-in payment page (`/dev/fake-pay`) that exists only in development.
+
+| What             | Where                                                            |
+| ---------------- | ---------------------------------------------------------------- |
+| Business app     | http://localhost:3001                                            |
+| Public site      | http://localhost:3002                                            |
+| Admin console    | http://localhost:3003                                            |
+| API              | http://localhost:3000                                            |
+| Postgres / Redis | `localhost:5440` / `localhost:6390` (`infra/docker/compose.yml`) |
+
+Ports 5440 and 6390 are used so they do not clash with other local projects. Change them in `infra/docker/compose.yml` and `.env` if needed.
+
+**Tests**
+
+```bash
+pnpm test                             # unit, tenant-isolation and API tests (they use their own barakah_test database)
+pnpm --filter @barakah/web exec playwright install chromium   # first time only
+pnpm --filter @barakah/web e2e        # browser tests: real API, real database (barakah_e2e), real browser, the site too
+SHOTS=1 pnpm --filter @barakah/web e2e   # also saves screenshots to apps/web/e2e/.tmp/shots
+pnpm typecheck                        # TypeScript, all packages
+pnpm format                           # Prettier (CI runs format:check)
+```
+
+The browser tests start their own servers on ports 3100 to 3102, so you can leave your development servers running. They never touch your development data.
+
+**Other commands** # stop Postgres and Redis (data is kept)
+
+```bash
+pnpm db:down
+docker compose -f infra/docker/compose.yml down -v   # stop AND erase the local database, then repeat "First time only"
+```
+
+**If something does not start**
+
+| Symptom                                                       | Fix                                                                                                        |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `ECONNREFUSED ... 5440` or `/health/ready` answers 503        | Docker is not running, or `pnpm db:up` was not run. Then run `pnpm --filter @barakah/api migrate`          |
+| `relation "..." does not exist`                               | Migrations are behind: `pnpm --filter @barakah/api migrate`                                                |
+| `Cannot find module '@barakah/contracts'` or a missing export | `pnpm build` (the shared packages must be built)                                                           |
+| Sign-in works but pages show "Something went wrong"           | The API is not running, or is on another port than `NEXT_PUBLIC_API_URL` (default `http://localhost:3000`) |
+| No confirmation e-mail                                        | Read the API terminal; development only logs e-mail                                                        |
+| Notifications never appear                                    | Start the worker                                                                                           |
+
+### 3. The production images and a deployment rehearsal
+
+Needs Docker. This builds the same images that production runs and proves the deployment order (database roles, migrations, plans, services) on a clean database. It does not need AWS.
+
+```bash
+docker build -f infra/docker/api.Dockerfile  -t barakah-api:local .
+docker build -f infra/docker/web.Dockerfile  -t barakah-web:local  --build-arg NEXT_PUBLIC_API_URL=http://localhost:4000 --build-arg NEXT_PUBLIC_APP_URL=http://localhost:4001 --build-arg NEXT_PUBLIC_SITE_URL=http://localhost:4002 .
+docker build -f infra/docker/site.Dockerfile -t barakah-site:local --build-arg NEXT_PUBLIC_API_URL=http://localhost:4000 --build-arg NEXT_PUBLIC_APP_URL=http://localhost:4001 --build-arg NEXT_PUBLIC_SITE_URL=http://localhost:4002 .
+infra/scripts/rehearse.sh             # ends with REHEARSAL PASSED
+```
+
+Production runs on one AWS Lightsail server (everything in Docker Compose, HTTPS by Caddy, about US$24 a month): see [docs/deploy-aws.md](docs/deploy-aws.md).
+
+## Layout
+
+```
+apps/api        API: identity, access control, ledger, billing, accounting, reports, banking
+apps/web        The business web app (Next.js): sign-up and log-in, dashboard, accounting, banking, settings
+apps/site       The public site (Next.js): home, features, pricing, contact and demo
+apps/admin      The admin console (Next.js): staff sign-in and the console frame (the working screens are M5)
+packages/contracts   Shared schemas, permissions, Money and the invoice arithmetic
+packages/ui     The M2 design system as a React component library
+design/         M2 design system, prototype and design notes
+docs/           PRD, TRD, M1 sign-off pack, brand assets, ADRs, runbooks
+infra/          Docker (local and the production images), the production server (infra/server) and the rehearsal script
+private/        Internal commercial documents, git-ignored
+```
+
+The structure follows TRD section 4 (`apps/web`, `apps/admin`, `apps/site`, `packages/ui`, and others).
+
+## Rules CI enforces
+
+- Every table with a `tenant_id` has forced row-level security and a `tenant_isolation` policy (`apps/api/test/rls.test.ts`). A new table without them fails the build.
+- Money is integer minor units (`Money` in `@barakah/contracts`), never floating point.
+- Formatting, types and tests must pass before merge (`.github/workflows/ci.yml`).
+- Git hooks (Husky, installed by `pnpm install`) catch the common ones before CI does: `pre-commit` formats the files you are committing, and `pre-push` runs `pnpm check` (format and types). Run `pnpm check` yourself any time. The full tests stay in CI.
