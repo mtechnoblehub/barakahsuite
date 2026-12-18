@@ -49,6 +49,13 @@ const base = z.object({
   PAYMENT_PROVIDER: z.enum(['paystack', 'fake']).default('fake'),
   PAYSTACK_SECRET_KEY: z.string().min(8).optional(),
   PAYSTACK_BASE_URL: z.string().url().default('https://api.paystack.co'),
+  // The Paystack subaccount (ACCT_...) that the platform's own takings settle into: plan subscriptions and vendor
+  // plans. Unset, they stay in the main Paystack balance. Invoice payments always go to each business's own subaccount.
+  PAYSTACK_PLATFORM_SUBACCOUNT: z
+    .string()
+    .trim()
+    .regex(/^ACCT_[A-Za-z0-9]+$/, 'must be a Paystack subaccount code, such as ACCT_xxxxxxxx')
+    .optional(),
   DEFAULT_TRIAL_PLAN: z.string().default('growth-standard'),
   TRIAL_DAYS: z.coerce.number().int().min(0).max(90).default(14),
   DEFAULT_GRACE_DAYS: z.coerce.number().int().min(0).max(60).default(7),

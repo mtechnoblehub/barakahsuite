@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Releases one version: ./scripts/deploy.sh <tag>    (the tag is the commit the images were built from)
-# Run by .github/workflows/deploy.yml after it pushes the images; run it by hand with an older tag to roll back.
+# Run by .github/workflows/deploy.yml after it pushes the images.
 # Migrations only move forward: rolling back to a version older than the database works only while the change is additive.
 set -euo pipefail
 cd "$(dirname "$0")/.."

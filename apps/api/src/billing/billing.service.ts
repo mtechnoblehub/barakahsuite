@@ -462,6 +462,7 @@ export class BillingService {
         email: raised.email,
         callbackUrl: `${this.env.APP_BASE_URL}/billing/callback`,
         metadata: { tenantId: a.tenantId, invoice: raised.number },
+        subaccount: this.env.PAYSTACK_PLATFORM_SUBACCOUNT,
       });
       await this.db.forTenant(a.tenantId, (tx) =>
         tx.query(`UPDATE billing_invoices SET authorization_url=$2 WHERE id=$1`, [

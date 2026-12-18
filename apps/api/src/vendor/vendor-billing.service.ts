@@ -145,6 +145,7 @@ export class VendorBillingService implements OnModuleInit, OnApplicationBootstra
         email: started.email,
         callbackUrl: `${this.env.APP_BASE_URL}/vendor`,
         metadata: { kind: 'vendor_subscription', tier },
+        subaccount: this.env.PAYSTACK_PLATFORM_SUBACCOUNT,
       });
       return { authorizationUrl: r.authorizationUrl, reference };
     } catch (e) {

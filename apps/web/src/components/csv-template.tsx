@@ -57,7 +57,7 @@ export const TEMPLATES = {
       { title: 'Name', required: true },
       { title: 'Contact person' },
       { title: 'Phone' },
-      { title: 'Email' },
+      { title: 'Email', note: '(leave blank if they have none)' },
       { title: 'Address' },
       { title: 'Tax ID' },
       { title: 'Payment terms', note: '(days)' },
@@ -72,6 +72,7 @@ export const TEMPLATES = {
         '',
         '30',
       ],
+      ['Mama Nkechi Provisions', '', '0812 555 0101', '', 'Shop 4, Oja Oba, Ilorin', '', '14'],
     ],
   }),
   crmContacts: {

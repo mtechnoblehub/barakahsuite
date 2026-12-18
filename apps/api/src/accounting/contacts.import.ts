@@ -41,6 +41,18 @@ const ALIASES: Record<Field, string[]> = {
 };
 const norm = (h: string) => h.toLowerCase().replace(/[^a-z0-9]/g, '');
 
+// What spreadsheets put in a cell that has nothing to say: "N/A", "nil", "-", "no email" and the like. These
+// fields are optional, so such a cell counts as empty rather than as a bad e-mail address or phone number.
+const FILLER =
+  /^(?:n\s*\/?\s*a|nil+|none|null|nan|not\s+(?:available|applicable|provided)|no(?:\s+(?:e-?mail|phone|number|address|tin))?|[-–—_.?x]+)$/i;
+const OPTIONAL_TEXT: ReadonlySet<Field> = new Set([
+  'contactPerson',
+  'email',
+  'phone',
+  'address',
+  'taxId',
+]);
+
 export interface ImportRow {
   line: number;
 
@@ -85,7 +97,10 @@ export function readContactsCsv(text: string): { rows: ImportRow[]; ignoredColum
   const seenName = new Set<string>();
   const rows = body.map((cells, i): ImportRow => {
     const line = i + 2;
-    const get = (f: Field) => (col[f] >= 0 ? (cells[col[f]] ?? '').trim() : '');
+    const get = (f: Field) => {
+      const v = col[f] >= 0 ? (cells[col[f]] ?? '').trim() : '';
+      return OPTIONAL_TEXT.has(f) && FILLER.test(v) ? '' : v;
+    };
     const raw = {
       name: get('name'),
       contactPerson: get('contactPerson') || undefined,

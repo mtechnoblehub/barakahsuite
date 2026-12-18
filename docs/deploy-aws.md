@@ -2,7 +2,8 @@
 
 The whole platform runs on one AWS Lightsail server: the API (with the background jobs), the four web apps, Postgres,
 Redis, the ClamAV virus scanner, and Caddy in front for HTTPS. Uploaded documents and nightly database backups go to S3.
-The files are in [infra/server](../infra/server); releases go out from GitHub Actions ([deploy.yml](../.github/workflows/deploy.yml)).
+The files are in [infra/server](../infra/server). Every push to `main` that passes CI is released by
+[deploy.yml](../.github/workflows/deploy.yml), the same way RoamHalal is deployed.
 
 | Address                | App                   |
 | ---------------------- | --------------------- |
@@ -82,23 +83,27 @@ On the server, in `/opt/barakah`, create `.env` from [env.example](../infra/serv
 every two-step sign-in set up so far unreadable, and new JWT secrets sign everyone out. Copy the Paystack and ZeptoMail
 keys as well. The database passwords can be new: make each one with `openssl rand -hex 24`.
 
-## 6. GitHub
+## 6. GitHub and the image store
 
-1. Make a key that is used only for deploying: `ssh-keygen -t ed25519 -f barakah-deploy -N ''`. Add `barakah-deploy.pub`
-   to `/home/ubuntu/.ssh/authorized_keys` on the server.
-2. **Settings > Environments > New environment** `production`. Add these secrets:
-   - `SERVER_HOST`: the static IP
-   - `SERVER_SSH_KEY`: the contents of `barakah-deploy` (the private half)
-   - `SERVER_KNOWN_HOSTS`: the output of `ssh-keyscan -t ed25519 STATIC_IP`
-3. **Settings > Secrets and variables > Actions > Variables**: add `DOMAIN` (for example `barakahsuite.com`, with no
-   `https://`).
-4. Set `IMAGE_PREFIX` in the server's `.env` to `ghcr.io/<repository owner in lower case>/barakah`.
+The Deploy workflow builds the images on GitHub, pushes them to a private image store (ECR) in the AWS account, and
+releases them on the server over SSH. It signs in to AWS without stored keys (OIDC): the IAM role
+`barakah-suite-github-deploy` trusts only `main` of this repository and may only push to the `barakah-suite/*` image
+repositories in ECR (eu-central-1), which each keep their newest 10 images.
+
+In the repository, **Settings > Secrets and variables > Actions** (write access is enough):
+
+- Variables: `DOMAIN` (`barakahsuite.com`, no `https://`) and `AWS_DEPLOY_ROLE_ARN` (the role's ARN)
+- Secrets: `SERVER_HOST` (the static IP), `SERVER_SSH_KEY` (a private key used only for deploying, whose public half is
+  in the server's `/home/ubuntu/.ssh/authorized_keys`) and `SERVER_KNOWN_HOSTS` (`ssh-keyscan -t ed25519 STATIC_IP`)
+
+`api.env` is not in GitHub: it is copied to the server by hand (step 5), and that copy is the one in use.
 
 ## 7. First release, and moving the data across
 
 Do this when hardly anyone is using the platform. Tell users beforehand.
 
-1. **Actions > Deploy > Run workflow.** This builds the images and starts everything on an empty database. Open
+1. **Actions > Deploy > Run workflow** (or merge to `main`). This builds the images and starts everything on an
+   empty database. Open
    `https://api.DOMAIN/health/ready` to check it answers.
 2. **Stop writes on the old host.** Suspend its API service, so nothing changes after the copy.
 3. **Copy the database.** In the old host's database settings, allow the static IP to connect. Then on the server run:
@@ -135,9 +140,11 @@ docker compose restart web            # restart one service
 free -h && docker stats --no-stream   # memory, overall and per service
 ```
 
-- **Release:** Actions > Deploy > Run workflow.
-- **Roll back:** `./scripts/deploy.sh <an earlier commit's full SHA>`. Images from the past week are kept on the server.
-  Migrations only go forward, so this works only while the newer database changes are additive.
+- **Release:** merge to `main`. CI runs, and when it passes the Deploy workflow releases that commit. A push that fails
+  CI is not released.
+- **Roll back:** revert the change on `main`, or on the server run `./scripts/deploy.sh <an earlier commit's full SHA>`
+  (images from the past week are still there). Migrations only go forward, so this works only while the newer database
+  changes are additive.
 - **Back up now:** `./scripts/backup.sh`
 - **Restore a backup:** copy it into `backups/` (from S3 if needed), then run `./scripts/restore.sh backups/<file>.dump`.
 - **Losing the server:** create a new one (steps 2 and 4, or from a snapshot), move the static IP to it, put back `.env`
