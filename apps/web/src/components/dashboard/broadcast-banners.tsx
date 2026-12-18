@@ -104,9 +104,7 @@ export function BroadcastBanners() {
                 >
                   {t('announcement')}
                 </span>
-                <strong style={{ fontSize: '0.9375rem', color: 'var(--ink)' }}>
-                  {item.title}
-                </strong>
+                <strong style={{ fontSize: '0.9375rem', color: 'var(--ink)' }}>{item.title}</strong>
                 <span className="muted small">{showDate(item.createdAt.slice(0, 10))}</span>
               </div>
               {item.body && (

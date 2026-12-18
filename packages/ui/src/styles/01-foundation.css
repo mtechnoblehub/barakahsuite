@@ -656,9 +656,10 @@ a.link {
   color: #fff;
   background-color: var(--barakah-green);
   background-image:
-    var(--brand-pattern-on-dark),
-    linear-gradient(135deg, #137c59 0%, #107050 60%, #0a5239 100%);
-  background-size: 72px 68px, auto;
+    var(--brand-pattern-on-dark), linear-gradient(135deg, #137c59 0%, #107050 60%, #0a5239 100%);
+  background-size:
+    72px 68px,
+    auto;
   box-shadow: 0 16px 36px -14px rgba(16, 112, 80, 0.32);
 }
 .hero-card h1 {
@@ -772,14 +773,24 @@ a.link {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(90deg, var(--beige) 0%, rgba(245, 242, 232, 0.88) 50%, rgba(245, 242, 232, 0.5) 100%);
+  background: linear-gradient(
+    90deg,
+    var(--beige) 0%,
+    rgba(245, 242, 232, 0.88) 50%,
+    rgba(245, 242, 232, 0.5) 100%
+  );
 }
 :root[data-theme='dark'] .hero-admin {
   background-color: var(--surface-subtle);
   background-image: var(--brand-pattern-on-dark);
 }
 :root[data-theme='dark'] .hero-admin::before {
-  background: linear-gradient(90deg, #0a1f3c 0%, rgba(10, 31, 60, 0.88) 50%, rgba(10, 31, 60, 0.5) 100%);
+  background: linear-gradient(
+    90deg,
+    #0a1f3c 0%,
+    rgba(10, 31, 60, 0.88) 50%,
+    rgba(10, 31, 60, 0.5) 100%
+  );
 }
 .hero-admin h1 {
   font-weight: 700;

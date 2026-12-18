@@ -40,7 +40,8 @@ export function DashboardHero({
     cash !== null && cash !== undefined && previousCash !== null && previousCash !== undefined
       ? change(BigInt(cash), BigInt(previousCash))
       : null;
-  const mood = !delta || delta.direction === 'flat' ? 'neutral' : delta.direction === 'up' ? 'good' : 'bad';
+  const mood =
+    !delta || delta.direction === 'flat' ? 'neutral' : delta.direction === 'up' ? 'good' : 'bad';
 
   return (
     <section className="dash-hero" aria-labelledby="dash-hero-title">
