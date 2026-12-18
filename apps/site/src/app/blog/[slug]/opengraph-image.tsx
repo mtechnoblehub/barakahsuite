@@ -26,8 +26,8 @@ export default async function BlogArticleOgImage({
     (
       <div
         style={{
-          backgroundColor: '#f4f7f5',
-          color: '#163e2d',
+          backgroundColor: '#f5f2e8',
+          color: '#0a1f3c',
           display: 'flex',
           flexDirection: 'column',
           height: '100%',
@@ -39,7 +39,7 @@ export default async function BlogArticleOgImage({
       >
         <div
           style={{
-            backgroundColor: '#1f6b45',
+            backgroundColor: '#107050',
             bottom: 0,
             left: 0,
             position: 'absolute',
@@ -55,15 +55,15 @@ export default async function BlogArticleOgImage({
               src={`data:image/png;base64,${logo.toString('base64')}`}
               width={54}
             />
-            <span style={{ color: '#1f6b45', fontSize: 22, fontWeight: 700, letterSpacing: 2 }}>
+            <span style={{ color: '#107050', fontSize: 22, fontWeight: 700, letterSpacing: 2 }}>
               BARAKAH SUITE JOURNAL
             </span>
           </div>
           <div
             style={{
-              backgroundColor: '#e4f0e9',
+              backgroundColor: '#e7f4ef',
               borderRadius: 999,
-              color: '#1f6b45',
+              color: '#107050',
               fontSize: 20,
               fontWeight: 700,
               padding: '10px 22px',
@@ -90,20 +90,20 @@ export default async function BlogArticleOgImage({
           >
             {title.slice(0, 115)}
           </div>
-          <div style={{ backgroundColor: '#d8a82e', height: 6, width: 96 }} />
+          <div style={{ backgroundColor: '#d4af37', height: 6, width: 96 }} />
         </div>
 
         <div
           style={{
             alignItems: 'center',
-            color: '#52675b',
+            color: '#414042',
             display: 'flex',
             fontSize: 24,
             justifyContent: 'space-between',
           }}
         >
           <span>{meta}</span>
-          <span style={{ color: '#1f6b45', fontWeight: 700 }}>barakahsuite.com/blog</span>
+          <span style={{ color: '#107050', fontWeight: 700 }}>barakahsuite.com/blog</span>
         </div>
       </div>
     ),

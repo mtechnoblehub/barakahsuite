@@ -54,7 +54,12 @@ export default function PartnerHubLayout({ children }: { children: ReactNode }) 
     <div className={`shell${open ? ' open' : ''}`}>
       <aside className="sidebar admin" aria-label={t('navigation')}>
         <div className="brand brand-stacked">
-          <img className="brand-logo" src="/brand/logo-white.png" alt="Barakah Suite" />
+          <img className="brand-logo brand-logo-light" src="/brand/logo.png" alt="Barakah Suite" />
+          <img
+            className="brand-logo brand-logo-dark"
+            src="/brand/logo-white.png"
+            alt="Barakah Suite"
+          />
           <PartnerBadge />
         </div>
 

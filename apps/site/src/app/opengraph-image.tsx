@@ -15,8 +15,8 @@ export default async function OpenGraphImage() {
       <div
         style={{
           alignItems: 'center',
-          backgroundColor: '#f4f7f5',
-          color: '#163e2d',
+          backgroundColor: '#f5f2e8',
+          color: '#0a1f3c',
           display: 'flex',
           height: '100%',
           padding: '72px 76px',
@@ -26,7 +26,7 @@ export default async function OpenGraphImage() {
       >
         <div
           style={{
-            backgroundColor: '#1f6b45',
+            backgroundColor: '#107050',
             bottom: 0,
             left: 0,
             position: 'absolute',
@@ -44,7 +44,7 @@ export default async function OpenGraphImage() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             <div
               style={{
-                color: '#1f6b45',
+                color: '#107050',
                 fontSize: 22,
                 fontWeight: 700,
                 letterSpacing: 2,
@@ -64,10 +64,10 @@ export default async function OpenGraphImage() {
               <span>Run your business.</span>
               <span>Build financial credibility.</span>
             </div>
-            <div style={{ color: '#52675b', fontSize: 23, lineHeight: 1.4 }}>
+            <div style={{ color: '#414042', fontSize: 23, lineHeight: 1.4 }}>
               Accounting, stock, staff and zakah for Nigerian small businesses.
             </div>
-            <div style={{ backgroundColor: '#d8a82e', height: 5, marginTop: 4, width: 88 }} />
+            <div style={{ backgroundColor: '#d4af37', height: 5, marginTop: 4, width: 88 }} />
           </div>
         </div>
       </div>

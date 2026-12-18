@@ -122,11 +122,11 @@
   margin-block-start: var(--s-4);
 }
 
-/* the four money figures */
+/* the money figures under the hero (sales, profit, owed to you) */
 .kpis {
   display: grid;
   gap: var(--s-4);
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
 }
 @media (max-width: 560px) {
   .kpis {
@@ -166,8 +166,10 @@
   gap: var(--s-2);
 }
 .kpi-label {
-  font-size: var(--text-sm);
-  font-weight: 500;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--muted);
 }
 .kpi-icon {
@@ -183,12 +185,19 @@
   color: var(--accent-text);
 }
 .kpi-icon--gold {
-  background: var(--yellow-100);
-  color: var(--yellow-600);
+  background: var(--gold-100);
+  color: var(--gold-700);
 }
 .kpi-icon--blue {
+  background: var(--navy-100);
+  color: var(--barakah-blue);
+}
+:root[data-theme='dark'] .kpi-icon--blue {
   background: var(--info-bg);
   color: var(--info-text);
+}
+:root[data-theme='dark'] .kpi-icon--gold {
+  color: var(--warning-text);
 }
 .kpi-icon--slate {
   background: var(--surface-subtle);
@@ -197,10 +206,11 @@
 .kpi-value {
   min-block-size: 1.3em;
   font-size: clamp(1.25rem, 0.95rem + 0.9vw, 1.65rem);
-  font-weight: 650;
+  font-weight: 700;
   line-height: 1.2;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.025em;
   color: var(--ink);
+  font-variant-numeric: tabular-nums;
   transition: opacity var(--dur) var(--ease);
 }
 .kpi-value.is-negative {
@@ -306,8 +316,9 @@
 
 /* cash chart */
 .cash-chart {
-  --flow-in: #257d51;
-  --flow-out: #b29214;
+  /* Barakah Green for money in, a deeper Barakah Gold for money out (3:1 on white) */
+  --flow-in: #107050;
+  --flow-out: #b38f21;
   display: grid;
   /* the plot takes the card's width; it must never set it */
   grid-template-columns: minmax(0, 1fr);
@@ -315,8 +326,8 @@
   min-inline-size: 0;
 }
 :root[data-theme='dark'] .cash-chart {
-  --flow-in: #3d9c6a;
-  --flow-out: #b8961c;
+  --flow-in: #4fd1a5;
+  --flow-out: #e1c35c;
 }
 .cash-chart-legend {
   display: flex;
@@ -442,11 +453,12 @@
   min-inline-size: 22px;
   padding: 0 7px;
   border-radius: var(--r-pill);
-  background: var(--surface-subtle);
-  color: var(--ink-soft);
+  background: var(--gold-100);
+  border: 1px solid var(--warning-border);
+  color: var(--warning-text);
   font-size: var(--text-xs);
   font-weight: 700;
-  line-height: 22px;
+  line-height: 20px;
   text-align: center;
 }
 .dash-attn-list {
@@ -642,4 +654,178 @@
 /* in the narrower main column, numbers and dates stay on one line */
 .recent-table td:first-child {
   white-space: nowrap;
+}
+
+/* ================= Dashboard hero (v1.2) =================
+ * Verdict first: greeting, then the cash figure in large type, then the day's actions.
+ * A warm beige panel with the faint B-capsule pattern, in the spirit of the public site.
+ */
+.dash-hero {
+  position: relative;
+  display: grid;
+  gap: var(--s-5);
+  padding: var(--s-6);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  background-color: var(--beige);
+  background-image: var(--brand-pattern-light);
+  background-size: 72px 68px;
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.dash-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--beige) 0%, rgba(245, 242, 232, 0.9) 45%, rgba(245, 242, 232, 0.4) 100%);
+}
+:root[data-theme='dark'] .dash-hero {
+  background-color: var(--surface-subtle);
+  background-image: var(--brand-pattern-on-dark);
+}
+:root[data-theme='dark'] .dash-hero::before {
+  background: linear-gradient(90deg, #0a1f3c 0%, rgba(10, 31, 60, 0.9) 45%, rgba(10, 31, 60, 0.45) 100%);
+}
+.dash-hero > * {
+  position: relative;
+}
+.dash-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-4);
+}
+.dash-hero-intro h1 {
+  font-size: var(--text-2xl);
+  font-weight: 700;
+  letter-spacing: -0.028em;
+  color: var(--ink);
+}
+.dash-hero-sub {
+  margin-block-start: var(--s-1);
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+}
+.dash-hero-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.dash-hero-controls .period-picker {
+  background: var(--white);
+}
+.dash-hero-figure {
+  display: grid;
+  justify-items: start;
+  gap: var(--s-1);
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--r-md);
+}
+.dash-hero-figure:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+}
+.dash-hero-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--gold-700);
+}
+:root[data-theme='dark'] .dash-hero-label {
+  color: var(--gold-400);
+}
+.dash-hero-amount {
+  min-block-size: 1.15em;
+  min-inline-size: 8ch;
+  font-size: clamp(2.1rem, 1.4rem + 2.6vw, 3.25rem);
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.dash-hero-amount.is-negative {
+  color: var(--danger-text);
+}
+.dash-hero-amount .kpi-skeleton {
+  inline-size: 12ch;
+  block-size: 0.9em;
+  background: rgba(10, 31, 60, 0.07);
+}
+.dash-hero-figure:hover .dash-hero-amount {
+  color: var(--barakah-green);
+}
+:root[data-theme='dark'] .dash-hero-figure:hover .dash-hero-amount {
+  color: var(--accent-text);
+}
+.dash-hero-delta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.35rem;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.dash-hero-delta strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.dash-hero-delta--good strong,
+.dash-hero-delta--good .ico {
+  color: var(--success-text);
+}
+.dash-hero-delta--bad strong,
+.dash-hero-delta--bad .ico {
+  color: var(--danger-text);
+}
+.dash-hero-actions {
+  padding-block-start: var(--s-4);
+  border-block-start: 1px solid var(--border);
+}
+.dash-hero-actions .quick-action {
+  background: var(--white);
+  color: var(--ink);
+  box-shadow: none;
+}
+.dash-hero-actions .quick-action .ico {
+  color: var(--barakah-green);
+}
+:root[data-theme='dark'] .dash-hero-actions .quick-action .ico {
+  color: var(--accent-text);
+}
+.dash-hero-actions .quick-action:hover {
+  border-color: var(--barakah-green);
+  background: var(--white);
+}
+@media (max-width: 560px) {
+  .dash-hero {
+    padding: var(--s-5) var(--s-4);
+    gap: var(--s-4);
+  }
+  .dash-hero-controls {
+    inline-size: 100%;
+  }
+  .dash-hero-controls .btn {
+    flex: 1;
+  }
+  .dash-hero-actions .quick-actions {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin-inline: calc(var(--s-4) * -1);
+    padding-inline: var(--s-4);
+  }
+  .dash-hero-actions .quick-action {
+    flex: none;
+  }
 }

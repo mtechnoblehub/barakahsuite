@@ -30,7 +30,7 @@ export async function generateMetadata(): Promise<Metadata> {
     },
   };
 }
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#231f20' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#0a1f3c' };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const nonce = (await headers()).get('x-nonce') ?? undefined;

@@ -25,7 +25,7 @@ export async function generateMetadata(): Promise<Metadata> {
     },
   };
 }
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#1f6b45' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#107050' };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   // the page's script policy allows only scripts carrying this request's nonce, so the theme script needs it too
