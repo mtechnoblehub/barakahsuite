@@ -1,0 +1,158 @@
+# Production: the whole platform on one AWS Lightsail server (4 GB, x86). Runbook: docs/deploy-aws.md
+#
+# Two settings files sit next to this one on the server, both private to it and never committed:
+#   .env      the domain, the release tag and the database passwords (examples: env.example)
+#   api.env   the API's own secrets and provider keys (example: api.env.example)
+#
+# Memory is the constraint: ClamAV alone holds about 1.3 GB of virus signatures. Every service has a ceiling so one that
+# runs away is restarted on its own instead of starving the rest, and the server has 4 GB of swap (scripts/setup.sh).
+name: barakah
+
+x-app: &app
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: 10m, max-file: '3' } }
+
+x-db-urls: &db-urls
+  DATABASE_MIGRATOR_URL: postgres://barakah_migrator:${DB_MIGRATOR_PASSWORD:?}@postgres:5432/barakah
+  DATABASE_APP_URL: postgres://barakah_app:${DB_APP_PASSWORD:?}@postgres:5432/barakah
+  DATABASE_WORKER_URL: postgres://barakah_worker:${DB_WORKER_PASSWORD:?}@postgres:5432/barakah
+  DATABASE_PLATFORM_URL: postgres://barakah_platform:${DB_PLATFORM_PASSWORD:?}@postgres:5432/barakah
+
+services:
+  # ---- the front door: HTTPS certificates (Let's Encrypt, renewed automatically) and routing by address
+  caddy:
+    <<: *app
+    image: caddy:2
+    ports: ['80:80', '443:443', '443:443/udp']
+    environment:
+      DOMAIN: ${DOMAIN:?}
+      ACME_EMAIL: ${ACME_EMAIL:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    mem_limit: 128m
+
+  postgres:
+    <<: *app
+    image: postgres:17
+    environment:
+      POSTGRES_USER: barakah_admin # the administrator; the application never uses it (scripts/deploy.sh bootstraps the roles)
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?}
+      POSTGRES_DB: barakah
+    command:
+      [
+        'postgres',
+        '-c',
+        'shared_buffers=256MB',
+        '-c',
+        'effective_cache_size=768MB',
+        '-c',
+        'work_mem=8MB',
+        '-c',
+        'maintenance_work_mem=64MB',
+        '-c',
+        'max_connections=100',
+      ]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backups:/backups
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U barakah_admin -d barakah']
+      interval: 5s
+      retries: 30
+    mem_limit: 768m
+
+  redis:
+    <<: *app
+    image: redis:7
+    # rate-limit counters must never be evicted; append-only so they survive a restart
+    command: ['redis-server', '--maxmemory-policy', 'noeviction', '--appendonly', 'yes']
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      retries: 30
+    mem_limit: 192m
+
+  # ---- virus scanning for uploaded documents (SEC-04). Only on x86: the image has no ARM build.
+  clamav:
+    <<: *app
+    image: clamav/clamav:stable
+    environment:
+      # Reload new signatures in place rather than loading a second copy beside the first, which would double its memory.
+      # Scanning pauses for the few seconds a reload takes; on a 4 GB server that is the price.
+      CLAMD_CONF_ConcurrentDatabaseReload: 'no'
+    volumes:
+      - clamav-db:/var/lib/clamav
+    mem_limit: 1800m
+
+  # ---- the API. It also runs the background jobs (e-mail, notifications, subscription renewals), which saves the memory of
+  # a separate worker. Applies new database migrations before it starts serving.
+  api:
+    <<: *app
+    image: ${IMAGE_PREFIX:?}/api:${TAG:?}
+    command: ['node', 'dist/start.js']
+    env_file: ./api.env
+    environment:
+      <<: *db-urls
+      NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=640
+      PORT: '3000'
+      JOBS_ENABLED: 'true'
+      REDIS_URL: redis://redis:6379
+      TRUST_PROXY_HOPS: '1' # Caddy is the one hop in front
+      MALWARE_SCANNER: clamav
+      CLAMAV_HOST: clamav
+      CLAMAV_PORT: '3310'
+      API_BASE_URL: https://api.${DOMAIN}
+      APP_BASE_URL: https://app.${DOMAIN}
+      SITE_BASE_URL: https://${DOMAIN}
+      ADMIN_BASE_URL: https://admin.${DOMAIN}
+      PARTNER_BASE_URL: https://partners.${DOMAIN}
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 120s
+      retries: 4
+    mem_limit: 900m
+
+  # ---- the four web apps. Their public addresses are baked in when the image is built (.github/workflows/deploy.yml).
+  web:
+    <<: *app
+    image: ${IMAGE_PREFIX:?}/web:${TAG:?}
+    environment: { NODE_OPTIONS: --max-old-space-size=256 }
+    mem_limit: 384m
+  site:
+    <<: *app
+    image: ${IMAGE_PREFIX:?}/site:${TAG:?}
+    environment: { NODE_OPTIONS: --max-old-space-size=256 }
+    mem_limit: 384m
+  admin:
+    <<: *app
+    image: ${IMAGE_PREFIX:?}/admin:${TAG:?}
+    environment: { NODE_OPTIONS: --max-old-space-size=192 }
+    mem_limit: 320m
+  partners:
+    <<: *app
+    image: ${IMAGE_PREFIX:?}/partners:${TAG:?}
+    environment: { NODE_OPTIONS: --max-old-space-size=192 }
+    mem_limit: 320m
+
+volumes:
+  pgdata:
+  redis-data:
+  clamav-db:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,676 @@
+{
+  "meta": {
+    "title": "Cibiyar Abokan Hulɗa ta Barakah",
+    "description": "Haɗa kasuwanci. Samar da ƙima. Mu girma tare — Cibiyar Abokan Hulɗa ta Barakah Suite.",
+    "skip": "Tsallaka zuwa abin da ke ciki"
+  },
+  "common": {
+    "partnerHub": "Cibiyar Abokan Hulɗa",
+    "loading": "Ana lodawa",
+    "language": "Harshe"
+  },
+  "aside": {
+    "eyebrow": "Shirin Abokan Hulɗa na Barakah",
+    "quote": "Haɗa kasuwanci. <b>Samar da ƙima.</b> Mu girma tare.",
+    "subcopy": "Gabatar da kasuwancin Najeriya ga Barakah Suite ka sami kwamishan a kan kowace biyan kuɗin rajista da suka ci gaba da yi.",
+    "links": "Mahaɗan turawa da lambobin QR naka",
+    "commission": "Kwamishan a kan biyan kuɗin rajista da aka tabbatar",
+    "grow": "Ɗaga matakinka da hanyar sadarwar abokan hulɗarka",
+    "legal": "© 2026 Barakah Suite"
+  },
+  "hub": {
+    "loading": "Ana lodawa Cibiyar Abokan Hulɗa",
+    "navigation": "Menu na Cibiyar Abokan Hulɗa",
+    "workspace": "Wurin aiki",
+    "nav": {
+      "dashboard": "Allon bayani",
+      "onboarding": "Shirya asusu",
+      "pipeline": "Masu yiwuwar zama abokan ciniki",
+      "referrals": "Kasuwancin da ka turo",
+      "network": "Abokan hulɗar da ka turo",
+      "commissions": "Kwamishan da biyan kuɗi",
+      "support": "Saƙonni da taimako"
+    },
+    "categoryTier": "{category} · Matakin {tier}",
+    "closeMenu": "Rufe menu",
+    "openMenu": "Buɗe menu",
+    "youAreHere": "Kana nan",
+    "partnerHub": "Cibiyar Abokan Hulɗa",
+    "activePartner": "Abokin hulɗa mai aiki",
+    "setupStage": "Shiryawa: {stage}",
+    "certified": "An tabbatar",
+    "signOut": "Fita"
+  },
+  "labels": {
+    "stage": {
+      "applied": "An nema",
+      "kyc_review": "Ana duba shaidar KYC",
+      "agreement_pending": "Ana jiran yarjejeniya",
+      "training_pending": "Ana jiran horo",
+      "active": "Mai aiki",
+      "rejected": "An ƙi"
+    },
+    "category": {
+      "referral": "Mai turo",
+      "strategic": "Mai dabaru",
+      "channel": "Hanyar kasuwanci"
+    },
+    "tier": {
+      "registered": "Mai rajista",
+      "bronze": "Tagulla",
+      "silver": "Azurfa",
+      "gold": "Zinari",
+      "platinum": "Platinum",
+      "elite": "Fitacce"
+    },
+    "lifecycle": {
+      "active": "Mai aiki",
+      "underperforming": "Ƙarancin aiki",
+      "inactive_30d": "Babu aiki tsawon kwana 30",
+      "dormant_60d": "Ya yi shiru tsawon kwana 60",
+      "suspended": "An dakatar",
+      "terminated": "An kawo ƙarshe"
+    },
+    "ticket": {
+      "general": "Gabaɗaya",
+      "commission": "Kwamishan",
+      "payout": "Biyan kuɗi",
+      "kyc": "KYC",
+      "attribution": "Danganta turawa",
+      "technical": "Fasaha"
+    }
+  },
+  "login": {
+    "title": "Barka da dawowa, abokin hulɗa",
+    "sub": "Shiga don ganin turawarka, kwamishan ɗinka da biyan kuɗinka.",
+    "email": "Adireshin imel",
+    "password": "Kalmar sirri",
+    "signIn": "Shiga",
+    "newHere": "Sabon shiga Shirin Abokan Hulɗa? <link>Nemi zama abokin hulɗa</link>",
+    "forgot": "Ka manta kalmar sirri? Rubuta zuwa <mail>support@barakahsuite.com</mail>.",
+    "legal": "© 2026 Barakah Suite"
+  },
+  "errors": {
+    "SERVER": "Wani abu ya ɓaci a ɓangarenmu. Da fatan za a sake gwadawa.",
+    "NETWORK_ERROR": "Ba mu iya isa ga Barakah Suite ba. Duba haɗinka ka sake gwadawa.",
+    "HTTP_400": "Ba a iya kammala buƙatar ba.",
+    "INVALID_CREDENTIALS": "Imel ko kalmar sirri ba daidai ba ne.",
+    "ACCOUNT_LOCKED": "An yi ƙoƙarin shiga da bai yi nasara ba sau da yawa. Sake gwadawa bayan minti 15.",
+    "PARTNER_SUSPENDED": "An dakatar da asusunka na abokin hulɗa. Da fatan za a tuntuɓi Taimakon Abokan Hulɗa.",
+    "UNAUTHENTICATED": "Zaman shigarka ya ƙare. Da fatan za a sake shiga.",
+    "RATE_LIMITED": "Buƙatu sun yi yawa. Jira ɗan lokaci ka sake gwadawa.",
+    "HTTP_429": "Buƙatu sun yi yawa. Jira ɗan lokaci ka sake gwadawa.",
+    "WEAK_PASSWORD": "Zaɓi kalmar sirri mai ƙarfi (aƙalla haruffa 10 masu harafi da lamba).",
+    "CONFLICT": "Akwai buƙatar zama abokin hulɗa da wannan adireshin imel tuni.",
+    "INVALID_REFERRAL_CODE": "Wannan lambar ɗaukar abokin hulɗa ba ta aiki ko ba a same ta ba.",
+    "KYC_REQUIRED": "Dole a amince da KYC da shirya asusunka na abokin hulɗa kafin ka nemi cire kuɗi.",
+    "BANK_REQUIRED": "Ƙara bayanan asusun bankinka na karɓar kuɗi a KYC da Bayanai kafin ka nemi cire kuɗi.",
+    "INSUFFICIENT_BALANCE": "Adadin cire kuɗin ya fi ragowar kwamishan ɗinka da aka amince da shi.",
+    "INVALID_AMOUNT": "Shigar da adadi daidai.",
+    "PARTNER_HUB_UNAVAILABLE": "Ba a kunna Cibiyar Abokan Hulɗa a wannan sabar ba."
+  },
+  "apply": {
+    "title": "Zama abokin hulɗa na Barakah",
+    "sub": "Nema cikin minti biyu. Sannan ka tabbatar da shaidarka, ka amince da Littafin Jagoran Abokan Hulɗa, ka kuma yi ɗan gajeren horo, sai mahaɗan turawarka su fara aiki.",
+    "invited": "An gayyace ka da lamba <c>{code}</c>",
+    "howPartner": "Yadda za ka yi haɗin gwiwa",
+    "categories": {
+      "referral": {
+        "label": "Mai turo",
+        "description": "Ga mutanen da ke turo kasuwanci."
+      },
+      "strategic": {
+        "label": "Mai dabaru",
+        "description": "Ga masu tasiri da muryoyin al'umma."
+      },
+      "channel": {
+        "label": "Hanyar kasuwanci",
+        "description": "Ga kamfanoni, kamar kamfanonin akanta."
+      }
+    },
+    "fullName": "Cikakken suna",
+    "companyName": "Sunan kamfani",
+    "organisation": "Ƙungiya ko ofis",
+    "optional": "Ba dole ba ne.",
+    "email": "Adireshin imel",
+    "phone": "Waya",
+    "phoneHint": "Misali +234 803 000 0000",
+    "state": "Jiha",
+    "city": "Birni ko gari",
+    "password": "Kalmar sirri",
+    "passwordHint": "Aƙalla haruffa 10, da harafi da lamba.",
+    "invitedBy": "Wani abokin hulɗa ne ya gayyace ka?",
+    "invitedByHint": "Ba dole ba ne. Shigar da lambar abokin hulɗarsa.",
+    "submit": "Nema ka ci gaba",
+    "haveAccount": "Kai abokin hulɗa ne tuni? <link>Shiga</link>",
+    "legal": "© 2026 Barakah Suite",
+    "errors": {
+      "name": "Shigar da cikakken sunanka.",
+      "org": "Shigar da sunan kamfaninka.",
+      "email": "Shigar da adireshin imel da kake amfani da shi."
+    }
+  },
+  "network": {
+    "title": "Abokan hulɗar da ka turo",
+    "sub": "Mutanen da suka shiga shirin ta mahaɗin abokin hulɗarka. Kana samun kuɗi idan kasuwancin da suka kawo suka biya, ba don rajista kaɗai ba.",
+    "invite": "Gayyaci abokin hulɗa",
+    "recruited": "Abokan hulɗar da ka ɗauka",
+    "activeCount": "{count, number} masu aiki",
+    "businesses": "Kasuwancin da suka kawo masu biya",
+    "earned": "Abin da ka samu daga gare su",
+    "emptyTitle": "Babu abokan hulɗa tukuna",
+    "getLink": "Sami mahaɗin abokin hulɗarka",
+    "emptyText": "Ka san wani da zai iya gabatar da kasuwanci ga Barakah Suite? Aika masa mahaɗin abokin hulɗarka. Idan kasuwancin da ya kawo suka biya, kai ma kana samu.",
+    "caption": "Abokan hulɗar da ka ɗauka",
+    "partner": "Abokin hulɗa",
+    "status": "Matsayi",
+    "payingBusinesses": "Kasuwanci masu biya",
+    "youEarned": "Abin da ka samu",
+    "recruitLine": "{category} · Matakin {tier} · ya shiga {date}",
+    "active": "Mai aiki",
+    "settingUp": "Ana shiryawa"
+  },
+  "support": {
+    "title": "Saƙonni da taimako",
+    "sub": "Labarai daga Barakah game da asusunka da kwamishan ɗinka, da tambayoyinka ga ƙungiyar abokan hulɗa.",
+    "askHelp": "Nemi taimako",
+    "sent": "An aika. Ƙungiyar abokan hulɗa za ta amsa a nan.",
+    "messagesTitle": "Saƙonni daga Barakah",
+    "newCount": "{count, number} sababbi",
+    "noMessages": "Babu saƙonni tukuna",
+    "noMessagesText": "Sabbin bayanai game da asusunka, kwamishan ɗinka da sabuntawa suna zuwa nan.",
+    "newPrefix": "Sabo:",
+    "markRead": "Yi alamar an karanta",
+    "questionsTitle": "Tambayoyinka",
+    "noQuestions": "Babu tambayoyi tukuna",
+    "noQuestionsText": "Ka makale a wani abu? Tambayi ƙungiyar abokan hulɗa, amsar za ta bayyana a nan.",
+    "ticketLine": "{topic} · an aika {date}",
+    "team": "Ƙungiyar abokan hulɗa ta Barakah",
+    "modalTitle": "Tambayi ƙungiyar abokan hulɗa",
+    "about": "Game da",
+    "subject": "Take",
+    "subjectError": "Ba shi ɗan gajeren take.",
+    "question": "Tambayarka",
+    "questionHint": "Haɗa sunaye, adadi da kwanaki inda za su taimaka.",
+    "questionError": "Da fatan ka ƙara bayani kaɗan (aƙalla haruffa 10).",
+    "cancel": "Soke",
+    "send": "Aika",
+    "kinds": {
+      "renewal": "Sabuntawa",
+      "commission": "Kwamishan",
+      "payout": "Biyan kuɗi",
+      "kyc": "Asusunka",
+      "training": "Horo",
+      "campaign": "Labarai",
+      "release": "Sabon abu"
+    },
+    "topics": {
+      "general": "Wani abu dabam",
+      "commission": "Kwamishan ɗina",
+      "payout": "Cire kuɗi ko biya",
+      "kyc": "Asusuna ko tantance shaidata",
+      "attribution": "Kasuwancin da ba a danganta mini ba",
+      "technical": "Wani abu ba ya aiki"
+    },
+    "statuses": {
+      "open": "Yana jiran mu",
+      "in_progress": "Muna kai",
+      "resolved": "An amsa",
+      "closed": "An rufe"
+    }
+  },
+  "commissions": {
+    "title": "Kwamishan da biyan kuɗi",
+    "sub": "Abin da ka samu, abin da za ka iya cirewa, da abin da aka biya zuwa bankinka.",
+    "withdraw": "Cire kuɗi",
+    "blocked": {
+      "setup": "Za ka iya cire kuɗi da zarar an shirya asusunka na abokin hulɗa kuma aka amince da shi.",
+      "finishSetup": "Kammala shiryawa",
+      "bank": "Fara da ƙara asusun bankin da za a biya ka a ciki.",
+      "addBank": "Ƙara bayanan banki",
+      "nothing": "Babu abin da za a iya cirewa tukuna. Kuɗin da aka samu suna samuwa bayan bitar kowane wata."
+    },
+    "amountError": "Shigar da adadin da za ka cire.",
+    "amountTooMuch": "Za ka iya cire har {amount}.",
+    "requested": "An nemi {amount}. Za mu sanar da kai idan an biya.",
+    "stats": {
+      "pending": "Yana jiran daidaitawa",
+      "pendingHint": "Ana bita sau ɗaya a wata",
+      "available": "Abin da za a iya cirewa",
+      "availableHint": "Naka ne ka cire yanzu",
+      "reserved": "Yana kan hanyar zuwa bankinka",
+      "reservedHint": "An nema, ba a biya ba tukuna",
+      "paid": "An biya ka",
+      "paidHint": "{amount} aka samu gabaɗaya"
+    },
+    "withdrawals": "Cire kuɗinka",
+    "noWithdrawals": "Babu cire kuɗi tukuna",
+    "noWithdrawalsText": "Idan ka cire kuɗi, kowace buƙata tana bayyana a nan har kuɗin su isa bankinka.",
+    "cols": {
+      "requested": "An nema",
+      "amount": "Adadi",
+      "status": "Matsayi",
+      "bankRef": "Lambar banki",
+      "date": "Kwanan wata",
+      "what": "Me",
+      "from": "Daga"
+    },
+    "paidOn": "An biya {date}",
+    "movements": "Kowane motsin kuɗinka",
+    "movementsSub": "Rubutu na dindindin: ba a taɓa gyara ko cire wani abu a nan.",
+    "nothingYet": "Babu komai tukuna",
+    "nothingYetText": "Duk lokacin da kasuwancin da ka turo ya biya, ana rubuta abin da ka samu daga gare shi a nan.",
+    "level1": "Kasuwancin da ka turo",
+    "level2": "Ta wani abokin hulɗa da ka ɗauka",
+    "modalTitle": "Cire kwamishan ɗinka",
+    "availableNow": "Abin da ake da shi yanzu: <b>{amount}</b>",
+    "withdrawAll": "Cire duka",
+    "note": "Bayani",
+    "optional": "Ba dole ba ne.",
+    "paidTo": "Za a biya zuwa asusun {bank} mai ƙarewa da {last4} ({name}). Ana ware adadin nan take, kuma a biya da zarar ƙungiyar kuɗinmu ta amince.",
+    "cancel": "Soke",
+    "requestWithdrawal": "Nemi cire kuɗi",
+    "entries": {
+      "accrual": "An samu",
+      "bonus": "Kyauta",
+      "reversal": "An dawo da shi (mayar da kuɗi)",
+      "settlement": "An share shi don cirewa",
+      "reservation": "An ware shi don biyanka",
+      "release": "An mayar da shi cikin abin da ake da shi",
+      "payout": "An biya zuwa bankinka"
+    }
+  },
+  "referrals": {
+    "qrAlt": "Lambar QR ta {url}",
+    "saveQr": "Ajiye lambar QR",
+    "yourCode": "Lambarka",
+    "copyLink": "Kwafi mahaɗi",
+    "whatsapp": "Raba ta WhatsApp",
+    "copyCode": "Kwafi lambar kawai",
+    "linkCopied": "An kwafi mahaɗin. Liƙa shi duk inda kake so.",
+    "codeCopied": "An kwafi lambar. Liƙa ta duk inda kake so.",
+    "copyFailedLink": "Kwafi bai yi aiki a nan ba. Mahaɗinka shi ne: {text}",
+    "copyFailedCode": "Kwafi bai yi aiki a nan ba. Lambarka ita ce: {text}",
+    "disputeSent": "An aika. Ƙungiyarmu za ta duba ta amsa a nan.",
+    "title": "Kasuwancin da ka turo",
+    "sub": "Raba mahaɗanka. Kasuwanci da abokan hulɗar da suka shiga ta cikinsu ana danganta su gare ka.",
+    "notCredited": "Ba a danganta mini wani kasuwanci ba",
+    "lockedTitle": "Mahaɗanka suna fara aiki bayan shiryawa",
+    "finishSetup": "Kammala shiryawa",
+    "lockedText": "Da zarar an tabbatar da shaidarka, aka amince da Littafin Jagoran Abokan Hulɗa, aka kuma kammala ɗan gajeren horo, mahaɗanka da lambobin QR naka za su bayyana a nan.",
+    "business": {
+      "title": "Gayyaci kasuwanci",
+      "lead": "Ga kasuwancin da za su yi rajista a Barakah Suite. Kana samun kuɗi a kan abin da suka biya.",
+      "message": "Gudanar da kasuwancinka a Barakah Suite: lissafi, kaya, ma'aikata da zakka a wuri ɗaya. Fara gwajinka kyauta a nan:"
+    },
+    "partner": {
+      "title": "Gayyaci abokin hulɗa",
+      "lead": "Ga mutanen da su ma suke so su turo kasuwanci. Kana samun kuɗi a kan kasuwancin da suka kawo.",
+      "message": "Ka zo mu zama abokan hulɗa na Barakah Suite, ka sami kuɗi ta gabatar da kasuwanci. Nema a nan:"
+    },
+    "credited": "Kasuwancin da aka danganta gare ka",
+    "noneYet": "Babu tukuna",
+    "noneYetText": "Idan wani kasuwanci ya yi rajista da mahaɗinka ko lambarka, zai bayyana a nan tare da tsarinsa da ranar sabuntawarsa.",
+    "cols": {
+      "business": "Kasuwanci",
+      "plan": "Tsari",
+      "status": "Matsayi",
+      "joined": "Ya shiga",
+      "renews": "Sabuntawa",
+      "sent": "An aika",
+      "answer": "Amsarmu"
+    },
+    "freeTrial": "Gwaji kyauta",
+    "requests": "Buƙatunka na danganta turawa",
+    "notAnswered": "Ba a amsa ba tukuna",
+    "modalTitle": "Ba a danganta maka wani kasuwanci ba",
+    "modalText": "Idan wani kasuwanci da ka gabatar ya yi rajista ba tare da lambarka ba, gaya mana. Turawa ta farko mai inganci ita ce ake ƙirgawa, kuma ƙungiyarmu tana duba kowace buƙata.",
+    "businessRef": "Sunan kasuwancin ko adireshin imel ɗinsa",
+    "whatHappened": "Me ya faru",
+    "whatHappenedHint": "Misali: yaushe ka haɗu da su, da yaushe ka aika mahaɗinka.",
+    "reasonShort": "Da fatan ka ƙara rubutu kaɗan (aƙalla haruffa 10).",
+    "cancel": "Soke",
+    "sendTeam": "Aika zuwa ƙungiyarmu"
+  },
+  "pipeline": {
+    "title": "Masu yiwuwar zama abokan ciniki",
+    "sub": "Kowane kasuwancin da kake magana da shi, daga tuntuɓa ta farko zuwa abokin ciniki mai biya.",
+    "addLead": "Ƙara mai yiwuwar zama abokin ciniki",
+    "addLeadShort": "Ƙara",
+    "addFirst": "Ƙara na farko",
+    "overdueBy": "Ya wuce lokaci da {count, plural, one {kwana #} other {kwana #}}",
+    "today": "Yau",
+    "tomorrow": "Gobe",
+    "updated": "An sabunta {name}",
+    "added": "An ƙara {name} cikin jerinka",
+    "moved": "{name}: {stage}",
+    "removed": "An cire {name}",
+    "overdueAlert": "<b>{count, plural, one {Bibiya # ta wuce lokaci} other {Bibiya # sun wuce lokaci}}.</b> Suna a saman jerin.",
+    "filterLabel": "Nuna masu yiwuwa a wani mataki",
+    "all": "Duka",
+    "emptyTitle": "Babu masu yiwuwa tukuna",
+    "emptyText": "Rubuta kowane kasuwancin da kake magana da shi, tare da abu na gaba da za a yi da lokacinsa. Bibiyar da ta wuce lokaci tana tashi sama, don kada a manta da kowa.",
+    "caption": "Masu yiwuwarka",
+    "cols": {
+      "business": "Kasuwanci",
+      "stage": "Mataki",
+      "next": "Mataki na gaba",
+      "actions": "Ayyuka"
+    },
+    "nothingPlanned": "Babu abin da aka tsara",
+    "edit": "Gyara bayanai",
+    "moveTo": "Matsar zuwa {stage}",
+    "moveOn": "Ci gaba",
+    "markLost": "Yi alamar an rasa",
+    "delete": "Goge",
+    "editTitle": "Gyara {name}",
+    "fields": {
+      "business": "Sunan kasuwanci",
+      "contact": "Wanda za a tuntuɓa",
+      "phone": "Waya",
+      "phoneHint": "Ba dole ba ne. Misali +234 803 000 0000",
+      "email": "Imel",
+      "nextPlaceholder": "Tsara nunin samfuri",
+      "byWhen": "Kafin yaushe",
+      "notes": "Bayanai"
+    },
+    "optional": "Ba dole ba ne.",
+    "cancel": "Soke",
+    "save": "Ajiye canje-canje",
+    "deleteTitle": "A goge {name}?",
+    "thisLead": "wannan mai yiwuwa",
+    "deleteText": "Za a cire mai yiwuwar da bayanansa daga jerinka. Ba za a iya mayar da wannan ba. Idan kawai sun yanke shawarar ba za su ci gaba ba, yi alamar an rasa su maimakon haka.",
+    "keep": "Bar shi",
+    "stages": {
+      "prospect": {
+        "label": "Sabon mai yiwuwa",
+        "hint": "Ba a tuntuɓe shi ba tukuna"
+      },
+      "contacted": {
+        "label": "An tuntuɓa",
+        "hint": "Ka yi magana da su"
+      },
+      "demo": {
+        "label": "An tsara nunin samfuri",
+        "hint": "Ana nuna musu Barakah Suite"
+      },
+      "registered": {
+        "label": "Ya yi rajista",
+        "hint": "An buɗe asusu, ba a shirya ba"
+      },
+      "onboarded": {
+        "label": "An shirya",
+        "hint": "Yana amfani, bai fara biya ba"
+      },
+      "paying": {
+        "label": "Yana biya",
+        "hint": "Yana biyan tsari: kana samun kuɗi"
+      },
+      "lost": {
+        "label": "An rasa",
+        "hint": "Ya yanke shawarar ba zai ci gaba ba"
+      }
+    }
+  },
+  "dashboard": {
+    "welcome": "Barka da dawowa, {name}",
+    "sub": "Yadda turawarka da kwamishan ɗinka ke tafiya a yau.",
+    "shareLink": "Raba mahaɗinka",
+    "withdraw": "Cire {amount}",
+    "setupTitle": "Kammala shiryawa don fara samun kuɗi",
+    "setupText": "Mahaɗan turawarka suna fara aiki da zarar an kammala waɗannan matakan. An kammala {done, number} cikin {total, number}.",
+    "continueSetup": "Ci gaba da shiryawa",
+    "steps": {
+      "kyc_review": "Tabbatar da shaidarka da bankinka",
+      "agreement_pending": "Amince da Littafin Jagoran Abokan Hulɗa",
+      "training_pending": "Kammala ɗan gajeren horo"
+    },
+    "stepDone": " (an gama)",
+    "stepNext": " (na gaba)",
+    "stepTodo": " (ba a yi ba)",
+    "announcements": "Sanarwa da faɗakarwa",
+    "viewAll": "Duba duka saƙonni",
+    "stats": {
+      "referred": "Kasuwancin da ka turo",
+      "payingNow": "{count, number} suna biya yanzu",
+      "pending": "Yana jiran daidaitawa",
+      "pendingHint": "Yana komawa abin da ake da shi bayan bitar kowane wata",
+      "available": "Abin da za a iya cirewa",
+      "onItsWay": "{amount} yana kan hanyar zuwa bankinka",
+      "ready": "A shirye don asusun bankinka",
+      "paid": "Abin da aka biya ka zuwa yanzu",
+      "paidHint": "{amount} aka samu gabaɗaya"
+    },
+    "tier": "Matakinka",
+    "progressTo": "Ci gaba zuwa {tier}",
+    "reached": "Ka kai {tier}: zai fara aiki daga bita ta gaba.",
+    "toGo": "{count, plural, one {Ƙarin kasuwanci # mai biya} other {Ƙarin kasuwanci # masu biya}} don kaiwa {tier}.",
+    "topTier": "Kana a mataki mafi girma. Mun gode da duk abin da kake yi.",
+    "glance": "A taƙaice",
+    "leads": "Masu yiwuwar da kake aiki a kansu",
+    "recruits": "Abokan hulɗar da ka ɗauka",
+    "renewals30": "Sabuntawa cikin kwana 30 masu zuwa",
+    "unread": "Saƙonnin da ba a karanta ba",
+    "earnings": "Kuɗin da aka samu, watanni 6 na ƙarshe",
+    "noEarnings": "Babu kuɗin da aka samu tukuna",
+    "noEarningsText": "Kana samun kuɗi idan kasuwancin da ka turo ya biya kuɗin rajistarsa. Kowace biya tana bayyana a nan, wata bayan wata.",
+    "earningsCaption": "Kuɗin da aka samu a kowane wata",
+    "cols": {
+      "month": "Wata",
+      "earned": "An samu",
+      "business": "Kasuwanci",
+      "plan": "Tsari",
+      "status": "Matsayi",
+      "renewsOn": "Ranar sabuntawa"
+    },
+    "renewalTitle": "Masu zuwa sabuntawa",
+    "nothingRenew": "Babu abin da za a sabunta tukuna",
+    "getLink": "Sami mahaɗin turawarka",
+    "nothingRenewText": "Da zarar kasuwancin da ka turo sun fara biya, ranakun sabuntawarsu za su bayyana a nan don ka tuntuɓe su kafin lokacin.",
+    "renewalsCaption": "Sabuntawa masu zuwa",
+    "howEarn": "Yadda kake samun kuɗi",
+    "ratesVersion": "Kaso, sigar {version}",
+    "rateL1": "<b>Kasuwancin da ka turo.</b> {first} na abin da suka biya a shekararsu ta farko, sannan {later} a kowace sabuntawa.",
+    "rateL2Revenue": "<b>Abokan hulɗar da ka ɗauka.</b> Idan abokin hulɗar da ka kawo ya turo kasuwanci, kana samun {first} na abin da wannan kasuwancin ya biya a shekararsa ta farko, sannan {later} a kan sabuntawa. Ba a taɓa cire shi daga rabonsu.",
+    "rateL2Commission": "<b>Abokan hulɗar da ka ɗauka.</b> Idan abokin hulɗar da ka kawo ya turo kasuwanci, kana samun {first} na kwamishan ɗin wannan abokin hulɗa a shekara ta farko, sannan {later} a kan sabuntawa. Ba a taɓa cire shi daga rabonsu.",
+    "rateNote": "Ana samun kwamishan ne kawai a kan biyan da kasuwanci suka yi da gaske, ba don rajista kaɗai ba."
+  },
+  "onboarding": {
+    "handbookVersion": "Littafin Jagoran Abokan Hulɗa sigar {version}",
+    "agreementVersion": "yarjejeniya {version}",
+    "toast": {
+      "submitted": "An aika bayanai don tantancewa.",
+      "accepted": "An amince da Littafin Jagoran Abokan Hulɗa. Ana komawa horo.",
+      "trained": "An kammala horo!"
+    },
+    "steps": {
+      "identity": {
+        "title": "Shaida da banki",
+        "subtitle": "KYC da bayanan biya"
+      },
+      "agreement": {
+        "title": "Littafin Jagora",
+        "subtitle": "Karanta ka sanya hannu"
+      },
+      "training": {
+        "title": "Gajeren horo",
+        "subtitle": "Kalli gajerun bidiyo 5"
+      }
+    },
+    "states": {
+      "approved": "An amince",
+      "checking": "Muna dubawa",
+      "needsChange": "Yana buƙatar gyara",
+      "notApproved": "Ba a amince ba",
+      "toDo": "Ba a yi ba",
+      "signed": "An sanya hannu",
+      "done": "An gama",
+      "accepted": "An amince"
+    },
+    "title": "Shirya asusunka na abokin hulɗa",
+    "titleActive": "Asusunka na abokin hulɗa",
+    "sub": "Kammala waɗannan matakai uku don kunna mahaɗan turawarka.",
+    "subActive": "Bayananka, yarjejeniyarka da horonka — sauya tsakanin matakai a kowane lokaci.",
+    "activeAlert": "<b>Kai abokin hulɗa ne mai aiki.</b> Mahaɗanka suna aiki a shafin <link>Kasuwancin da ka turo</link>.",
+    "stepOf": "Mataki {step, number} cikin {total, number}",
+    "completedOf": "An kammala {done, number} cikin {total, number}",
+    "percent": "An kammala {pct, number, percent}",
+    "stepsLabel": "Matakan shiryawa",
+    "identity": {
+      "title": "1. Shaidarka da asusun karɓar kuɗi",
+      "sub": "Don mu san kai wane ne, da inda za mu biya kwamishan ɗinka.",
+      "whatToChange": "Abin da za a gyara:",
+      "rejected": "Ba mu iya amincewa da waɗannan bayanan ba.",
+      "contact": "<link>Tuntuɓi taimakon abokan hulɗa</link> don tattaunawa.",
+      "change": "Canza bayanai",
+      "changedNote": "Bayanan da aka canza suna komawa ga ƙungiyarmu don dubawa. Asusunka yana ci gaba da aiki yayin da suke dubawa.",
+      "aboutYou": "Game da kai",
+      "proof": "Shaidar zama kai",
+      "payTo": "Inda za a biya ka"
+    },
+    "fields": {
+      "organisation": "Ƙungiya",
+      "phone": "Waya",
+      "phoneHint": "Misali +234 803 000 0000",
+      "location": "Wuri",
+      "state": "Jiha",
+      "city": "Birni ko gari",
+      "virtualAccount": "Asusun intanet",
+      "payoutBank": "Bankin karɓar kuɗi",
+      "verified": "An tabbatar",
+      "notAdded": "Ba a ƙara ba tukuna",
+      "accountName": "Sunan asusu",
+      "accountNameHint": "Kamar yadda bankinka ke nuna shi. Dole ya yi daidai da shaidarka.",
+      "idType": "Nau'in shaida",
+      "idNumber": "Lambar shaida",
+      "cac": "Lambar CAC",
+      "cacHint": "Sai idan kana haɗin gwiwa a matsayin kasuwanci mai rajista.",
+      "accountType": "Nau'in asusu",
+      "bankAccount": "Asusun banki",
+      "provider": "Mai bayar da sabis",
+      "bank": "Banki",
+      "providerHint": "Misali OPay, Moniepoint ko PalmPay.",
+      "accountNumber": "Lambar asusu",
+      "accountNumberHint": "Lambobi 10."
+    },
+    "idTypes": {
+      "NIN": "Lambar Shaidar Ɗan Ƙasa (NIN)",
+      "BVN": "Lambar Tantancewar Banki (BVN)",
+      "Passport": "Fasfo na ƙasa da ƙasa",
+      "DriversLicense": "Lasisin tuƙi"
+    },
+    "errors": {
+      "org": "Shigar da ƙungiyarka.",
+      "id": "Shigar da lambar da ke kan shaidarka.",
+      "provider": "Shigar da mai bayar da sabis.",
+      "bank": "Shigar da bankinka.",
+      "accountNumber": "Shigar da lambar asusu mai lambobi 10.",
+      "accountName": "Shigar da sunan asusu."
+    },
+    "saveContinue": "Ajiye ka ci gaba",
+    "cancel": "Soke",
+    "agreement": {
+      "title": "2. Littafin Jagoran Abokan Hulɗa",
+      "sub": "Karanta littafin, sannan ka amince da shi ta rubuta cikakken sunanka na shari'a.",
+      "handbook": "Littafin Jagoran Abokan Hulɗa na Barakah Suite",
+      "handbookMeta": "Sigar 2.0, Disamba 2026 · PDF, shafuka 13",
+      "download": "Sauke",
+      "acceptedOn": "An amince ranar <b>{date}</b>",
+      "statement": "Na tabbatar cewa na karɓi, na karanta kuma na fahimci Littafin Jagoran Abokan Hulɗa na Barakah Suite da sharuɗɗan da aka amince da su waɗanda suka shafi rukunin abokin hulɗar da aka ba ni. Na yarda in bi dokokinsa, nauyin da ke kaina, buƙatun sirri, manufofin turawa da kwamishan, da ka'idojin ɗabi'a. Na fahimci cewa ba zan yi alƙawarin amincewar kuɗaɗen tallafi, tabbataccen tallafi, samun kuɗi ko sakamako ba, ko in wuce ikon da aka ba ni. Ta shigar da cikakken sunana na shari'a da aika wannan amincewa, na tabbatar da yardata.",
+      "englishOnly": "An wallafa Littafin Jagoran Abokan Hulɗa da Turanci, kuma kalmomin Turancin su ne ke aiki.",
+      "readAgree": "Na karanta Littafin Jagoran Abokan Hulɗa kuma na yarda da bayanin da ke sama.",
+      "typeName": "Rubuta cikakken sunanka na shari'a",
+      "accept": "Amince ka ci gaba"
+    },
+    "training": {
+      "title": "3. Gajeren horo",
+      "sub": "Abin da Barakah Suite ke yi, don ka iya bayyana shi da kyau.",
+      "completedOn": "An kammala ranar <b>{date}</b>.",
+      "openReferrals": "Buɗe Kasuwancin da ka turo",
+      "complete": "Na kammala horon",
+      "watchNote": "Kalli aƙalla {pct, number, percent} na babban bidiyo na kowane batu cikin batutuwa biyar don buɗe kammalawa."
+    },
+    "back": "Koma: {step}",
+    "next": "Na gaba: {step}",
+    "goReferrals": "Je zuwa Kasuwancin da ka turo"
+  },
+  "training": {
+    "intro": "Kalli babban bidiyo na kowane batu, aƙalla {pct, number, percent} nasa. Tsallakewa gaba ba ta ƙirguwa. Bidiyon da Turanci suke.",
+    "topicsDone": "An kammala batutuwa {done, number} cikin {total, number}",
+    "mainVideo": "Babban bidiyo",
+    "extraVideo": "Ƙarin bidiyo, ba dole ba ne",
+    "watched": "An kalli {pct, number, percent}",
+    "doneLower": "an gama",
+    "needed": "ana buƙatar {pct, number, percent}",
+    "videosFor": "Bidiyon {topic}",
+    "mainVideoNote": "(babban bidiyo)",
+    "done": "An gama",
+    "notStarted": "Ba a fara ba",
+    "playerFailed": "Na'urar kunna bidiyo ba ta lodu ba. Duba haɗinka, ko <link>kalla a YouTube</link>; ana ƙirga ci gaba ne kawai idan an kunna shi a nan.",
+    "topics": {
+      "accounting": "Lissafi, takardun kuɗi da daidaita banki",
+      "sales": "Sayarwa, kaya da isarwa",
+      "staff": "Ma'aikata da albashi",
+      "halal": "Zakka, waƙafi da kuɗi na halal",
+      "ethics": "Sayarwa da gaskiya: kasuwancin da ya dace, tsarin da ya dace, ba matsi"
+    },
+    "videos": {
+      "k7Qo48ntYCA": "Ƙirƙirar takardun kuɗi",
+      "6l-mFfZ5XXs": "Rubuta biyan takardun kuɗin sayarwa",
+      "NWsgkugGzzw": "Ƙara abokan ciniki",
+      "xaeDek8RiuI": "Rahotanni",
+      "3CRcKzK_rww": "Kula da kaya",
+      "rri86mdUxw4": "Takardun jigilar kaya",
+      "fuySjpsFvL0": "CRM",
+      "7Zt00i2HWIA": "Kula da ma'aikata",
+      "0F0SvSVIj9w": "Albashi",
+      "MNO-mxXa-f4": "Gabatarwar Barakah Suite",
+      "sNlHS0AS5og": "Bayyanar Barakah Suite",
+      "SVzdkUNXJQw": "Bayanin rajista",
+      "a0oa5M_Micc": "Rajista ta waya",
+      "fi8pxhpYZps": "Shirya ƙungiyarka"
+    }
+  },
+  "ui": {
+    "status": {
+      "draft": "Daftari",
+      "submitted": "An miƙa",
+      "open": "A buɗe",
+      "partially_paid": "An biya wani ɓangare",
+      "paid": "An biya",
+      "overdue": "Ya wuce lokaci",
+      "cancelled": "An soke",
+      "issued": "An fitar",
+      "posted": "An shigar",
+      "pending_approval": "Yana jiran amincewa",
+      "approved": "An amince",
+      "rejected": "An ƙi",
+      "under_review": "Ana dubawa",
+      "changes_requested": "An nemi gyara",
+      "trialing": "Gwaji",
+      "active": "Yana aiki",
+      "past_due": "Ya wuce wa'adi",
+      "expired": "Ya ƙare",
+      "packed": "An ɗaure",
+      "dispatched": "An aika",
+      "partially_delivered": "An isar da wani ɓangare",
+      "delivered": "An isar"
+    },
+    "show": "Nuna",
+    "hide": "Ɓoye",
+    "close": "Rufe",
+    "dismiss": "Rufe sanarwa",
+    "actions": "Ayyuka",
+    "actionFailed": "Hakan bai yi aiki ba. Sake gwadawa.",
+    "readOnly": "Dubawa kawai: gwajinka ko biyan kuɗinka ya ƙare. Zaɓi tsari don yin canje-canje.",
+    "theme": {
+      "darkMode": "Yanayin duhu",
+      "toLight": "Koma yanayin haske",
+      "toDark": "Koma yanayin duhu",
+      "appearance": "Kamanni",
+      "light": "Haske",
+      "dark": "Duhu",
+      "device": "Na'ura"
+    }
+  }
+}

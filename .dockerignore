@@ -1,0 +1,17 @@
+**/node_modules
+**/dist
+**/.next
+**/.turbo
+**/test-results
+**/coverage
+**/*.log
+.git
+.env
+.env.*
+!.env.example
+private
+design
+docs
+infra/server
+*.dump
+apps/web/e2e/.tmp

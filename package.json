@@ -1,0 +1,40 @@
+{
+  "name": "barakah-suite",
+  "private": true,
+  "packageManager": "pnpm@9.15.9",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "test": "turbo run test",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:up": "docker compose -f infra/docker/compose.yml up -d",
+    "db:down": "docker compose -f infra/docker/compose.yml down",
+    "prepare": "husky || true",
+    "check:guards": "node scripts/pre-push-guard.mjs",
+    "test:fast": "pnpm --filter @barakah/contracts --filter @barakah/ui --filter @barakah/web --filter @barakah/admin --filter @barakah/partners test",
+    "check": "pnpm check:guards && pnpm format:check && pnpm typecheck && pnpm test:fast"
+  },
+  "devDependencies": {
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.0",
+    "prettier": "3.6.2",
+    "turbo": "2.5.8",
+    "typescript": "5.9.3"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,mjs,cjs,json,css,md,yml,yaml}": "prettier --write"
+  },
+  "pnpm": {
+    "overrides": {
+      "multer": "^2.5.0",
+      "uuid@<11.1.1": "^11.1.1",
+      "postcss": "^8.5.34",
+      "unzipper": ">=0.12.4"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+import { fileURLToPath } from 'node:url';
+import type { NextConfig } from 'next';
+
+const config: NextConfig = {
+  // The browser tests build into their own folder (NEXT_DIST_DIR), so they never overwrite a developer's running dev server.
+  distDir: process.env.NEXT_DIST_DIR ?? '.next',
+  reactStrictMode: true,
+  poweredByHeader: false,
+  output: 'standalone',
+  outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url)),
+  transpilePackages: ['@barakah/ui'],
+  typedRoutes: false,
+  images: { formats: ['image/avif', 'image/webp'] },
+  experimental: { optimizePackageImports: ['@barakah/ui', 'lucide-react'] },
+};
+export default config;

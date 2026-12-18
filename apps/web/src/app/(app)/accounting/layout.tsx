@@ -1,0 +1,251 @@
+'use client';
+import { useTranslations } from 'next-intl';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import type { ReactNode } from 'react';
+import { BackLink } from '@/components/back-link';
+import { FreeTierQuotaStrip } from '@/components/free-tier-quota-strip';
+import { type UpgradeArea, UpgradeBanner } from '@/components/upgrade-prompt';
+import { UPCOMING } from '@/components/integration-placeholder';
+import { SectionSelect } from '@/components/list-kit';
+import { useSession } from '@/lib/session';
+
+type SubnavKey = Parameters<ReturnType<typeof useTranslations<'subnav'>>>[0];
+
+interface AccountingTab {
+  key: SubnavKey;
+  href: string;
+  label: string;
+  permission: string;
+}
+
+const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = [
+  {
+    key: 'sales',
+    label: 'Sales',
+    tabs: [
+      {
+        key: 'invoices',
+        href: '/accounting/invoices',
+        label: 'Invoices',
+        permission: 'accounting:invoice:read',
+      },
+      {
+        key: 'receipts',
+        href: '/accounting/receipts',
+        label: 'Receipts',
+        permission: 'accounting:payment:read',
+      },
+      {
+        key: 'customers',
+        href: '/accounting/customers',
+        label: 'Customers',
+        permission: 'accounting:contact:read',
+      },
+      {
+        key: 'items',
+        href: '/accounting/items',
+        label: 'Items',
+        permission: 'accounting:item:read',
+      },
+      {
+        key: 'quickSale',
+        href: '/accounting/quick-sale',
+        label: 'Quick sale',
+        permission: 'accounting:quick_sale:create',
+      },
+      {
+        key: 'waybills',
+        href: '/accounting/waybills',
+        label: 'Waybills',
+        permission: 'accounting:waybill:read',
+      },
+    ],
+  },
+  {
+    key: 'purchases',
+    label: 'Purchases',
+    tabs: [
+      {
+        key: 'bills',
+        href: '/accounting/bills',
+        label: 'Bills',
+        permission: 'accounting:bill:read',
+      },
+      {
+        key: 'suppliers',
+        href: '/accounting/suppliers',
+        label: 'Suppliers',
+        permission: 'accounting:contact:read',
+      },
+      {
+        key: 'vendorDatabase',
+        href: '/accounting/vendors',
+        label: 'Vendor Database',
+        permission: 'accounting:contact:read',
+      },
+      {
+        key: 'paymentsOut',
+        href: '/accounting/supplier-payments',
+        label: 'Payments out',
+        permission: 'accounting:payment:read',
+      },
+      {
+        key: 'requisitions',
+        href: '/accounting/requisitions',
+        label: 'Requisitions',
+        permission: 'accounting:requisition:read',
+      },
+      {
+        key: 'expenses',
+        href: '/accounting/expenses',
+        label: 'Expenses',
+        permission: 'accounting:expense:read',
+      },
+    ],
+  },
+  {
+    key: 'ledgerAndReports',
+    label: 'Ledger and reports',
+    tabs: [
+      {
+        key: 'journalEntries',
+        href: '/accounting/journal-entries',
+        label: 'Journal entries',
+        permission: 'accounting:journal:read',
+      },
+      {
+        key: 'chartOfAccounts',
+        href: '/accounting/chart',
+        label: 'Chart of accounts',
+        permission: 'accounting:account:read',
+      },
+      {
+        key: 'fiscalYears',
+        href: '/accounting/fiscal-years',
+        label: 'Fiscal years',
+        permission: 'accounting:account:read',
+      },
+      {
+        key: 'taxRates',
+        href: '/accounting/tax',
+        label: 'Tax rates',
+        permission: 'accounting:account:read',
+      },
+      {
+        key: 'reports',
+        href: '/accounting/reports',
+        label: 'Reports',
+        permission: 'reports:report:read',
+      },
+    ],
+  },
+];
+
+/** Trading-only screens a charity on the Zakah & Waqf plan does not need. */
+const NOT_FOR_CHARITIES = new Set([
+  '/accounting/quick-sale',
+  '/accounting/waybills',
+  '/accounting/vendors',
+]);
+
+/** Advanced accounting tabs hidden on Free Bookkeeping. */
+const NOT_FOR_FREE_BOOKKEEPING = new Set([
+  '/accounting/waybills',
+  '/accounting/requisitions',
+  '/accounting/tax',
+]);
+
+function backTarget(path: string): { href: string; label: string } | null {
+  if (path.startsWith('/accounting/credit-notes/'))
+    return { href: '/accounting/invoices', label: 'Back to Invoices' };
+  if (path.startsWith('/accounting/supplier-credit-notes/'))
+    return { href: '/accounting/bills', label: 'Back to Bills' };
+  if (path.startsWith('/accounting/journals/')) {
+    const rest = path.slice('/accounting/journals/'.length).split('/');
+    if (rest.length >= 2 && rest.at(-1) === 'edit')
+      return { href: `/accounting/journals/${rest[0]}`, label: 'Back' };
+    return { href: '/accounting/journal-entries', label: 'Back to Journal entries' };
+  }
+  const tab = GROUPS.flatMap((g) => g.tabs).find((t) => path.startsWith(`${t.href}/`));
+  if (!tab) return null;
+  const rest = path.slice(tab.href.length + 1).split('/');
+  if (rest.length >= 2 && rest.at(-1) === 'edit' && rest[0] !== 'book')
+    return { href: `${tab.href}/${rest[0]}`, label: 'Back' };
+  return { href: tab.href, label: `Back to ${tab.label}` };
+}
+
+function accountingUpgradeArea(path: string): UpgradeArea | null {
+  if (path.startsWith('/accounting/quick-sale')) return 'quick_sales';
+  if (path.startsWith('/accounting/customers')) return 'customers';
+  if (path.startsWith('/accounting/suppliers')) return 'suppliers';
+  if (path.startsWith('/accounting/bills') || path.startsWith('/accounting/supplier-payments'))
+    return 'bills_payouts';
+  if (path.startsWith('/accounting/reports')) return 'financial_reports';
+  if (path.startsWith('/accounting/items')) return 'inventory';
+  if (path.startsWith('/accounting/invoices')) return 'automated_reminders';
+  return null;
+}
+
+export default function AccountingLayout({ children }: { children: ReactNode }) {
+  const path = usePathname();
+  const { can, hasModule } = useSession();
+  const ts = useTranslations('subnav');
+  if (!hasModule('accounting')) return null;
+  const back = backTarget(path);
+  const charity = hasModule('foundation');
+  const freeBookkeeping = !charity && !hasModule('hr');
+  const show = (t: { href: string; permission: string }) =>
+    can(t.permission) &&
+    !(charity && NOT_FOR_CHARITIES.has(t.href)) &&
+    !(freeBookkeeping && NOT_FOR_FREE_BOOKKEEPING.has(t.href));
+  return (
+    <>
+      <nav className="subnav" aria-label={charity ? 'Finance sections' : 'Accounting sections'}>
+        <SectionSelect
+          label={charity ? 'Finance section' : 'Accounting section'}
+          current={
+            GROUPS.flatMap((g) => g.tabs).find(
+              (t) => path === t.href || path.startsWith(`${t.href}/`),
+            )?.href ?? ''
+          }
+          groups={GROUPS.map((g) => ({
+            label: ts(g.key),
+            items: g.tabs.filter(show).map((t) => ({ ...t, label: ts(t.key) })),
+          })).filter((g) => g.items.length > 0)}
+        />
+        {GROUPS.map((g) => {
+          const shown = g.tabs.filter(show);
+          if (shown.length === 0) return null;
+          return (
+            <div key={g.label} className="subnav-group">
+              <span className="subnav-label">{ts(g.key)}</span>
+              <div className="subnav-items">
+                {shown.map((t) => (
+                  <Link
+                    key={t.href}
+                    className="subnav-item"
+                    href={t.href}
+                    aria-current={
+                      path === t.href || path.startsWith(`${t.href}/`) ? 'page' : undefined
+                    }
+                  >
+                    {ts(t.key)}
+                    {UPCOMING.has(t.href) && <span className="soon-pill">{ts('soon')}</span>}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </nav>
+      {}
+      {freeBookkeeping && <FreeTierQuotaStrip />}
+      {freeBookkeeping && accountingUpgradeArea(path) && (
+        <UpgradeBanner area={accountingUpgradeArea(path)!} compact />
+      )}
+      {path.split('/').length > 3 && <BackLink fallback={back} />}
+      {children}
+    </>
+  );
+}

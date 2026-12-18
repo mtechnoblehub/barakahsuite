@@ -1,0 +1,11 @@
+docs
+private
+pnpm-lock.yaml
+dist
+.next
+.next*
+design
+test-results
+playwright-report
+.turbo
+e2e/.tmp

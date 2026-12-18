@@ -1,0 +1,7 @@
+# Runs CI-equivalent guardrails before pushing to GitHub:
+#   1. Static SQL migration checks + SEC-13 admin route permission scan (+ live migrate if local Postgres is up)
+#   2. Prettier formatting check
+#   3. Full monorepo TypeScript typecheck
+#   4. Fast unit test suites (contracts, ui, web, admin, partners)
+# Skip once in an emergency with: git push --no-verify
+pnpm check
