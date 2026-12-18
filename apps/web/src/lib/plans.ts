@@ -1,0 +1,61 @@
+import type { Plan } from './types';
+
+const MODULE_LABEL: Record<string, string> = {
+  accounting: 'Accounting',
+  hr: 'HR',
+  payroll: 'Payroll',
+  inventory: 'Inventory',
+  islamic: 'Zakah and halal finance',
+  crm: 'CRM',
+  assets: 'Fixed assets',
+  projects: 'Projects',
+  documents: 'Documents',
+  funding: 'Readiness and funding',
+  budgeting: 'Budgeting',
+  qhse: 'QHSE',
+  foundation: 'Donor, beneficiary, Zakah and Waqf fund management',
+};
+
+const CORE = new Set(['dashboard', 'reports', 'org', 'billing']);
+
+export function planPoints(p: Pick<Plan, 'userLimit' | 'modules' | 'features'>): string[] {
+  const mods = p.modules.filter((m) => !CORE.has(m)).map((m) => MODULE_LABEL[m] ?? m);
+  const points = [
+    p.userLimit === null
+      ? 'Unlimited users'
+      : `Up to ${p.userLimit} user${p.userLimit === 1 ? '' : 's'}`,
+  ];
+  if (mods.length) points.push(mods.join(', '));
+  if (p.features.multi_currency) points.push('Multi-currency');
+  if (p.features.api_access) points.push('API access');
+  if (p.features.priority_support) points.push('Priority support');
+  if (p.features.custom_pricing) points.push('Custom organisation pricing available');
+  return points;
+}
+
+export type Direction = 'current' | 'upgrade' | 'downgrade' | 'period' | 'switch' | 'choose';
+
+export function directionFor(
+  current: {
+    key: string;
+    period: 'monthly' | 'yearly';
+    paying: boolean;
+    monthlyPrice: bigint;
+  } | null,
+  target: Pick<Plan, 'key' | 'monthlyPrice'>,
+  period: 'monthly' | 'yearly',
+): Direction {
+  if (!current || !current.paying) return 'choose';
+  if (current.key === target.key) return current.period === period ? 'current' : 'period';
+  const t = BigInt(target.monthlyPrice);
+  // another plan at the same price (e.g. Growth Standard and Zakah & Waqf) changes straight away, like an upgrade
+  return t > current.monthlyPrice ? 'upgrade' : t < current.monthlyPrice ? 'downgrade' : 'switch';
+}
+export const directionLabel: Record<Direction, string> = {
+  current: 'Current plan',
+  upgrade: 'Upgrade',
+  downgrade: 'Downgrade at renewal',
+  period: 'Switch billing period',
+  switch: 'Switch plan',
+  choose: 'Choose plan',
+};

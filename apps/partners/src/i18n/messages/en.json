@@ -1,0 +1,676 @@
+{
+  "meta": {
+    "title": "Barakah Partner Hub",
+    "description": "Connect Businesses. Create Value. Grow Together — Barakah Suite Partner Hub.",
+    "skip": "Skip to content"
+  },
+  "common": {
+    "partnerHub": "Partner Hub",
+    "loading": "Loading",
+    "language": "Language"
+  },
+  "aside": {
+    "eyebrow": "Barakah Partner Programme",
+    "quote": "Connect businesses. <b>Create value.</b> Grow together.",
+    "subcopy": "Introduce Nigerian businesses to Barakah Suite and earn commission on every subscription they keep.",
+    "links": "Your own referral links and QR codes",
+    "commission": "Commission on verified, paid subscriptions",
+    "grow": "Grow your tier and your partner network",
+    "legal": "© 2026 Barakah Suite"
+  },
+  "hub": {
+    "loading": "Loading Partner Hub",
+    "navigation": "Partner Hub navigation",
+    "workspace": "Workspace",
+    "nav": {
+      "dashboard": "Dashboard",
+      "onboarding": "Account setup",
+      "pipeline": "Prospects",
+      "referrals": "Referred Businesses",
+      "network": "Referred Partners",
+      "commissions": "Commissions & payouts",
+      "support": "Messages & help"
+    },
+    "categoryTier": "{category} · {tier} tier",
+    "closeMenu": "Close menu",
+    "openMenu": "Open menu",
+    "youAreHere": "You are here",
+    "partnerHub": "Partner Hub",
+    "activePartner": "Active partner",
+    "setupStage": "Setup: {stage}",
+    "certified": "Certified",
+    "signOut": "Sign out"
+  },
+  "labels": {
+    "stage": {
+      "applied": "Applied",
+      "kyc_review": "KYC review",
+      "agreement_pending": "Agreement pending",
+      "training_pending": "Training pending",
+      "active": "Active",
+      "rejected": "Rejected"
+    },
+    "category": {
+      "referral": "Referral",
+      "strategic": "Strategic",
+      "channel": "Channel"
+    },
+    "tier": {
+      "registered": "Registered",
+      "bronze": "Bronze",
+      "silver": "Silver",
+      "gold": "Gold",
+      "platinum": "Platinum",
+      "elite": "Elite"
+    },
+    "lifecycle": {
+      "active": "Active",
+      "underperforming": "Underperforming",
+      "inactive_30d": "Inactive for 30 days",
+      "dormant_60d": "Dormant for 60 days",
+      "suspended": "Suspended",
+      "terminated": "Terminated"
+    },
+    "ticket": {
+      "general": "General",
+      "commission": "Commission",
+      "payout": "Payout",
+      "kyc": "KYC",
+      "attribution": "Attribution",
+      "technical": "Technical"
+    }
+  },
+  "login": {
+    "title": "Welcome back, partner",
+    "sub": "Sign in to see your referrals, commissions and payouts.",
+    "email": "Email address",
+    "password": "Password",
+    "signIn": "Sign in",
+    "newHere": "New to the Partner Programme? <link>Apply to become a partner</link>",
+    "forgot": "Forgotten your password? Write to <mail>support@barakahsuite.com</mail>.",
+    "legal": "© 2026 Barakah Suite"
+  },
+  "errors": {
+    "SERVER": "Something went wrong on our side. Please try again.",
+    "NETWORK_ERROR": "We could not reach Barakah Suite. Check your connection and try again.",
+    "HTTP_400": "The request could not be completed.",
+    "INVALID_CREDENTIALS": "Invalid email or password.",
+    "ACCOUNT_LOCKED": "Too many failed sign-in attempts. Try again in 15 minutes.",
+    "PARTNER_SUSPENDED": "Your partner account is suspended. Please contact Partner Support.",
+    "UNAUTHENTICATED": "Your session has ended. Please sign in again.",
+    "RATE_LIMITED": "Too many requests. Wait a moment and try again.",
+    "HTTP_429": "Too many requests. Wait a moment and try again.",
+    "WEAK_PASSWORD": "Choose a stronger password (at least 10 characters with letters and numbers).",
+    "CONFLICT": "A partner application with this email address already exists.",
+    "INVALID_REFERRAL_CODE": "That partner recruitment code is not active or could not be found.",
+    "KYC_REQUIRED": "Your partner KYC and onboarding must be approved before requesting withdrawals.",
+    "BANK_REQUIRED": "Add your payout bank account details in KYC & Profile before requesting a withdrawal.",
+    "INSUFFICIENT_BALANCE": "Withdrawal amount exceeds your available approved commission balance.",
+    "INVALID_AMOUNT": "Enter a valid amount.",
+    "PARTNER_HUB_UNAVAILABLE": "Partner Hub is not enabled on this server."
+  },
+  "apply": {
+    "title": "Become a Barakah partner",
+    "sub": "Apply in two minutes. Then verify your identity, accept the Partner Handbook and take a short training, and your referral links switch on.",
+    "invited": "You were invited with code <c>{code}</c>",
+    "howPartner": "How you will partner",
+    "categories": {
+      "referral": {
+        "label": "Referral",
+        "description": "For individuals who refer businesses."
+      },
+      "strategic": {
+        "label": "Strategic",
+        "description": "For influencers and community voices."
+      },
+      "channel": {
+        "label": "Channel",
+        "description": "For companies, such as accounting firms."
+      }
+    },
+    "fullName": "Full name",
+    "companyName": "Company name",
+    "organisation": "Organisation or practice",
+    "optional": "Optional.",
+    "email": "Email address",
+    "phone": "Phone",
+    "phoneHint": "For example +234 803 000 0000",
+    "state": "State",
+    "city": "City or town",
+    "password": "Password",
+    "passwordHint": "At least 10 characters, with a letter and a number.",
+    "invitedBy": "Invited by a partner?",
+    "invitedByHint": "Optional. Enter their partner code.",
+    "submit": "Apply and continue",
+    "haveAccount": "Already a partner? <link>Sign in</link>",
+    "legal": "© 2026 Barakah Suite",
+    "errors": {
+      "name": "Enter your full name.",
+      "org": "Enter your company name.",
+      "email": "Enter an e-mail address you use."
+    }
+  },
+  "network": {
+    "title": "Referred Partners",
+    "sub": "People who joined the programme with your partner link. You earn when the businesses they bring pay, never for the sign-up alone.",
+    "invite": "Invite a partner",
+    "recruited": "Partners recruited",
+    "activeCount": "{count, number} active",
+    "businesses": "Paying businesses they brought",
+    "earned": "You earned from them",
+    "emptyTitle": "No partners yet",
+    "getLink": "Get your partner link",
+    "emptyText": "Know someone who could introduce businesses to Barakah Suite? Send them your partner link. When the businesses they bring pay, you earn too.",
+    "caption": "Partners you recruited",
+    "partner": "Partner",
+    "status": "Status",
+    "payingBusinesses": "Paying businesses",
+    "youEarned": "You earned",
+    "recruitLine": "{category} · {tier} tier · joined {date}",
+    "active": "Active",
+    "settingUp": "Setting up"
+  },
+  "support": {
+    "title": "Messages and help",
+    "sub": "News from Barakah about your account and commission, and your questions to our partner team.",
+    "askHelp": "Ask for help",
+    "sent": "Sent. Our partner team will reply here.",
+    "messagesTitle": "Messages from Barakah",
+    "newCount": "{count, number} new",
+    "noMessages": "No messages yet",
+    "noMessagesText": "Updates about your account, commission and renewals arrive here.",
+    "newPrefix": "New:",
+    "markRead": "Mark as read",
+    "questionsTitle": "Your questions",
+    "noQuestions": "No questions yet",
+    "noQuestionsText": "Stuck on something? Ask our partner team, and the answer appears here.",
+    "ticketLine": "{topic} · sent {date}",
+    "team": "Barakah partner team",
+    "modalTitle": "Ask our partner team",
+    "about": "It is about",
+    "subject": "Subject",
+    "subjectError": "Give it a short subject.",
+    "question": "Your question",
+    "questionHint": "Include names, amounts and dates where they help.",
+    "questionError": "Please say a little more (at least 10 characters).",
+    "cancel": "Cancel",
+    "send": "Send",
+    "kinds": {
+      "renewal": "Renewal",
+      "commission": "Commission",
+      "payout": "Payout",
+      "kyc": "Your account",
+      "training": "Training",
+      "campaign": "News",
+      "release": "What is new"
+    },
+    "topics": {
+      "general": "Something else",
+      "commission": "My commission",
+      "payout": "A withdrawal or payment",
+      "kyc": "My account or identity check",
+      "attribution": "A business not credited to me",
+      "technical": "Something is not working"
+    },
+    "statuses": {
+      "open": "Waiting for us",
+      "in_progress": "We are on it",
+      "resolved": "Answered",
+      "closed": "Closed"
+    }
+  },
+  "commissions": {
+    "title": "Commissions and payouts",
+    "sub": "What you have earned, what you can withdraw, and what has been paid to your bank.",
+    "withdraw": "Withdraw",
+    "blocked": {
+      "setup": "You can withdraw once your partner account is set up and approved.",
+      "finishSetup": "Finish setup",
+      "bank": "Add the bank account to pay you into first.",
+      "addBank": "Add bank details",
+      "nothing": "Nothing is available yet. Earnings become available after the monthly review."
+    },
+    "amountError": "Enter how much to withdraw.",
+    "amountTooMuch": "You can withdraw up to {amount}.",
+    "requested": "{amount} requested. We will let you know when it is paid.",
+    "stats": {
+      "pending": "Waiting to be settled",
+      "pendingHint": "Reviewed once a month",
+      "available": "Available to withdraw",
+      "availableHint": "Yours to take out now",
+      "reserved": "On its way to your bank",
+      "reservedHint": "Requested, not yet paid",
+      "paid": "Paid to you",
+      "paidHint": "{amount} earned in total"
+    },
+    "withdrawals": "Your withdrawals",
+    "noWithdrawals": "No withdrawals yet",
+    "noWithdrawalsText": "When you withdraw, each request shows here until the money reaches your bank.",
+    "cols": {
+      "requested": "Requested",
+      "amount": "Amount",
+      "status": "Status",
+      "bankRef": "Bank reference",
+      "date": "Date",
+      "what": "What",
+      "from": "From"
+    },
+    "paidOn": "Paid {date}",
+    "movements": "Every movement of your money",
+    "movementsSub": "A permanent record: nothing here is ever edited or removed.",
+    "nothingYet": "Nothing yet",
+    "nothingYetText": "Each time a business you referred pays, what you earned from it is recorded here.",
+    "level1": "A business you referred",
+    "level2": "Through a partner you recruited",
+    "modalTitle": "Withdraw your commission",
+    "availableNow": "Available now: <b>{amount}</b>",
+    "withdrawAll": "Withdraw all of it",
+    "note": "Note",
+    "optional": "Optional.",
+    "paidTo": "Paid to {bank} account ending {last4} ({name}). The amount is set aside straight away, and paid once our finance team approves it.",
+    "cancel": "Cancel",
+    "requestWithdrawal": "Request withdrawal",
+    "entries": {
+      "accrual": "Earned",
+      "bonus": "Bonus",
+      "reversal": "Taken back (refund)",
+      "settlement": "Cleared to withdraw",
+      "reservation": "Set aside for your payout",
+      "release": "Returned to available",
+      "payout": "Paid to your bank"
+    }
+  },
+  "referrals": {
+    "qrAlt": "QR code for {url}",
+    "saveQr": "Save QR code",
+    "yourCode": "Your code",
+    "copyLink": "Copy link",
+    "whatsapp": "Share on WhatsApp",
+    "copyCode": "Copy code only",
+    "linkCopied": "Link copied. Paste it wherever you like.",
+    "codeCopied": "Code copied. Paste it wherever you like.",
+    "copyFailedLink": "Copy did not work here. Your link is: {text}",
+    "copyFailedCode": "Copy did not work here. Your code is: {text}",
+    "disputeSent": "Sent. Our team will look into it and reply here.",
+    "title": "Referred Businesses",
+    "sub": "Share your links. Businesses and partners who join through them are credited to you.",
+    "notCredited": "A business was not credited to me",
+    "lockedTitle": "Your links switch on after setup",
+    "finishSetup": "Finish setup",
+    "lockedText": "Once your identity is verified, the Partner Handbook is accepted and the short training is done, your personal links and QR codes appear here.",
+    "business": {
+      "title": "Invite a business",
+      "lead": "For businesses to sign up for Barakah Suite. You earn on what they pay.",
+      "message": "Run your business on Barakah Suite: accounting, stock, staff and zakah in one place. Start your free trial here:"
+    },
+    "partner": {
+      "title": "Invite a partner",
+      "lead": "For people who want to refer businesses too. You earn on the businesses they bring.",
+      "message": "Join me as a Barakah Suite partner and earn by introducing businesses. Apply here:"
+    },
+    "credited": "Businesses credited to you",
+    "noneYet": "None yet",
+    "noneYetText": "When a business signs up with your link or code, it appears here with its plan and renewal date.",
+    "cols": {
+      "business": "Business",
+      "plan": "Plan",
+      "status": "Status",
+      "joined": "Joined",
+      "renews": "Renews",
+      "sent": "Sent",
+      "answer": "Our answer"
+    },
+    "freeTrial": "Free trial",
+    "requests": "Your credit requests",
+    "notAnswered": "Not answered yet",
+    "modalTitle": "A business was not credited to you",
+    "modalText": "If a business you introduced signed up without your code, tell us. The first valid referral counts, and our team checks every request.",
+    "businessRef": "The business's name or e-mail address",
+    "whatHappened": "What happened",
+    "whatHappenedHint": "For example: when you met them, and when you sent your link.",
+    "reasonShort": "Please write a little more (at least 10 characters).",
+    "cancel": "Cancel",
+    "sendTeam": "Send to our team"
+  },
+  "pipeline": {
+    "title": "Prospects",
+    "sub": "Every business you are talking to, from first contact to paying customer.",
+    "addLead": "Add a lead",
+    "addLeadShort": "Add lead",
+    "addFirst": "Add your first lead",
+    "overdueBy": "Overdue by {count, plural, one {# day} other {# days}}",
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "updated": "{name} updated",
+    "added": "{name} added to your pipeline",
+    "moved": "{name}: {stage}",
+    "removed": "{name} removed",
+    "overdueAlert": "<b>{count, plural, one {# follow-up} other {# follow-ups}} overdue.</b> They are at the top of the list.",
+    "filterLabel": "Show leads at a stage",
+    "all": "All",
+    "emptyTitle": "No leads yet",
+    "emptyText": "Note down each business you talk to, with the next thing to do and when. Overdue follow-ups rise to the top, so nobody is forgotten.",
+    "caption": "Your leads",
+    "cols": {
+      "business": "Business",
+      "stage": "Stage",
+      "next": "Next step",
+      "actions": "Actions"
+    },
+    "nothingPlanned": "Nothing planned",
+    "edit": "Edit details",
+    "moveTo": "Move to {stage}",
+    "moveOn": "Move on",
+    "markLost": "Mark as lost",
+    "delete": "Delete",
+    "editTitle": "Edit {name}",
+    "fields": {
+      "business": "Business name",
+      "contact": "Contact person",
+      "phone": "Phone",
+      "phoneHint": "Optional. For example +234 803 000 0000",
+      "email": "Email",
+      "nextPlaceholder": "Book a demo",
+      "byWhen": "By when",
+      "notes": "Notes"
+    },
+    "optional": "Optional.",
+    "cancel": "Cancel",
+    "save": "Save changes",
+    "deleteTitle": "Delete {name}?",
+    "thisLead": "this lead",
+    "deleteText": "The lead and its notes are removed from your list. This cannot be undone. If they simply decided not to go ahead, mark them as lost instead.",
+    "keep": "Keep it",
+    "stages": {
+      "prospect": {
+        "label": "New lead",
+        "hint": "Not contacted yet"
+      },
+      "contacted": {
+        "label": "Contacted",
+        "hint": "You have spoken to them"
+      },
+      "demo": {
+        "label": "Demo booked",
+        "hint": "Showing them Barakah Suite"
+      },
+      "registered": {
+        "label": "Signed up",
+        "hint": "Account made, not set up"
+      },
+      "onboarded": {
+        "label": "Set up",
+        "hint": "Using it, not paying yet"
+      },
+      "paying": {
+        "label": "Paying",
+        "hint": "Paying for a plan: you earn"
+      },
+      "lost": {
+        "label": "Lost",
+        "hint": "Decided not to go ahead"
+      }
+    }
+  },
+  "dashboard": {
+    "welcome": "Welcome back, {name}",
+    "sub": "How your referrals and commissions are doing today.",
+    "shareLink": "Share your link",
+    "withdraw": "Withdraw {amount}",
+    "setupTitle": "Finish setting up to start earning",
+    "setupText": "Your referral links switch on once these steps are done. {done, number} of {total, number} complete.",
+    "continueSetup": "Continue setup",
+    "steps": {
+      "kyc_review": "Verify your identity and bank",
+      "agreement_pending": "Accept the Partner Handbook",
+      "training_pending": "Complete the short training"
+    },
+    "stepDone": " (done)",
+    "stepNext": " (next)",
+    "stepTodo": " (to do)",
+    "announcements": "Announcements & alerts",
+    "viewAll": "View all messages",
+    "stats": {
+      "referred": "Businesses referred",
+      "payingNow": "{count, number} paying now",
+      "pending": "Waiting to be settled",
+      "pendingHint": "Moves to available after the monthly review",
+      "available": "Available to withdraw",
+      "onItsWay": "{amount} on its way to your bank",
+      "ready": "Ready for your bank account",
+      "paid": "Paid to you so far",
+      "paidHint": "{amount} earned in total"
+    },
+    "tier": "Your tier",
+    "progressTo": "Progress to {tier}",
+    "reached": "You have reached {tier}: it applies from the next review.",
+    "toGo": "{count, plural, one {# more paying business} other {# more paying businesses}} to reach {tier}.",
+    "topTier": "You are at the top tier. Thank you for all you do.",
+    "glance": "At a glance",
+    "leads": "Leads you are working on",
+    "recruits": "Partners you recruited",
+    "renewals30": "Renewals in the next 30 days",
+    "unread": "Unread messages",
+    "earnings": "Earnings, last 6 months",
+    "noEarnings": "No earnings yet",
+    "noEarningsText": "You earn when a business you referred pays for its subscription. Each payment shows here, month by month.",
+    "earningsCaption": "Earnings by month",
+    "cols": {
+      "month": "Month",
+      "earned": "Earned",
+      "business": "Business",
+      "plan": "Plan",
+      "status": "Status",
+      "renewsOn": "Renews on"
+    },
+    "renewalTitle": "Coming up for renewal",
+    "nothingRenew": "Nothing to renew yet",
+    "getLink": "Get your referral link",
+    "nothingRenewText": "Once businesses you referred are paying, their renewal dates show here so you can check in before they are due.",
+    "renewalsCaption": "Renewals coming up",
+    "howEarn": "How you earn",
+    "ratesVersion": "Rates, version {version}",
+    "rateL1": "<b>Businesses you refer.</b> {first} of what they pay in their first year, then {later} on every renewal.",
+    "rateL2Revenue": "<b>Partners you recruit.</b> When a partner you brought in refers a business, you earn {first} of what that business pays in its first year, then {later} on renewals. It never comes out of their share.",
+    "rateL2Commission": "<b>Partners you recruit.</b> When a partner you brought in refers a business, you earn {first} of that partner’s commission in its first year, then {later} on renewals. It never comes out of their share.",
+    "rateNote": "Commission is earned only on payments businesses actually make, never for sign-ups alone."
+  },
+  "onboarding": {
+    "handbookVersion": "Partner Handbook v{version}",
+    "agreementVersion": "agreement {version}",
+    "toast": {
+      "submitted": "Details submitted for verification.",
+      "accepted": "Partner Handbook accepted. Moving to training.",
+      "trained": "Training complete!"
+    },
+    "steps": {
+      "identity": {
+        "title": "Identity & bank",
+        "subtitle": "KYC & payout details"
+      },
+      "agreement": {
+        "title": "Partner Handbook",
+        "subtitle": "Read & sign terms"
+      },
+      "training": {
+        "title": "Short training",
+        "subtitle": "Watch 5 short videos"
+      }
+    },
+    "states": {
+      "approved": "Approved",
+      "checking": "We are checking it",
+      "needsChange": "Needs a change",
+      "notApproved": "Not approved",
+      "toDo": "To do",
+      "signed": "Signed",
+      "done": "Done",
+      "accepted": "Accepted"
+    },
+    "title": "Set up your partner account",
+    "titleActive": "Your partner account",
+    "sub": "Complete these three steps to activate your referral links.",
+    "subActive": "Your details, agreement and training — switch between steps anytime.",
+    "activeAlert": "<b>You are an active partner.</b> Your links are live on the <link>Referred Businesses</link> page.",
+    "stepOf": "Step {step, number} of {total, number}",
+    "completedOf": "{done, number} of {total, number} completed",
+    "percent": "{pct, number, percent} complete",
+    "stepsLabel": "Onboarding steps",
+    "identity": {
+      "title": "1. Your identity and payout account",
+      "sub": "So we know who you are, and where to pay your commission.",
+      "whatToChange": "What to change:",
+      "rejected": "We could not approve these details.",
+      "contact": "<link>Contact partner support</link> to talk it through.",
+      "change": "Change details",
+      "changedNote": "Changed details go back to our team to check. Your account stays active while they do.",
+      "aboutYou": "About you",
+      "proof": "Proof of identity",
+      "payTo": "Where to pay you"
+    },
+    "fields": {
+      "organisation": "Organisation",
+      "phone": "Phone",
+      "phoneHint": "For example +234 803 000 0000",
+      "location": "Location",
+      "state": "State",
+      "city": "City or town",
+      "virtualAccount": "Virtual account",
+      "payoutBank": "Payout bank",
+      "verified": "Verified",
+      "notAdded": "Not added yet",
+      "accountName": "Account name",
+      "accountNameHint": "As your bank shows it. It must match your ID.",
+      "idType": "ID type",
+      "idNumber": "ID number",
+      "cac": "CAC number",
+      "cacHint": "Only if you partner as a registered business.",
+      "accountType": "Account type",
+      "bankAccount": "Bank account",
+      "provider": "Provider",
+      "bank": "Bank",
+      "providerHint": "For example OPay, Moniepoint or PalmPay.",
+      "accountNumber": "Account number",
+      "accountNumberHint": "10 digits."
+    },
+    "idTypes": {
+      "NIN": "National Identity Number (NIN)",
+      "BVN": "Bank Verification Number (BVN)",
+      "Passport": "International passport",
+      "DriversLicense": "Driver’s licence"
+    },
+    "errors": {
+      "org": "Enter your organisation.",
+      "id": "Enter the number on your ID.",
+      "provider": "Enter the provider.",
+      "bank": "Enter your bank.",
+      "accountNumber": "Enter the 10-digit account number.",
+      "accountName": "Enter the account name."
+    },
+    "saveContinue": "Save & continue",
+    "cancel": "Cancel",
+    "agreement": {
+      "title": "2. The Partner Handbook",
+      "sub": "Read the handbook, then accept it by typing your full legal name.",
+      "handbook": "Barakah Suite Partner Handbook",
+      "handbookMeta": "Version 2.0, December 2026 · PDF, 13 pages",
+      "download": "Download",
+      "acceptedOn": "Accepted on <b>{date}</b>",
+      "statement": "I confirm that I have received, read and understood the Barakah Suite Partner Handbook and the approved terms applicable to my assigned partner category. I agree to comply with its rules, responsibilities, confidentiality requirements, referral and commission policies, and code of conduct. I understand that I must not promise financing approval, guaranteed funding, income or results, or act beyond my assigned authority. By entering my full legal name and submitting this acknowledgement, I confirm my acceptance.",
+      "englishOnly": "",
+      "readAgree": "I have read the Partner Handbook and agree to the statement above.",
+      "typeName": "Type your full legal name",
+      "accept": "Accept and continue"
+    },
+    "training": {
+      "title": "3. Short training",
+      "sub": "What Barakah Suite does, so you can explain it well.",
+      "completedOn": "Completed on <b>{date}</b>.",
+      "openReferrals": "Open Referred Businesses",
+      "complete": "I have completed the training",
+      "watchNote": "Watch at least {pct, number, percent} of the main video for each of the five topics to unlock completion."
+    },
+    "back": "Back: {step}",
+    "next": "Next: {step}",
+    "goReferrals": "Go to Referred Businesses"
+  },
+  "training": {
+    "intro": "Watch the main video for each topic, at least {pct, number, percent} of it. Skipping ahead does not count.",
+    "topicsDone": "{done, number} of {total, number} topics done",
+    "mainVideo": "Main video",
+    "extraVideo": "Extra video, optional",
+    "watched": "{pct, number, percent} watched",
+    "doneLower": "done",
+    "needed": "{pct, number, percent} needed",
+    "videosFor": "Videos for {topic}",
+    "mainVideoNote": "(main video)",
+    "done": "Done",
+    "notStarted": "Not started",
+    "topics": {
+      "accounting": "Accounting, invoices and the bank match",
+      "sales": "Sales, stock and delivery",
+      "staff": "Staff and payroll",
+      "halal": "Zakah, waqf and halal finance",
+      "ethics": "Selling ethically: the right business, the right plan, no pressure"
+    },
+    "videos": {
+      "k7Qo48ntYCA": "Creating invoices",
+      "6l-mFfZ5XXs": "Recording payment for sales invoices",
+      "NWsgkugGzzw": "Adding customers",
+      "xaeDek8RiuI": "Reports",
+      "3CRcKzK_rww": "Inventory management",
+      "rri86mdUxw4": "Waybills",
+      "fuySjpsFvL0": "CRM",
+      "7Zt00i2HWIA": "HR management",
+      "0F0SvSVIj9w": "Payroll",
+      "MNO-mxXa-f4": "Barakah Suite intro",
+      "sNlHS0AS5og": "Barakah Suite reveal",
+      "SVzdkUNXJQw": "Registration walkthrough",
+      "a0oa5M_Micc": "Registration on a phone",
+      "fi8pxhpYZps": "Setting up your organisation"
+    },
+    "playerFailed": "The video player could not load. Check your connection, or <link>watch it on YouTube</link>; progress is only counted when it plays here."
+  },
+  "ui": {
+    "status": {
+      "draft": "Draft",
+      "submitted": "Submitted",
+      "open": "Open",
+      "partially_paid": "Partially paid",
+      "paid": "Paid",
+      "overdue": "Overdue",
+      "cancelled": "Cancelled",
+      "issued": "Issued",
+      "posted": "Posted",
+      "pending_approval": "Pending approval",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "under_review": "Under review",
+      "changes_requested": "Changes requested",
+      "trialing": "Trial",
+      "active": "Active",
+      "past_due": "Past due",
+      "expired": "Expired",
+      "packed": "Packed",
+      "dispatched": "Dispatched",
+      "partially_delivered": "Partly delivered",
+      "delivered": "Delivered"
+    },
+    "show": "Show",
+    "hide": "Hide",
+    "close": "Close",
+    "dismiss": "Dismiss notification",
+    "actions": "Actions",
+    "actionFailed": "That did not work. Try again.",
+    "readOnly": "View-only: your trial or subscription has ended. Choose a plan to make changes.",
+    "theme": {
+      "darkMode": "Dark mode",
+      "toLight": "Switch to light mode",
+      "toDark": "Switch to dark mode",
+      "appearance": "Appearance",
+      "light": "Light",
+      "dark": "Dark",
+      "device": "Device"
+    }
+  }
+}

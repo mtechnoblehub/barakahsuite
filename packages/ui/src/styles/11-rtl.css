@@ -1,0 +1,27 @@
+/*
+ * Right-to-left (Arabic, <html dir="rtl">). Layout already uses logical properties (inline-start/end), so it mirrors on
+ * its own; this file covers what does not: icons that point sideways, and movements along the line.
+ */
+
+/* Arrows and chevrons that point along the line. `scale` (not transform) so it combines with a rotation a component
+   already gives the icon: a back link's chevron turned to point left then points right, the way back in Arabic. */
+[dir='rtl'] .ico-flip {
+  scale: -1 1;
+}
+
+/* switches slide their knob toward the end of the line */
+[dir='rtl'] .switch[aria-checked='true'] .switch-track::after {
+  transform: translateX(-18px);
+}
+[dir='rtl'] .be-switch input:checked + .be-switch-track::after {
+  transform: translateX(-16px);
+}
+
+/* Arabic letters need a little more height than Latin ones, and are never spaced out */
+[dir='rtl'] body {
+  line-height: 1.7;
+  letter-spacing: normal;
+}
+[dir='rtl'] :is(h1, h2, h3, h4, .eyebrow, .label, th) {
+  letter-spacing: normal;
+}

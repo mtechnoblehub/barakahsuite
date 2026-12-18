@@ -1,0 +1,275 @@
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 300;
+  src: url('fonts/Poppins-Light.woff') format('woff');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 400;
+  src: url('fonts/Poppins-Regular.woff') format('woff');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 500;
+  src: url('fonts/Poppins-Medium.woff') format('woff');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 600;
+  src: url('fonts/Poppins-SemiBold.woff') format('woff');
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 700;
+  src: url('fonts/Poppins-Bold.woff') format('woff');
+  font-display: swap;
+}
+
+/*
+ * Poppins has no Hausa hooked letters (Ɓ ɓ Ɗ ɗ Ƙ ƙ). These Noto Sans faces carry only those six, under the same family
+ * name: unicode-range sends just those letters to them, and a browser fetches one only for a page that has them.
+ * Subsets of Noto Sans (SIL Open Font License 1.1, see fonts/NotoSans-OFL.txt), one per Poppins weight.
+ */
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 300;
+  src: url('fonts/NotoSans-Hausa-Light.woff') format('woff');
+  unicode-range: U+0181, U+018A, U+0198-0199, U+0253, U+0257;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 400;
+  src: url('fonts/NotoSans-Hausa-Regular.woff') format('woff');
+  unicode-range: U+0181, U+018A, U+0198-0199, U+0253, U+0257;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 500;
+  src: url('fonts/NotoSans-Hausa-Medium.woff') format('woff');
+  unicode-range: U+0181, U+018A, U+0198-0199, U+0253, U+0257;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 600;
+  src: url('fonts/NotoSans-Hausa-SemiBold.woff') format('woff');
+  unicode-range: U+0181, U+018A, U+0198-0199, U+0253, U+0257;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 700;
+  src: url('fonts/NotoSans-Hausa-Bold.woff') format('woff');
+  unicode-range: U+0181, U+018A, U+0198-0199, U+0253, U+0257;
+  font-display: swap;
+}
+
+/*
+ * Arabic, for the Arabic interface: Noto Sans Arabic under the same family name, so Arabic letters (and Arabic-Indic
+ * digits) are drawn by it and everything else stays Poppins. A browser fetches a face only for a page with Arabic text.
+ * Noto Sans Arabic 5.3.1, Arabic subset (SIL Open Font License 1.1, see fonts/NotoSans-OFL.txt).
+ */
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 300;
+  src: url('fonts/NotoSansArabic-Light.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFC;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 400;
+  src: url('fonts/NotoSansArabic-Regular.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFC;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 500;
+  src: url('fonts/NotoSansArabic-Medium.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFC;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 600;
+  src: url('fonts/NotoSansArabic-SemiBold.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFC;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Poppins';
+  font-weight: 700;
+  src: url('fonts/NotoSansArabic-Bold.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFC;
+  font-display: swap;
+}
+
+:root {
+  --green-950: #091f14;
+  --green-900: #0f2f1f;
+  --green-800: #164f32;
+  --green-700: #1f6b45;
+  --green-600: #257d51;
+  --green-500: #3d8b63;
+  --green-300: #9bc0ac;
+  --green-100: #e7f3ec;
+  --green-50: #f3f7f4;
+
+  --yellow-600: #b29214;
+  --yellow-500: #d5b523;
+  --yellow-400: #e3c645;
+  --yellow-100: #fbf4d6;
+  --yellow-50: #fdfaf0;
+
+  --gradient-brand: linear-gradient(135deg, #12bd3b 0%, #1f6b45 58%, #13472c 100%);
+  --gradient-gold: linear-gradient(135deg, #e5ca4e 0%, #d5b523 68%, #bc9c17 100%);
+  --gradient-forest: linear-gradient(180deg, #103220 0%, #091d12 100%);
+
+  --ink: #0f1d15;
+  --ink-soft: #26382e;
+  --muted: #55655c;
+  --border: #dfe5e0;
+  --border-strong: #85948b;
+  --surface: #f7f8f6;
+  --surface-subtle: #f2f4f1;
+  --white: #ffffff;
+
+  --success-text: #155c37;
+  --success-bg: #e7f4ec;
+  --success-border: rgba(21, 92, 55, 0.16);
+  --warning-text: #6e5800;
+  --warning-bg: #fbf4d6;
+  --warning-border: rgba(181, 146, 20, 0.24);
+  --danger: #b42318;
+  --danger-text: #8f1d16;
+  --danger-bg: #fef0ef;
+  --danger-border: rgba(180, 35, 24, 0.18);
+  --info-text: #1b5482;
+  --info-bg: #eaf2fa;
+  --info-border: rgba(27, 84, 130, 0.18);
+
+  --bg: var(--surface);
+  --card: var(--white);
+  --text: var(--ink);
+  --text-muted: var(--muted);
+  --primary: var(--green-700);
+  --primary-hover: var(--green-800);
+  --primary-top: var(--green-600);
+  --on-primary: #ffffff;
+  --focus: var(--green-700);
+  --accent-text: var(--green-700);
+  --sidebar-bg: var(--green-950);
+  --sidebar-text: #dce8e1;
+
+  --font: 'Poppins', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.0625rem;
+  --text-xl: 1.3125rem;
+  --text-2xl: 1.6875rem;
+  --text-3xl: 2.25rem;
+
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+  --s-8: 64px;
+
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-xl: 18px;
+  --r-pill: 999px;
+
+  --shadow-1: 0 1px 2px rgba(10, 26, 17, 0.04), 0 1px 1px rgba(10, 26, 17, 0.02);
+  --shadow-hover: 0 6px 18px -4px rgba(10, 26, 17, 0.08), 0 2px 4px rgba(10, 26, 17, 0.04);
+  --shadow-2: 0 20px 48px -10px rgba(10, 26, 17, 0.18), 0 4px 14px rgba(10, 26, 17, 0.06);
+  --ring: 0 0 0 3px rgba(31, 107, 69, 0.18);
+  --line: rgba(15, 29, 21, 0.085);
+
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --dur-fast: 120ms;
+  --dur: 200ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur: 0ms;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: var(--text-md);
+  line-height: 1.55;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.022em;
+}
+
+h1 {
+  letter-spacing: -0.028em;
+}
+
+p {
+  margin: 0;
+}
+
+:focus-visible {
+  outline: 2.5px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
+
+.money,
+.num {
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings:
+    'tnum' 1,
+    'lnum' 1;
+  white-space: nowrap;
+}
+
+.money.neg {
+  color: var(--danger-text);
+}

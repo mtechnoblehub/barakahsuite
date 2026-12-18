@@ -1,0 +1,68 @@
+'use client';
+import { Alert, Button, Modal } from '@barakah/ui';
+import { type ReactNode, useState } from 'react';
+import { useSubmit } from '@/lib/use-submit';
+
+export function ConfirmDialog({
+  open,
+  title,
+  children,
+  confirmLabel,
+  keepLabel = 'Keep it',
+  danger = true,
+  pending,
+  error,
+  onConfirm,
+  onClose,
+}: {
+  open: boolean;
+  title: string;
+  children: ReactNode;
+  confirmLabel: string;
+  keepLabel?: string;
+  danger?: boolean;
+  pending?: boolean;
+  error?: string | null;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal open={open} onClose={onClose} title={title}>
+      <>
+        {error && <Alert tone="danger">{error}</Alert>}
+        <div className="muted">{children}</div>
+        <div className="modal-actions">
+          <Button allowReadOnly variant="ghost" onClick={onClose}>
+            {keepLabel}
+          </Button>
+          <Button variant={danger ? 'danger' : 'primary'} loading={pending} onClick={onConfirm}>
+            {confirmLabel}
+          </Button>
+        </div>
+      </>
+    </Modal>
+  );
+}
+
+export function DeleteDraft({ noun, onDelete }: { noun: string; onDelete: () => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const s = useSubmit();
+  return (
+    <>
+      <Button variant="ghost" onClick={() => setOpen(true)}>
+        Delete draft
+      </Button>
+      <ConfirmDialog
+        open={open}
+        title={`Delete this ${noun} draft?`}
+        confirmLabel="Delete draft"
+        pending={s.pending}
+        onClose={() => setOpen(false)}
+        onConfirm={() => void s.run(onDelete)}
+      >
+        It has not been recorded in the books, so nothing else changes. But the draft is removed for
+        good and cannot be brought back.
+      </ConfirmDialog>
+    </>
+  );
+}

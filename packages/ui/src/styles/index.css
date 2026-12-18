@@ -1,0 +1,17 @@
+@import './tokens.css';
+@import './components.css';
+@import './01-foundation.css';
+@import './02-dashboard-and-menus.css';
+@import './03-approvals.css';
+@import './04-accounting.css';
+@import './05-public-invoice.css';
+@import './06-phones-and-refinements.css';
+@import './07-roles.css';
+@import './08-admin-console.css';
+@import './crm.css';
+@import './hr-talent.css';
+@import './dashboard.css';
+@import './blog.css';
+@import './09-dark.css';
+@import './11-rtl.css';
+@import './10-print.css';

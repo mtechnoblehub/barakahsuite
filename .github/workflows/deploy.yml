@@ -1,0 +1,70 @@
+name: Deploy
+# Builds the five images, pushes them to GitHub's container registry, then releases them on the Lightsail server.
+# Run it from the Actions tab (Deploy > Run workflow). Settings it needs: docs/deploy-aws.md, step 6.
+on:
+  workflow_dispatch:
+concurrency: { group: deploy-production, cancel-in-progress: false }
+permissions:
+  contents: read
+  packages: write # push the images; the server pulls them with this run's short-lived token
+env:
+  DOMAIN: ${{ vars.DOMAIN }}
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        app: [api, web, site, admin, partners]
+    steps:
+      - uses: actions/checkout@v4
+      - name: The image's name
+        id: name
+        run: echo "prefix=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/barakah" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/${{ matrix.app }}.Dockerfile
+          platforms: linux/amd64 # the server is x86: the virus scanner has no ARM image
+          push: true
+          tags: ${{ steps.name.outputs.prefix }}/${{ matrix.app }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+          # the web apps' public addresses are baked in at build time; the API image ignores these
+          build-args: |
+            NEXT_PUBLIC_API_URL=https://api.${{ env.DOMAIN }}
+            NEXT_PUBLIC_APP_URL=https://app.${{ env.DOMAIN }}
+            NEXT_PUBLIC_SITE_URL=https://${{ env.DOMAIN }}
+            NEXT_PUBLIC_PARTNER_URL=https://partners.${{ env.DOMAIN }}
+            NEXT_PUBLIC_LOCALE_COOKIE_DOMAIN=.${{ env.DOMAIN }}
+
+  release:
+    needs: images
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trust only the server's own key
+        env:
+          SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Copy the server's files (compose, Caddy, scripts)
+        run: |
+          scp -q -r infra/server/compose.yml infra/server/Caddyfile infra/server/scripts \
+            "ubuntu@${{ secrets.SERVER_HOST }}:/opt/barakah/"
+      - name: Release
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$TOKEN" | ssh "ubuntu@${{ secrets.SERVER_HOST }}" \
+            "docker login ghcr.io -u ${{ github.actor }} --password-stdin >/dev/null && /opt/barakah/scripts/deploy.sh ${{ github.sha }}"

@@ -1,17 +1,6 @@
 # Barakah Suite
 
 Multi-tenant business and Islamic finance platform for Nigerian small and medium businesses.
-Client: MTECH Noble Hub International Ltd. See [docs/](docs/) for the PRD and TRD.
-
-## Project status
-
-| Milestone                      | Status                                                                                                                                                                                                   |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| M1 Discovery and documentation | Accepted. See `docs/`                                                                                                                                                                                    |
-| M2 UI/UX design                | Accepted. See `design/`                                                                                                                                                                                  |
-| M3 Core platform               | Built and tested locally across S1 to S7; S8 (staging on AWS) and live Paystack verification require deployment keys. [docs/M3_Build_Plan.md](docs/M3_Build_Plan.md). Decisions: [docs/adr/](docs/adr/). |
-| M4 ERP & Operations            | Implemented (Inventory, HR/Leave, Payroll, CRM, Fixed Assets, Projects, Workflows, Attachments, Reports).                                                                                                |
-| M5 Ecosystem, Islamic & Admin  | Implemented across M5-S1 to M5-S5, PRD Module 13 (Halal Finance), Module 14 (Investments), and all 15 Admin Console sections. [docs/M5_Build_Plan.md](docs/M5_Build_Plan.md).                            |
 
 ## What you can run today
 
