@@ -207,7 +207,7 @@
   --sidebar-border: var(--border);
   --sidebar-text: var(--ink-soft);
   --sidebar-text-strong: var(--ink);
-  --sidebar-muted: #76746e;
+  --sidebar-muted: #66645e; /* 5.3:1 on the beige sidebar: the small group labels need 4.5:1 */
   --sidebar-hover: rgba(10, 31, 60, 0.045);
   --sidebar-active-bg: var(--white);
   --sidebar-active-text: var(--barakah-green);

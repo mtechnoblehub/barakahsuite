@@ -80,7 +80,8 @@
 }
 .btn-accent:hover {
   background: var(--gold-600);
-  color: #ffffff;
+  /* the blue stays: white on this gold is 3.1:1, blue is 5.4:1 */
+  color: var(--barakah-blue);
   box-shadow: 0 6px 16px rgba(212, 175, 55, 0.28);
   transform: translateY(-1px);
 }
@@ -744,7 +745,8 @@ a.side-card:hover {
   font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.07em;
-  color: var(--barakah-green);
+  /* Barakah Green on light, the brighter green on dark (Barakah Green itself is 2.7:1 on the dark sidebar) */
+  color: var(--accent-text);
 }
 .side-card .bar {
   block-size: 5px;
