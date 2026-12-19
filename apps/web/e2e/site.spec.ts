@@ -194,15 +194,22 @@ test('the developer page explains the API and links to a valid OpenAPI descripti
   ).toBeVisible();
   await expect(page.getByText('Node.js', { exact: true })).toBeVisible();
   const spec = page.getByRole('link', { name: 'OpenAPI description' }).first();
-  const href = await spec.getAttribute('href');
-  expect(href).toMatch(/\/v1\/openapi\.json$/);
-  const doc = await request.get(href!);
-  expect(doc.ok()).toBe(true);
-  expect((await doc.json()).openapi).toBe('3.1.0');
+  await expect(spec).toHaveAttribute('href', '/developers/reference');
   await expect(
     page.getByRole('contentinfo').getByRole('link', { name: 'API for developers' }),
   ).toBeVisible();
   await expectAccessible(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await expectNoHorizontalScroll(page);
+
+  await page.goto(`${SITE}/developers/reference`);
+  await expect(
+    page.getByRole('heading', { name: 'Interactive API Explorer', exact: true, level: 1 }),
+  ).toBeVisible();
+  const rawSpec = page.getByRole('link', { name: 'Download OpenAPI JSON' });
+  const href = await rawSpec.getAttribute('href');
+  expect(href).toMatch(/\/v1\/openapi\.json$/);
+  const doc = await request.get(href!);
+  expect(doc.ok()).toBe(true);
+  expect((await doc.json()).openapi).toBe('3.1.0');
 });
