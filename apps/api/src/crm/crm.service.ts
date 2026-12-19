@@ -813,8 +813,8 @@ export class CrmService {
            FROM leads l
            LEFT JOIN users u ON u.id = l.owner_id
            LEFT JOIN lead_sources s ON s.id = l.source_id
-          WHERE ($1::date IS NULL OR l.created_at >= $1::date)
-            AND ($2::date IS NULL OR l.created_at < ($2::date + 1))
+          WHERE ($1::date IS NULL OR l.created_at >= ($1::date::timestamp AT TIME ZONE 'Africa/Lagos'))
+            AND ($2::date IS NULL OR l.created_at < (($2::date + 1)::timestamp AT TIME ZONE 'Africa/Lagos'))
           GROUP BY 1 ORDER BY won_value DESC, label`,
         [q.from ?? null, q.to ?? null],
       );
@@ -890,8 +890,8 @@ export class CrmService {
              FROM leads l
              LEFT JOIN users u ON u.id = l.owner_id
             WHERE ($1::uuid IS NULL OR l.owner_id = $1)
-              AND ($2::date IS NULL OR l.created_at >= $2::date)
-              AND ($3::date IS NULL OR l.created_at < ($3::date + 1))
+              AND ($2::date IS NULL OR l.created_at >= ($2::date::timestamp AT TIME ZONE 'Africa/Lagos'))
+              AND ($3::date IS NULL OR l.created_at < (($3::date + 1)::timestamp AT TIME ZONE 'Africa/Lagos'))
             GROUP BY l.owner_id, u.name
          )
          SELECT rl.owner_id,

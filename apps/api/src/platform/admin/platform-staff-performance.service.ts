@@ -187,14 +187,14 @@ export class PlatformStaffPerformanceService {
                        FROM tenants t
                       WHERE (t.sales_staff_id = pu.id
                              OR (pu.sales_code IS NOT NULL AND UPPER(COALESCE(t.referral_code,'')) = UPPER(pu.sales_code)))
-                        AND t.created_at::date BETWEEN $1::date AND $2::date) AS total_customers,
+                        AND (t.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date) AS total_customers,
                     (SELECT COUNT(DISTINCT t.id)::int
                        FROM tenants t
                        LEFT JOIN subscriptions s ON s.tenant_id = t.id
                       WHERE (t.sales_staff_id = pu.id
                              OR (pu.sales_code IS NOT NULL AND UPPER(COALESCE(t.referral_code,'')) = UPPER(pu.sales_code)))
                         AND COALESCE(s.status, 'trialing') = 'trialing'
-                        AND t.created_at::date BETWEEN $1::date AND $2::date) AS trial_customers,
+                        AND (t.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date) AS trial_customers,
                     (SELECT COUNT(DISTINCT t.id)::int
                        FROM tenants t
                        JOIN subscriptions s ON s.tenant_id = t.id
@@ -202,27 +202,27 @@ export class PlatformStaffPerformanceService {
                              OR (pu.sales_code IS NOT NULL AND UPPER(COALESCE(t.referral_code,'')) = UPPER(pu.sales_code)))
                         AND s.status = 'active'
                         AND EXISTS (SELECT 1 FROM settlements st WHERE st.tenant_id = t.id AND st.amount_paid > 0)
-                        AND t.created_at::date BETWEEN $1::date AND $2::date) AS paying_customers,
+                        AND (t.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date) AS paying_customers,
                     COALESCE((SELECT SUM(st.amount_paid)
                                 FROM settlements st
                                 JOIN tenants t ON t.id = st.tenant_id
                                WHERE (t.sales_staff_id = pu.id
                                       OR (pu.sales_code IS NOT NULL AND UPPER(COALESCE(t.referral_code,'')) = UPPER(pu.sales_code)))
-                                 AND st.created_at::date BETWEEN $1::date AND $2::date), 0)::text AS revenue_kobo,
+                                 AND (st.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date), 0)::text AS revenue_kobo,
                     COALESCE((SELECT SUM(c.commission_amount_kobo)
                                 FROM staff_sales_commissions c
                                WHERE c.staff_id = pu.id AND c.status <> 'reversed'
-                                 AND c.created_at::date BETWEEN $1::date AND $2::date), 0)::text AS comm_earned_kobo,
+                                 AND (c.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date), 0)::text AS comm_earned_kobo,
                     COALESCE((SELECT SUM(c.commission_amount_kobo)
                                 FROM staff_sales_commissions c
                                WHERE c.staff_id = pu.id AND c.status = 'paid'
-                                 AND c.created_at::date BETWEEN $1::date AND $2::date), 0)::text AS comm_paid_kobo,
+                                 AND (c.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date), 0)::text AS comm_paid_kobo,
                     (SELECT COUNT(*)::int FROM admin_sales_leads l
                       WHERE l.assigned_staff_id = pu.id
-                        AND l.created_at::date BETWEEN $1::date AND $2::date) AS crm_leads_total,
+                        AND (l.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date) AS crm_leads_total,
                     (SELECT COUNT(*)::int FROM admin_sales_leads l
                       WHERE l.assigned_staff_id = pu.id AND l.stage = 'converted'
-                        AND COALESCE(l.converted_at, l.updated_at)::date BETWEEN $1::date AND $2::date) AS crm_leads_converted,
+                        AND (COALESCE(l.converted_at, l.updated_at) AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date) AS crm_leads_converted,
                     (SELECT COUNT(*)::int FROM admin_sales_leads l
                       WHERE l.assigned_staff_id = pu.id
                         AND l.next_follow_up_at IS NOT NULL
@@ -256,7 +256,7 @@ export class PlatformStaffPerformanceService {
              JOIN platform_users pu ON pu.id = c.staff_id
              JOIN tenants t ON t.id = c.tenant_id
             WHERE ($1::uuid IS NULL OR c.staff_id = $1)
-              AND c.created_at::date BETWEEN $2::date AND $3::date
+              AND (c.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $2::date AND $3::date
             ORDER BY c.created_at DESC
             LIMIT 100`,
           [filters.staffId || null, fromDate, toDate],
@@ -281,8 +281,8 @@ export class PlatformStaffPerformanceService {
                     COALESCE(SUM(sessions_conducted), 0)::int AS sessions_conducted,
                     ROUND(AVG(EXTRACT(EPOCH FROM (completed_at - assigned_at)) / 86400.0) FILTER (WHERE status = 'completed' AND completed_at IS NOT NULL)::numeric, 1)::text AS avg_days
                FROM staff_implementations
-              WHERE assigned_at::date BETWEEN $1::date AND $2::date
-                 OR (completed_at IS NOT NULL AND completed_at::date BETWEEN $1::date AND $2::date)
+              WHERE (assigned_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date
+                 OR (completed_at IS NOT NULL AND (completed_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date)
               GROUP BY staff_id`,
             [fromDate, toDate],
           )
@@ -297,7 +297,7 @@ export class PlatformStaffPerformanceService {
                FROM enquiries
               WHERE kind = 'demo'
                 AND demo_completed_by IS NOT NULL
-                AND demo_completed_at::date BETWEEN $1::date AND $2::date
+                AND (demo_completed_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date
               GROUP BY demo_completed_by`,
             [fromDate, toDate],
           )
@@ -328,26 +328,26 @@ export class PlatformStaffPerformanceService {
                     -- period it was resolved, and outstanding work is what they hold open now
                     (SELECT COUNT(*)::int FROM support_tickets st
                       WHERE (st.assigned_to = pu.id OR st.resolved_by = pu.id)
-                        AND (st.created_at::date BETWEEN $1::date AND $2::date
-                             OR st.resolved_at::date BETWEEN $1::date AND $2::date)) AS tickets_handled,
+                        AND ((st.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date
+                             OR (st.resolved_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date)) AS tickets_handled,
                     (SELECT COUNT(*)::int FROM support_tickets st
                       WHERE COALESCE(st.resolved_by, st.assigned_to) = pu.id AND st.status IN ('resolved', 'closed')
-                        AND st.resolved_at::date BETWEEN $1::date AND $2::date) AS tickets_resolved,
+                        AND (st.resolved_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date) AS tickets_resolved,
                     (SELECT COUNT(*)::int FROM support_tickets st
                       WHERE st.assigned_to = pu.id
                         AND st.status IN ('open', 'in_progress', 'waiting_customer')) AS tickets_outstanding,
                     (SELECT ROUND(AVG(EXTRACT(EPOCH FROM (st.first_responded_at - st.created_at)) / 3600.0)::numeric, 1)::text
                        FROM support_tickets st
                       WHERE st.assigned_to = pu.id AND st.first_responded_at IS NOT NULL
-                        AND st.created_at::date BETWEEN $1::date AND $2::date) AS avg_response_hours,
+                        AND (st.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date) AS avg_response_hours,
                     (SELECT ROUND(AVG(EXTRACT(EPOCH FROM (st.resolved_at - st.created_at)) / 3600.0)::numeric, 1)::text
                        FROM support_tickets st
                       WHERE COALESCE(st.resolved_by, st.assigned_to) = pu.id AND st.resolved_at IS NOT NULL
-                        AND st.resolved_at::date BETWEEN $1::date AND $2::date) AS avg_resolution_hours,
+                        AND (st.resolved_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date) AS avg_resolution_hours,
                     (SELECT ROUND(AVG(st.satisfaction_rating)::numeric, 2)::text
                        FROM support_tickets st
                       WHERE COALESCE(st.resolved_by, st.assigned_to) = pu.id AND st.satisfaction_rating IS NOT NULL
-                        AND st.resolved_at::date BETWEEN $1::date AND $2::date) AS avg_csat
+                        AND (st.resolved_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date) AS avg_csat
                FROM platform_users pu
               WHERE pu.status = 'active'`,
             [fromDate, toDate],
@@ -502,10 +502,10 @@ export class PlatformStaffPerformanceService {
           ytd_kobo: string;
           ytd_count: number;
         }>(
-          `SELECT COALESCE(SUM(amount_kobo) FILTER (WHERE COALESCE(reviewed_at, created_at)::date BETWEEN $1::date AND $2::date), 0)::text AS period_kobo,
-                  COUNT(*) FILTER (WHERE COALESCE(reviewed_at, created_at)::date BETWEEN $1::date AND $2::date)::int AS period_count,
-                  COALESCE(SUM(amount_kobo) FILTER (WHERE COALESCE(reviewed_at, created_at)::date BETWEEN $3::date AND $2::date), 0)::text AS ytd_kobo,
-                  COUNT(*) FILTER (WHERE COALESCE(reviewed_at, created_at)::date BETWEEN $3::date AND $2::date)::int AS ytd_count
+          `SELECT COALESCE(SUM(amount_kobo) FILTER (WHERE (COALESCE(reviewed_at, created_at) AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date), 0)::text AS period_kobo,
+                  COUNT(*) FILTER (WHERE (COALESCE(reviewed_at, created_at) AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date)::int AS period_count,
+                  COALESCE(SUM(amount_kobo) FILTER (WHERE (COALESCE(reviewed_at, created_at) AT TIME ZONE 'Africa/Lagos')::date BETWEEN $3::date AND $2::date), 0)::text AS ytd_kobo,
+                  COUNT(*) FILTER (WHERE (COALESCE(reviewed_at, created_at) AT TIME ZONE 'Africa/Lagos')::date BETWEEN $3::date AND $2::date)::int AS ytd_count
              FROM investment_applications
             WHERE status = 'approved'`,
           [fromDate, toDate, ytdStart],
@@ -520,11 +520,11 @@ export class PlatformStaffPerformanceService {
           ytd_count: number;
         }>(
           `WITH all_approved AS (
-             SELECT requested_amount_kobo AS amount_kobo, COALESCE(decided_at, created_at)::date AS dt
+             SELECT requested_amount_kobo AS amount_kobo, (COALESCE(decided_at, created_at) AT TIME ZONE 'Africa/Lagos')::date AS dt
                FROM funding_applications
               WHERE status = 'approved'
              UNION ALL
-             SELECT requested_amount_kobo AS amount_kobo, COALESCE(reviewed_at, created_at)::date AS dt
+             SELECT requested_amount_kobo AS amount_kobo, (COALESCE(reviewed_at, created_at) AT TIME ZONE 'Africa/Lagos')::date AS dt
                FROM financing_applications
               WHERE status IN ('approved', 'disbursed')
            )
@@ -550,27 +550,27 @@ export class PlatformStaffPerformanceService {
                     COALESCE((SELECT SUM(ia.amount_kobo)
                                 FROM investment_applications ia
                                WHERE ia.reviewed_by = pu.id AND ia.status = 'approved'
-                                 AND COALESCE(ia.reviewed_at, ia.created_at)::date BETWEEN $1::date AND $2::date), 0)::text AS inv_kobo,
+                                 AND (COALESCE(ia.reviewed_at, ia.created_at) AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date), 0)::text AS inv_kobo,
                     (SELECT COUNT(*)::int
                        FROM investment_applications ia
                       WHERE ia.reviewed_by = pu.id AND ia.status = 'approved'
-                        AND COALESCE(ia.reviewed_at, ia.created_at)::date BETWEEN $1::date AND $2::date) AS inv_count,
+                        AND (COALESCE(ia.reviewed_at, ia.created_at) AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date) AS inv_count,
                     (COALESCE((SELECT SUM(fa.requested_amount_kobo)
                                  FROM funding_applications fa
                                 WHERE fa.reviewed_by = pu.id AND fa.status = 'approved'
-                                  AND COALESCE(fa.decided_at, fa.created_at)::date BETWEEN $1::date AND $2::date), 0)
+                                  AND (COALESCE(fa.decided_at, fa.created_at) AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date), 0)
                      + COALESCE((SELECT SUM(fi.requested_amount_kobo)
                                    FROM financing_applications fi
                                   WHERE fi.reviewed_by = pu.id AND fi.status IN ('approved', 'disbursed')
-                                    AND COALESCE(fi.reviewed_at, fi.created_at)::date BETWEEN $1::date AND $2::date), 0))::text AS fund_kobo,
+                                    AND (COALESCE(fi.reviewed_at, fi.created_at) AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date), 0))::text AS fund_kobo,
                     ((SELECT COUNT(*)::int
                         FROM funding_applications fa
                        WHERE fa.reviewed_by = pu.id AND fa.status = 'approved'
-                         AND COALESCE(fa.decided_at, fa.created_at)::date BETWEEN $1::date AND $2::date)
+                         AND (COALESCE(fa.decided_at, fa.created_at) AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date)
                      + (SELECT COUNT(*)::int
                           FROM financing_applications fi
                          WHERE fi.reviewed_by = pu.id AND fi.status IN ('approved', 'disbursed')
-                           AND COALESCE(fi.reviewed_at, fi.created_at)::date BETWEEN $1::date AND $2::date))::int AS fund_count
+                           AND (COALESCE(fi.reviewed_at, fi.created_at) AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date))::int AS fund_count
                FROM platform_users pu
               WHERE pu.status = 'active'`,
             [fromDate, toDate],
