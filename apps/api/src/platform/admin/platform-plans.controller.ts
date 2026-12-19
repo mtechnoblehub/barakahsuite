@@ -19,7 +19,7 @@ import { PlatformGuard, type StaffRequest } from './platform.guard.js';
 import { need } from './staff-permissions.js';
 
 const uuid = new ParseUUIDPipe();
-const tierSchema = z.enum(['free', 'starter', 'growth', 'enterprise', 'foundation']);
+const tierSchema = z.enum(['free', 'starter', 'growth', 'enterprise', 'foundation', 'demo']);
 const koboAmount = z.union([
   z.string().regex(/^\d+$/, 'Must be a whole number in kobo'),
   z

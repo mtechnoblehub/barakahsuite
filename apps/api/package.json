@@ -22,7 +22,9 @@
     "bootstrap": "node --env-file-if-exists=../../.env --import tsx src/db/bootstrap-cli.ts",
     "seed:demo": "node --env-file-if-exists=../../.env --import tsx src/seed-demo.ts",
     "platform:create-staff": "node --env-file-if-exists=../../.env --import tsx src/platform/admin/create-staff-cli.ts",
-    "platform:create-staff:prod": "node dist/platform/admin/create-staff-cli.js"
+    "platform:create-staff:prod": "node dist/platform/admin/create-staff-cli.js",
+    "demo:provision": "node --env-file-if-exists=../../.env --import tsx src/platform/demo/provision-demo-cli.ts",
+    "demo:provision:prod": "node dist/platform/demo/provision-demo-cli.js"
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "3",

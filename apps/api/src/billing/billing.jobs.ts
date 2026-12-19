@@ -8,7 +8,7 @@ import { WorkerDbService } from '../notifications/worker-db.service.js';
 import { EventsService } from '../workflow/events.service.js';
 import { BillingService } from './billing.service.js';
 import { FreeTierQuotaService } from './free-tier-quota.service.js';
-import { FREE_PLAN_KEY } from './plans.js';
+import { FREE_PLAN_KEY, isNeverExpiringTier } from './plans.js';
 import { effectiveState, reminderKind } from './subscription.logic.js';
 
 const DAY = 86_400_000;
@@ -79,7 +79,7 @@ export class BillingJobs implements OnApplicationBootstrap, OnModuleDestroy {
             currentPeriodEnd: s.current_period_end,
             graceDays: s.grace_days,
             cancelAtPeriodEnd: s.cancel_at_period_end,
-            free: s.plan_tier === 'free',
+            free: isNeverExpiringTier(s.plan_tier),
           };
           const eff = effectiveState(state, now);
           // a trial that has ended becomes Free Bookkeeping rather than locking the company out
@@ -93,6 +93,7 @@ export class BillingJobs implements OnApplicationBootstrap, OnModuleDestroy {
             )
               out.transitions++;
           }
+          if (s.plan_tier === 'demo') continue;
           if (s.plan_tier === 'free') {
             if (await this.freeQuota.checkAndRemindTenant(s.tenant_id)) out.reminders++;
             continue;

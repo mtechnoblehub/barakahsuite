@@ -22,6 +22,8 @@ export interface ProvisionInput {
   fiscalYearStartMonth?: number;
   trialDays?: number;
   graceDays?: number;
+  /** Internal only (e.g. demo provisioning): allows assigning an inactive/hidden plan and starts it active without a trial or expiry. */
+  allowInactivePlan?: boolean;
   today: Date;
 }
 
@@ -158,14 +160,27 @@ export class ProvisioningService {
     }
     await tx.query(`INSERT INTO tenant_settings (tenant_id) VALUES ($1)`, [t]);
 
-    const version = await tx.query(
-      `SELECT pv.id FROM plan_versions pv JOIN plans p ON p.id = pv.plan_id WHERE p.key = $1 AND p.is_active AND pv.is_current`,
-      [i.planKey],
+    const version = await tx.query<{ id: string; tier: string }>(
+      `SELECT pv.id, p.tier
+         FROM plan_versions pv
+         JOIN plans p ON p.id = pv.plan_id
+        WHERE p.key = $1
+          AND ($2::boolean OR p.is_active)
+          AND pv.is_current`,
+      [i.planKey, Boolean(i.allowInactivePlan)],
     );
     if (!version.rows[0]) throw new DomainError('UNKNOWN_PLAN', 422, 'That plan does not exist');
+    const isDemo = version.rows[0].tier === 'demo';
     await tx.query(
-      `INSERT INTO subscriptions (id, tenant_id, plan_version_id, status, trial_ends_at, grace_days) VALUES ($1,$2,$3,'trialing',$4,$5)`,
-      [randomUUID(), t, version.rows[0].id, trialEnds.toISOString(), i.graceDays ?? 7],
+      `INSERT INTO subscriptions (id, tenant_id, plan_version_id, status, trial_ends_at, grace_days) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [
+        randomUUID(),
+        t,
+        version.rows[0].id,
+        isDemo ? 'active' : 'trialing',
+        isDemo ? null : trialEnds.toISOString(),
+        i.graceDays ?? 7,
+      ],
     );
     const mainBranchId = randomUUID();
     await tx.query(

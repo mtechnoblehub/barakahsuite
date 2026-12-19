@@ -1,7 +1,7 @@
 export interface PlanDef {
   key: string;
   name: string;
-  tier: 'free' | 'starter' | 'growth' | 'enterprise' | 'foundation';
+  tier: 'free' | 'starter' | 'growth' | 'enterprise' | 'foundation' | 'demo';
   description: string;
   userLimit: number | null;
   modules: string[];
@@ -18,6 +18,9 @@ export interface PlanDef {
 export const CORE_MODULES = ['dashboard', 'reports', 'org', 'billing'];
 export const FREE_BOOKS = [...CORE_MODULES, 'accounting'];
 export const FREE_PLAN_KEY = 'free-bookkeeping';
+export const DEMO_PLAN_KEY = 'demo-all-access';
+export const isNeverExpiringTier = (tier: string | null | undefined): boolean =>
+  tier === 'free' || tier === 'demo';
 const BASE = [...CORE_MODULES, 'accounting', 'hr', 'payroll', 'inventory', 'islamic'];
 const CRM = [...BASE, 'crm'];
 const OPS = [...CRM, 'assets', 'projects', 'documents'];
