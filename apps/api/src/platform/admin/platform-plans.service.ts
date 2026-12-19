@@ -5,7 +5,7 @@ import { DomainError } from '../../common/domain-error.js';
 import { PlatformAuditService } from './platform-audit.service.js';
 import { PlatformDbService } from './platform-db.service.js';
 
-export type PlanTier = 'free' | 'starter' | 'growth' | 'enterprise' | 'foundation';
+export type PlanTier = 'free' | 'starter' | 'growth' | 'enterprise' | 'foundation' | 'demo';
 
 export interface AdminPlanVersionView {
   id: string;

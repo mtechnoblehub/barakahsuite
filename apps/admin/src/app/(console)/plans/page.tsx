@@ -22,14 +22,15 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { VendorPlans } from '@/components/vendor-plans';
 import { act, ApiError, get } from '@/lib/api';
 
-type PlanTier = 'free' | 'starter' | 'growth' | 'enterprise' | 'foundation';
-const TIER_ORDER: PlanTier[] = ['free', 'starter', 'growth', 'enterprise', 'foundation'];
+type PlanTier = 'free' | 'starter' | 'growth' | 'enterprise' | 'foundation' | 'demo';
+const TIER_ORDER: PlanTier[] = ['free', 'starter', 'growth', 'enterprise', 'foundation', 'demo'];
 const TIER_ICON: Record<string, string> = {
   free: 'sparkles',
   starter: 'store',
   growth: 'trending-up',
   enterprise: 'building-2',
   foundation: 'heart-handshake',
+  demo: 'eye',
 };
 
 interface PlanVersionRow {

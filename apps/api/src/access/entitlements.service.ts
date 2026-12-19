@@ -1,5 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { CORE_MODULES, FREE_BOOKS, FREE_PLAN_KEY } from '../billing/plans.js';
+import {
+  CORE_MODULES,
+  DEMO_PLAN_KEY,
+  FREE_BOOKS,
+  FREE_PLAN_KEY,
+  isNeverExpiringTier,
+} from '../billing/plans.js';
 import { effectiveState, type Effective } from '../billing/subscription.logic.js';
 import { Clock } from '../common/clock.js';
 import { DomainError } from '../common/domain-error.js';
@@ -59,7 +65,7 @@ export class EntitlementsService {
         currentPeriodEnd: row.current_period_end,
         graceDays: row.grace_days,
         cancelAtPeriodEnd: row.cancel_at_period_end,
-        free: row.plan_tier === 'free',
+        free: isNeverExpiringTier(row.plan_tier),
       },
       this.clock.now(),
     );
@@ -76,7 +82,8 @@ export class EntitlementsService {
         paused: false,
       };
     const paused =
-      row.plan_tier !== 'free' && (state.status === 'expired' || state.status === 'cancelled');
+      !isNeverExpiringTier(row.plan_tier) &&
+      (state.status === 'expired' || state.status === 'cancelled');
     return {
       planKey: row.plan_key,
       modules: new Set([...CORE_MODULES, ...(row.modules as string[])]),
@@ -85,7 +92,8 @@ export class EntitlementsService {
         api_access: !!row.features?.api_access,
         multi_branch:
           !!row.features?.multi_branch ||
-          (typeof row.plan_key === 'string' && row.plan_key.startsWith('enterprise')),
+          (typeof row.plan_key === 'string' &&
+            (row.plan_key.startsWith('enterprise') || row.plan_key === DEMO_PLAN_KEY)),
       },
       userLimit: row.user_limit,
       state,

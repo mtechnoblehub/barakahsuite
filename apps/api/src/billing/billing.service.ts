@@ -1,4 +1,4 @@
-import { FREE_PLAN_KEY } from './plans.js';
+import { FREE_PLAN_KEY, isNeverExpiringTier } from './plans.js';
 import { FreeTierQuotaService } from './free-tier-quota.service.js';
 import { ErrorReporter } from '../monitoring/error-reporter.js';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -145,7 +145,8 @@ export class BillingService {
         status: eff.status,
         readOnly: eff.readOnly,
         // a lapsed paid plan: everything but billing is paused until it is renewed or changed
-        paused: v.tier !== 'free' && (eff.status === 'expired' || eff.status === 'cancelled'),
+        paused:
+          !isNeverExpiringTier(v.tier) && (eff.status === 'expired' || eff.status === 'cancelled'),
         trialEnded: trialOver,
         daysLeft: eff.daysLeft,
         graceEndsAt: eff.graceEndsAt,
@@ -234,7 +235,7 @@ export class BillingService {
     currentPeriodEnd: s.current_period_end,
     graceDays: s.grace_days,
     cancelAtPeriodEnd: s.cancel_at_period_end,
-    free: s.plan_tier === 'free',
+    free: isNeverExpiringTier(s.plan_tier),
   });
 
   // ============================================================== checkout
