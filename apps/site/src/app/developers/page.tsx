@@ -106,9 +106,9 @@ export default function DevelopersPage() {
     <>
       <PageHero kicker={t('kicker')} title={t('title')} lead={t('lead')}>
         <div className="dev-hero-actions">
-          <a className={buttonClass('accent')} href={`${API_URL}/v1/openapi.json`}>
+          <Link className={buttonClass('accent')} href="/developers/reference">
             {t('openapi')}
-          </a>
+          </Link>
           <AppLink className={buttonClass('light')} path="/settings/developer">
             {t('getKey')}
           </AppLink>
@@ -182,7 +182,7 @@ export default function DevelopersPage() {
           </div>
           <p className="dev-note">
             {t.rich('endpoints.note', {
-              link: (c) => <a href={`${API_URL}/v1/openapi.json`}>{c}</a>,
+              link: (c) => <Link href="/developers/reference">{c}</Link>,
             })}
           </p>
         </div>

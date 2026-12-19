@@ -23,18 +23,18 @@ export async function generateMetadata(): Promise<Metadata> {
     description: t('description'),
     icons: {
       icon: [
-        { url: '/favicon.ico', sizes: '48x48' },
-        { url: '/favicon.svg', type: 'image/svg+xml' },
+        { url: '/favicon.ico?v=2', sizes: '48x48' },
+        { url: '/favicon.svg?v=2', type: 'image/svg+xml' },
       ],
-      apple: '/apple-touch-icon.png',
+      apple: '/apple-touch-icon.png?v=2',
     },
     openGraph: {
       siteName: 'Barakah Suite',
       type: 'website',
       locale: locale.replace('-', '_'),
-      images: [{ url: '/opengraph-image', width: 1200, height: 630, alt: 'Barakah Suite' }],
+      images: [{ url: '/opengraph-image?v=2', width: 1200, height: 630, alt: 'Barakah Suite' }],
     },
-    twitter: { card: 'summary_large_image', images: ['/opengraph-image'] },
+    twitter: { card: 'summary_large_image', images: ['/opengraph-image?v=2'] },
   };
 }
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#107050' };

@@ -23,10 +23,10 @@ export async function generateMetadata(): Promise<Metadata> {
     twitter: { card: 'summary_large_image' },
     icons: {
       icon: [
-        { url: '/favicon.ico', sizes: '48x48' },
-        { url: '/favicon.svg', type: 'image/svg+xml' },
+        { url: '/favicon.ico?v=2', sizes: '48x48' },
+        { url: '/favicon.svg?v=2', type: 'image/svg+xml' },
       ],
-      apple: '/apple-touch-icon.png',
+      apple: '/apple-touch-icon.png?v=2',
     },
   };
 }

@@ -1961,8 +1961,10 @@ body {
   display: block;
   inline-size: 100%;
   block-size: auto;
+  aspect-ratio: 3 / 2;
   max-block-size: 380px;
-  object-fit: contain;
+  object-fit: cover;
+  border-radius: calc(var(--r-lg) - 4px);
   margin-inline: auto;
 }
 .feature-label {
@@ -2452,6 +2454,275 @@ body {
 }
 .dev-note {
   color: var(--text-muted);
+}
+
+/* Interactive OpenAPI / Swagger-style Reference Explorer */
+.swagger-wrap {
+  display: grid;
+  gap: var(--s-5);
+}
+.swagger-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.swagger-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: 1.05rem;
+}
+.swagger-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--green-100);
+  color: var(--green-800);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.swagger-server {
+  margin-block-start: var(--s-1);
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+.swagger-auth {
+  display: grid;
+  gap: 6px;
+  min-inline-size: min(100%, 360px);
+}
+.swagger-auth label {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.swagger-auth-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.swagger-input {
+  flex: 1;
+  min-inline-size: 160px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+}
+.swagger-textarea {
+  inline-size: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+.swagger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+.swagger-btn:hover {
+  border-color: var(--green-700);
+  color: var(--green-700);
+}
+.swagger-btn-primary {
+  border-color: var(--green-700);
+  background: var(--green-700);
+  color: #fff;
+}
+.swagger-btn-primary:hover {
+  background: var(--green-800);
+  color: #fff;
+}
+.swagger-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.swagger-intro {
+  margin: 0;
+  white-space: pre-line;
+  color: var(--text-muted);
+  max-inline-size: 80ch;
+}
+.swagger-group {
+  display: grid;
+  gap: var(--s-3);
+}
+.swagger-group-head h2 {
+  margin: 0;
+}
+.swagger-group-head p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+}
+.swagger-ops,
+.swagger-schemas {
+  display: grid;
+  gap: var(--s-2);
+}
+.swagger-op {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+}
+.swagger-op-get {
+  border-inline-start: 4px solid var(--green-700);
+}
+.swagger-op-post {
+  border-inline-start: 4px solid #c4961a;
+}
+.swagger-op-head {
+  inline-size: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+}
+.swagger-op-head:hover {
+  background: color-mix(in srgb, var(--green-100) 35%, transparent);
+}
+.swagger-op-path {
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.swagger-op-summary {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  flex: 1;
+}
+.swagger-scope {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+.swagger-chevron {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.swagger-op-body {
+  display: grid;
+  gap: var(--s-3);
+  padding: 14px 16px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.swagger-op-desc {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.92rem;
+}
+.swagger-try-bar,
+.swagger-exec-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+.swagger-section {
+  display: grid;
+  gap: var(--s-2);
+}
+.swagger-section h4 {
+  margin: 0;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.swagger-pre {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.swagger-req {
+  color: #b42318;
+  font-weight: 700;
+}
+.swagger-hint {
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+.swagger-status {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+}
+.swagger-status.is-ok {
+  background: var(--green-100);
+  color: var(--green-800);
+}
+.swagger-status.is-err {
+  background: #fee4e2;
+  color: #b42318;
+}
+.swagger-schema {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 10px 14px;
+}
+.swagger-schema summary {
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.swagger-schema[open] summary {
+  margin-block-end: var(--s-2);
+}
+.swagger-loading,
+.swagger-error {
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
 }
 
 /* Legal pages (funding terms) */

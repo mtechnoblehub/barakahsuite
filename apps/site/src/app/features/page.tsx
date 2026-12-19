@@ -38,8 +38,8 @@ const AREAS: Array<{ id: AreaKey; icon: string; art: (alt: string) => ReactNode 
       <img
         src="/images/feature-accounting.jpg"
         alt={alt}
-        width={1024}
-        height={1024}
+        width={1200}
+        height={800}
         loading="lazy"
       />
     ),
@@ -55,8 +55,8 @@ const AREAS: Array<{ id: AreaKey; icon: string; art: (alt: string) => ReactNode 
       <img
         src="/images/feature-ethical-finance.jpg"
         alt={alt}
-        width={1024}
-        height={1024}
+        width={1200}
+        height={800}
         loading="lazy"
       />
     ),

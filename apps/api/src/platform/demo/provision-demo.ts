@@ -223,7 +223,7 @@ export async function provisionDemoAccount(
            'Official Barakah Suite demonstration vendor storefront.',
            $4, $4, $5, 'Lagos',
            'erp_inventory', 'premium', 'active', $6::timestamptz, $6::timestamptz,
-           'verified', true, false, $7
+           'approved', true, false, $7
          )`,
         [tenantId, vendorCode, businessName, phone, email, FAR_FUTURE, userId],
       );
@@ -235,7 +235,7 @@ export async function provisionDemoAccount(
                 subscription_status = 'active',
                 subscription_ends_at = $2::timestamptz,
                 grace_ends_at = $2::timestamptz,
-                verification_status = 'verified',
+                verification_status = 'approved',
                 published = true,
                 vendor_only = false,
                 updated_at = now()

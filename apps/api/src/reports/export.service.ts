@@ -61,7 +61,7 @@ export function stampFooters(
     if (branding) {
       if (BRAND_LOGO) {
         const logoH = 13;
-        const logoW = Math.round(logoH * (519 / 128) * 10) / 10;
+        const logoW = Math.round(logoH * (640 / 149) * 10) / 10;
         const gap = 5;
         doc.font('r').fontSize(7.5).fillColor(MUTED);
         const prefixW = doc.widthOfString(BRAND_PREFIX);

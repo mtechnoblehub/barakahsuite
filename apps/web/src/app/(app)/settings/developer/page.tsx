@@ -400,13 +400,22 @@ export default function DeveloperSettingsPage() {
             Every field, request and response is in the{' '}
             <a
               className="link"
+              href={`${process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3002'}/developers/reference`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Interactive API Reference
+            </a>{' '}
+            (or raw{' '}
+            <a
+              className="link"
               href={`${API_URL}/v1/openapi.json`}
               target="_blank"
               rel="noreferrer"
             >
-              OpenAPI description
-            </a>
-            , which tools such as Postman can import.
+              OpenAPI JSON
+            </a>{' '}
+            for Postman).
           </p>
         </div>
       </Card>
