@@ -140,7 +140,7 @@ export class PlatformStaffPerformanceController {
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    need(req.staff!, 'settings:manage');
+    need(req.staff!, 'staff_kpi:manage');
     return this.svc.getAnalytics({ staffId, department, from, to });
   }
 
@@ -165,7 +165,7 @@ export class PlatformStaffPerformanceController {
     @Req() req: StaffRequest,
     @Body(new ZodValidationPipe(bonusPolicySchema)) body: z.infer<typeof bonusPolicySchema>,
   ) {
-    need(req.staff!, 'settings:manage');
+    need(req.staff!, 'staff_kpi:manage');
     return this.svc.updateBonusPolicy(req.staff!, body, req.ip);
   }
 
@@ -174,7 +174,7 @@ export class PlatformStaffPerformanceController {
     @Req() req: StaffRequest,
     @Body(new ZodValidationPipe(createCustomKpiSchema)) body: z.infer<typeof createCustomKpiSchema>,
   ) {
-    need(req.staff!, 'settings:manage');
+    need(req.staff!, 'staff_kpi:manage');
     return this.svc.createCustomKpi(req.staff!, body, req.ip);
   }
 
@@ -184,13 +184,13 @@ export class PlatformStaffPerformanceController {
     @Param('id', uuid) id: string,
     @Body(new ZodValidationPipe(updateCustomKpiSchema)) body: z.infer<typeof updateCustomKpiSchema>,
   ) {
-    need(req.staff!, 'settings:manage');
+    need(req.staff!, 'staff_kpi:manage');
     return this.svc.updateCustomKpi(req.staff!, id, body, req.ip);
   }
 
   @Delete('custom-kpis/:id')
   deleteCustomKpi(@Req() req: StaffRequest, @Param('id', uuid) id: string) {
-    need(req.staff!, 'settings:manage');
+    need(req.staff!, 'staff_kpi:manage');
     return this.svc.deleteCustomKpi(req.staff!, id, req.ip);
   }
 
@@ -203,7 +203,7 @@ export class PlatformStaffPerformanceController {
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    need(req.staff!, 'settings:manage');
+    need(req.staff!, 'staff_kpi:manage');
     const buf = await this.svc.exportExcel({ staffId, department, from, to });
     res.setHeader(
       'Content-Type',
@@ -225,7 +225,7 @@ export class PlatformStaffPerformanceController {
     @Query('from') from?: string,
     @Query('to') to?: string,
   ) {
-    need(req.staff!, 'settings:manage');
+    need(req.staff!, 'staff_kpi:manage');
     const buf = await this.svc.exportPdf({ staffId, department, from, to });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
@@ -242,7 +242,7 @@ export class PlatformStaffPerformanceController {
     @Body(new ZodValidationPipe(updateStaffConfigSchema))
     body: z.infer<typeof updateStaffConfigSchema>,
   ) {
-    need(req.staff!, 'settings:manage');
+    need(req.staff!, 'staff_kpi:manage');
     return this.svc.updateStaffConfig(req.staff!, id, body, req.ip);
   }
 
@@ -252,7 +252,7 @@ export class PlatformStaffPerformanceController {
     @Req() req: StaffRequest,
     @Body(new ZodValidationPipe(kpiTargetSchema)) body: z.infer<typeof kpiTargetSchema>,
   ) {
-    need(req.staff!, 'settings:manage');
+    need(req.staff!, 'staff_kpi:manage');
     return this.svc.upsertKpiTarget(req.staff!, body, req.ip);
   }
 

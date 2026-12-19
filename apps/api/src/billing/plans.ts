@@ -22,6 +22,11 @@ const BASE = [...CORE_MODULES, 'accounting', 'hr', 'payroll', 'inventory', 'isla
 const CRM = [...BASE, 'crm'];
 const OPS = [...CRM, 'assets', 'projects', 'documents'];
 const FUNDING = [...OPS, 'funding'];
+const withoutHr = (m: string[]) => m.filter((x) => x !== 'hr');
+// Every Starter plan includes fixed assets; Starter Basic and Growth Basic leave HR out (migration 0133).
+const STARTER_BASIC = withoutHr([...BASE, 'assets']);
+const STARTER_CRM = [...CRM, 'assets'];
+const GROWTH_BASIC = withoutHr(OPS);
 const ENTERPRISE = [...FUNDING, 'budgeting', 'qhse'];
 /**
  * NGOs, foundations and Islamic charities. 'foundation' switches the web app to the charity workspace (donors,
@@ -56,9 +61,9 @@ export const DEFAULT_PLANS: PlanDef[] = [
     key: 'starter-basic',
     name: 'Starter Basic',
     tier: 'starter',
-    description: 'Accounting, HR, payroll and inventory',
+    description: 'Accounting, payroll, inventory and fixed assets',
     userLimit: 1,
-    modules: BASE,
+    modules: STARTER_BASIC,
     features: { multi_currency: false, api_access: false },
     monthly: 764_400n,
     yearly: 8_255_520n,
@@ -69,7 +74,7 @@ export const DEFAULT_PLANS: PlanDef[] = [
     tier: 'starter',
     description: 'Starter modules plus CRM',
     userLimit: 10,
-    modules: CRM,
+    modules: STARTER_CRM,
     features: { multi_currency: false, api_access: false },
     monthly: 1_146_600n,
     yearly: 12_383_280n,
@@ -80,7 +85,7 @@ export const DEFAULT_PLANS: PlanDef[] = [
     tier: 'starter',
     description: 'Full Starter suite',
     userLimit: null,
-    modules: CRM,
+    modules: STARTER_CRM,
     features: { multi_currency: false, api_access: false },
     monthly: 1_822_800n,
     yearly: 19_686_240n,
@@ -89,9 +94,9 @@ export const DEFAULT_PLANS: PlanDef[] = [
     key: 'growth-basic',
     name: 'Growth Basic',
     tier: 'growth',
-    description: 'Starter modules plus assets, projects and documents',
+    description: 'CRM, fixed assets, projects and documents, without HR',
     userLimit: 2,
-    modules: OPS,
+    modules: GROWTH_BASIC,
     features: { multi_currency: false, api_access: false },
     monthly: 1_411_200n,
     yearly: 15_240_960n,

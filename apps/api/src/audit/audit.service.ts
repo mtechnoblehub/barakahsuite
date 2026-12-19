@@ -126,8 +126,10 @@ export class AuditService {
       args.push(v);
       where.push(sql.replace('?', `$${args.length}`));
     };
-    if (q.from) add('created_at >= ?::date', q.from);
-    if (q.to) add("created_at < (?::date + interval '1 day')", q.to);
+    // The dates are days in Nigeria, as the admin console's audit filter reads them: a bare ::date would start the
+    // day at midnight UTC, an hour late, and an export of "today" made just after midnight would miss that hour.
+    if (q.from) add("created_at >= (?::date::timestamp AT TIME ZONE 'Africa/Lagos')", q.from);
+    if (q.to) add("created_at < ((?::date + 1)::timestamp AT TIME ZONE 'Africa/Lagos')", q.to);
     if (q.actorId) add('actor_id = ?', q.actorId);
     if (q.module) add('module = ?', q.module);
     if (q.action) add('action = ?', q.action);

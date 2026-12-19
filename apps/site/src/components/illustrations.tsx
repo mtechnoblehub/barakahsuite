@@ -1,14 +1,14 @@
 import type { ReactNode } from 'react';
 
-const G9 = '#17402b';
-const G8 = '#185637';
-const G7 = '#1f6b45';
-const G5 = '#4a8a68';
-const G3 = '#9fc2ad';
-const G1 = '#e3f3ea';
-const Y5 = '#d5b523';
-const Y3 = '#ecd36a';
-const Y1 = '#fbf3cf';
+const G9 = '#0a1f3c';
+const G8 = '#0c563d';
+const G7 = '#107050';
+const G5 = '#2b9b76';
+const G3 = '#8ec9b5';
+const G1 = '#e7f4ef';
+const Y5 = '#d4af37';
+const Y3 = '#e1c35c';
+const Y1 = '#faf3dc';
 const PAPER = '#ffffff';
 
 function Frame({ children, label }: { children: ReactNode; label?: string }) {

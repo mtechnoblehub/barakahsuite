@@ -184,8 +184,16 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="shell shell-loading" aria-busy="true">
         <aside className="sidebar" aria-hidden="true">
           <div className="brand">
-            {}
-            <img className="brand-logo" src="/brand/logo-white.png" alt="Barakah Suite" />
+            <img
+              className="brand-logo brand-logo-light"
+              src="/brand/logo.png"
+              alt="Barakah Suite"
+            />
+            <img
+              className="brand-logo brand-logo-dark"
+              src="/brand/logo-white.png"
+              alt="Barakah Suite"
+            />
           </div>
           <div className="shell-skel-nav">
             <span className="skeleton" />
@@ -273,8 +281,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         />
         <aside className="sidebar" aria-label={t('mainNav')}>
           <div className="brand">
-            {}
-            <img className="brand-logo" src="/brand/logo-white.png" alt="Barakah Suite" />
+            <img
+              className="brand-logo brand-logo-light"
+              src="/brand/logo.png"
+              alt="Barakah Suite"
+            />
+            <img
+              className="brand-logo brand-logo-dark"
+              src="/brand/logo-white.png"
+              alt="Barakah Suite"
+            />
           </div>
           <div className="sidebar-nav">
             {isVendorOnly ? (

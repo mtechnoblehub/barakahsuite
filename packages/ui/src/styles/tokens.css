@@ -112,61 +112,107 @@
 }
 
 :root {
-  --green-950: #091f14;
-  --green-900: #0f2f1f;
-  --green-800: #164f32;
-  --green-700: #1f6b45;
-  --green-600: #257d51;
-  --green-500: #3d8b63;
-  --green-300: #9bc0ac;
-  --green-100: #e7f3ec;
-  --green-50: #f3f7f4;
+  /* Barakah Suite v1.2 Official Brand Palette */
+  --barakah-green: #107050;
+  --barakah-gold: #d4af37;
+  --barakah-blue: #0a1f3c;
+  --barakah-grey: #414042;
+  --barakah-beige: #f5f2e8;
+  --barakah-black: #1c1c1c;
 
-  --yellow-600: #b29214;
-  --yellow-500: #d5b523;
-  --yellow-400: #e3c645;
-  --yellow-100: #fbf4d6;
-  --yellow-50: #fdfaf0;
+  /* Green ramp anchored on Barakah Green (#107050) */
+  --green-950: #06281c;
+  --green-900: #093b2a;
+  --green-800: #0c563d;
+  --green-700: #107050;
+  --green-600: #168560;
+  --green-500: #2b9b76;
+  --green-300: #8ec9b5;
+  --green-100: #e7f4ef;
+  --green-50: #f3faf7;
 
-  --gradient-brand: linear-gradient(135deg, #12bd3b 0%, #1f6b45 58%, #13472c 100%);
-  --gradient-gold: linear-gradient(135deg, #e5ca4e 0%, #d5b523 68%, #bc9c17 100%);
-  --gradient-forest: linear-gradient(180deg, #103220 0%, #091d12 100%);
+  /* Gold ramp anchored on Barakah Gold (#d4af37) */
+  --gold-700: #8f7214;
+  --gold-600: #b38f21;
+  --gold-500: #d4af37;
+  --gold-400: #e1c35c;
+  --gold-200: #f2e3b0;
+  --gold-100: #faf3dc;
+  --gold-50: #fdfaf0;
 
-  --ink: #0f1d15;
-  --ink-soft: #26382e;
-  --muted: #55655c;
-  --border: #dfe5e0;
-  --border-strong: #85948b;
-  --surface: #f7f8f6;
-  --surface-subtle: #f2f4f1;
+  /* Legacy yellow aliases mapped to Barakah Gold */
+  --yellow-600: var(--gold-600);
+  --yellow-500: var(--gold-500);
+  --yellow-400: var(--gold-400);
+  --yellow-100: var(--gold-100);
+  --yellow-50: var(--gold-50);
+
+  /* Navy ramp anchored on Barakah Blue (#0a1f3c) */
+  --navy-950: #061326;
+  --navy-900: #0a1f3c;
+  --navy-800: #122d54;
+  --navy-700: #1d3f6e;
+  --navy-100: #eaf0f7;
+
+  /* Brand gradients & subtle tonal B-capsule pattern */
+  --gradient-brand: linear-gradient(135deg, #168560 0%, #107050 60%, #093b2a 100%);
+  --gradient-gold: linear-gradient(135deg, #e1c35c 0%, #d4af37 65%, #be9925 100%);
+  --gradient-forest: linear-gradient(180deg, #107050 0%, #093b2a 100%);
+  --gradient-navy: linear-gradient(160deg, #0f294d 0%, #0a1f3c 62%, #061326 100%);
+  --brand-pattern-light: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='60' viewBox='0 0 64 60'%3E%3Cpath d='M48 28A14 14 0 0 0 48 0H2l17.5 28Z' fill='%23d4af37' fill-opacity='.065'/%3E%3Cpath d='M48 56a14 14 0 0 0 0-28H2l17.5 28Z' fill='%23107050' fill-opacity='.05'/%3E%3C/svg%3E");
+  --brand-pattern-on-dark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='60' viewBox='0 0 64 60'%3E%3Cpath d='M48 28A14 14 0 0 0 48 0H2l17.5 28Z' fill='%23ffffff' fill-opacity='.055'/%3E%3Cpath d='M48 56a14 14 0 0 0 0-28H2l17.5 28Z' fill='%23d4af37' fill-opacity='.05'/%3E%3C/svg%3E");
+
+  /* Warm editorial ink & surfaces */
+  --ink: #0a1f3c;
+  --ink-body: #1c1c1c;
+  --ink-soft: #414042;
+  --muted: #62666d;
+  --border: #e6e1d5;
+  --border-strong: #c8c1b0;
+  --beige: #f5f2e8;
+  --cream: #faf8f2;
+  --surface: #faf8f2;
+  --surface-subtle: #f5f2e8;
   --white: #ffffff;
 
-  --success-text: #155c37;
-  --success-bg: #e7f4ec;
-  --success-border: rgba(21, 92, 55, 0.16);
-  --warning-text: #6e5800;
-  --warning-bg: #fbf4d6;
-  --warning-border: rgba(181, 146, 20, 0.24);
+  /* Semantic state tokens (state-only color restraint) */
+  --success-text: #0c563d;
+  --success-bg: #e7f4ef;
+  --success-border: rgba(16, 112, 80, 0.18);
+  --warning-text: #7a5e08;
+  --warning-bg: #faf3dc;
+  --warning-border: rgba(212, 175, 55, 0.3);
   --danger: #b42318;
   --danger-text: #8f1d16;
   --danger-bg: #fef0ef;
   --danger-border: rgba(180, 35, 24, 0.18);
-  --info-text: #1b5482;
-  --info-bg: #eaf2fa;
-  --info-border: rgba(27, 84, 130, 0.18);
+  --info-text: #144374;
+  --info-bg: #eaf1f9;
+  --info-border: rgba(20, 67, 116, 0.18);
 
+  /* Core semantic mappings */
   --bg: var(--surface);
   --card: var(--white);
-  --text: var(--ink);
+  --text: var(--ink-body);
   --text-muted: var(--muted);
-  --primary: var(--green-700);
+  --primary: var(--barakah-green);
   --primary-hover: var(--green-800);
   --primary-top: var(--green-600);
   --on-primary: #ffffff;
-  --focus: var(--green-700);
-  --accent-text: var(--green-700);
-  --sidebar-bg: var(--green-950);
-  --sidebar-text: #dce8e1;
+  --focus: var(--barakah-green);
+  --accent-text: var(--barakah-green);
+
+  /* Calm Light Sidebar (Mercury / Stripe inspired) */
+  --sidebar-bg: var(--beige);
+  --sidebar-border: var(--border);
+  --sidebar-text: var(--ink-soft);
+  --sidebar-text-strong: var(--ink);
+  --sidebar-muted: #66645e; /* 5.3:1 on the beige sidebar: the small group labels need 4.5:1 */
+  --sidebar-hover: rgba(10, 31, 60, 0.045);
+  --sidebar-active-bg: var(--white);
+  --sidebar-active-text: var(--barakah-green);
+  --sidebar-card-bg: var(--white);
+  --sidebar-card-border: var(--border);
 
   --font: 'Poppins', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
@@ -187,17 +233,17 @@
   --s-7: 48px;
   --s-8: 64px;
 
-  --r-sm: 6px;
+  --r-sm: 8px;
   --r-md: 10px;
-  --r-lg: 14px;
-  --r-xl: 18px;
+  --r-lg: 16px;
+  --r-xl: 22px;
   --r-pill: 999px;
 
-  --shadow-1: 0 1px 2px rgba(10, 26, 17, 0.04), 0 1px 1px rgba(10, 26, 17, 0.02);
-  --shadow-hover: 0 6px 18px -4px rgba(10, 26, 17, 0.08), 0 2px 4px rgba(10, 26, 17, 0.04);
-  --shadow-2: 0 20px 48px -10px rgba(10, 26, 17, 0.18), 0 4px 14px rgba(10, 26, 17, 0.06);
-  --ring: 0 0 0 3px rgba(31, 107, 69, 0.18);
-  --line: rgba(15, 29, 21, 0.085);
+  --shadow-1: 0 1px 2px rgba(10, 31, 60, 0.04), 0 1px 1px rgba(10, 31, 60, 0.02);
+  --shadow-hover: 0 8px 22px -6px rgba(10, 31, 60, 0.09), 0 2px 6px rgba(10, 31, 60, 0.04);
+  --shadow-2: 0 20px 48px -10px rgba(10, 31, 60, 0.16), 0 4px 14px rgba(10, 31, 60, 0.05);
+  --ring: 0 0 0 3px rgba(16, 112, 80, 0.18);
+  --line: rgba(10, 31, 60, 0.085);
 
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --dur-fast: 120ms;

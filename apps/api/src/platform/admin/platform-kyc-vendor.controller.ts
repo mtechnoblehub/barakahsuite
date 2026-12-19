@@ -37,6 +37,23 @@ import { need } from './staff-permissions.js';
 import { paged, pageSql, readPage } from './paging.js';
 
 const uuid = new ParseUUIDPipe();
+/** Editing a vendor plan from Plans and pricing. Prices in kobo, as text, so large amounts stay exact. */
+const updateVendorPlanSchema = z
+  .object({
+    name: z.string().trim().min(2, 'Give the plan a name').max(60),
+    monthlyPriceKobo: z
+      .string()
+      .regex(/^\d{1,13}$/, 'The monthly price must be a whole amount in kobo'),
+    maxProducts: z.coerce.number().int().min(1, 'Allow at least one product').max(1_000_000),
+    erpDiscountBps: z.coerce.number().int().min(0).max(5000, 'The ERP discount can be at most 50%'),
+    gracePeriodDays: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(30, 'The grace period can be at most 30 days'),
+  })
+  .strict();
+
 const vendorReviewSchema = z.object({
   action: z.enum(['approve', 'reject', 'suspend', 'reactivate', 'feature', 'unfeature']),
   reason: z.string().trim().max(500).optional(),
@@ -753,6 +770,68 @@ export class PlatformKycVendorController {
         action: 'vendor_ranking_config_updated',
         entityType: 'vendor_ranking_config',
         summary: `Updated ranking weights (${c.relevanceWeight}/${c.ratingWeight}/${c.responseWeight}/${c.reliabilityWeight}/${c.tierWeight})`,
+        ip: req.ip,
+      });
+      return { ok: true };
+    });
+  }
+
+  /** The three vendor plans (Vendor Network listing tiers) and their prices, for Plans and pricing. */
+  @Get('vendor-plans')
+  async listVendorPlans(@Req() req: StaffRequest) {
+    need(req.staff!, 'plans:manage');
+    return this.pdb.tx(async (tx) => {
+      const { rows } = await tx.query(
+        `SELECT p.tier, p.name, p.monthly_price_kobo::text AS "monthlyPriceKobo", p.max_products AS "maxProducts",
+                p.erp_discount_bps AS "erpDiscountBps", p.grace_period_days AS "gracePeriodDays",
+                p.updated_at::text AS "updatedAt",
+                (SELECT count(*)::int FROM vendor_profiles v
+                  WHERE v.tier = p.tier AND v.subscription_status IN ('active', 'grace'))
+                  AS "activeVendors"
+           FROM vendor_subscription_plans p
+          ORDER BY p.monthly_price_kobo ASC`,
+      );
+      return { plans: rows };
+    });
+  }
+
+  /** A new price applies to the next payment; vendors keep the period they already paid for. */
+  @Patch('vendor-plans/:tier')
+  async updateVendorPlan(
+    @Req() req: StaffRequest,
+    @Param('tier') tier: string,
+    @Body() body: unknown,
+  ) {
+    need(req.staff!, 'plans:manage');
+    const parsed = updateVendorPlanSchema.safeParse(body ?? {});
+    if (!parsed.success) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        400,
+        parsed.error.issues[0]?.message ?? 'Invalid vendor plan.',
+      );
+    }
+    const c = parsed.data;
+    return this.pdb.tx(async (tx) => {
+      const before = (
+        await tx.query<{ name: string; price: string }>(
+          `SELECT name, monthly_price_kobo::text AS price FROM vendor_subscription_plans WHERE tier = $1 FOR UPDATE`,
+          [tier],
+        )
+      ).rows[0];
+      if (!before) throw new DomainError('NOT_FOUND', 404, 'Vendor plan not found');
+      await tx.query(
+        `UPDATE vendor_subscription_plans
+            SET name = $2, monthly_price_kobo = $3, max_products = $4, erp_discount_bps = $5,
+                grace_period_days = $6, updated_at = now()
+          WHERE tier = $1`,
+        [tier, c.name, c.monthlyPriceKobo, c.maxProducts, c.erpDiscountBps, c.gracePeriodDays],
+      );
+      const naira = (k: string) => `₦${(Number(k) / 100).toLocaleString('en-NG')}`;
+      await this.audit.record(tx, req.staff!, {
+        action: 'vendor_plan_updated',
+        entityType: 'vendor_plan',
+        summary: `Updated vendor plan ${c.name} (${tier}): ${naira(before.price)} to ${naira(c.monthlyPriceKobo)} a month, ${c.maxProducts} products, ${c.erpDiscountBps / 100}% ERP discount, ${c.gracePeriodDays} grace days`,
         ip: req.ip,
       });
       return { ok: true };

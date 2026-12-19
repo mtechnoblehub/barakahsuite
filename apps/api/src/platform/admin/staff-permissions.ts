@@ -51,6 +51,8 @@ export const PERMISSIONS = [
 
   'settings:manage',
 
+  'staff_kpi:manage',
+
   'audit:read',
 
   'system:read',

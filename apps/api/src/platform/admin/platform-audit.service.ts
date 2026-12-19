@@ -68,8 +68,8 @@ export class PlatformAuditService {
     if (f.staff) conds.push(`staff_name ILIKE ${arg(`%${f.staff}%`)}`);
     if (f.action) conds.push(`action ILIKE ${arg(`${f.action}%`)}`);
     if (f.q) conds.push(`(summary ILIKE ${arg(`%${f.q}%`)} OR entity_id = ${arg(f.q)})`);
-    if (f.from) conds.push(`at >= (${arg(f.from)}::date AT TIME ZONE 'Africa/Lagos')`);
-    if (f.to) conds.push(`at < ((${arg(f.to)}::date + 1) AT TIME ZONE 'Africa/Lagos')`);
+    if (f.from) conds.push(`at >= (${arg(f.from)}::date::timestamp AT TIME ZONE 'Africa/Lagos')`);
+    if (f.to) conds.push(`at < ((${arg(f.to)}::date + 1)::timestamp AT TIME ZONE 'Africa/Lagos')`);
     return { sql: conds.length ? `WHERE ${conds.join(' AND ')}` : '', args };
   }
 

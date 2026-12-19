@@ -32,6 +32,15 @@ const AREA_ICON: Record<string, string> = {
   finance: 'landmark',
   broadcasts: 'bell',
   settings: 'settings',
+  staff_kpi: 'trending-up',
+  system: 'activity',
+  audit: 'file-check',
+};
+/** Areas that read better under the name of the screen they open than under their permission prefix. */
+const AREA_LABEL: Record<string, string> = {
+  staff_kpi: 'Staff KPI',
+  system: 'System health',
+  audit: 'Audit log',
 };
 const areaOf = (perm: string) => perm.split(':')[0] ?? perm;
 
@@ -76,7 +85,7 @@ function PermissionPicker({
                   }
                 />
                 <Icon name={AREA_ICON[area] ?? 'key-round'} size="sm" />
-                <strong>{humanize(area)}</strong>
+                <strong>{AREA_LABEL[area] ?? humanize(area)}</strong>
                 <span className="muted small">
                   {on}/{perms.length}
                 </span>

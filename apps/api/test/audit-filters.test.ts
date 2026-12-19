@@ -10,7 +10,9 @@ afterAll(async () => {
   await P.close();
 });
 const auth = (t: string) => ({ Authorization: `Bearer ${t}` });
-const TODAY = new Date().toISOString().slice(0, 10);
+const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(
+  new Date(),
+); /* audit dates are days in Nigeria */
 
 describe('audit log filters', () => {
   it('lists the areas and actions recorded, and filters and exports by person and action', async () => {

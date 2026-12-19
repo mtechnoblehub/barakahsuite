@@ -573,8 +573,13 @@ describe('simultaneous actions', () => {
     const id = await doc(c, accountant.userId);
     await act(accountant.token, id, 'submit').expect(200);
     const rs = await Promise.all([act(c.token, id, 'approve'), act(admin.token, id, 'approve')]);
-    expect(rs.filter((r) => r.status === 200)).toHaveLength(1);
-    expect(rs.filter((r) => r.status === 409).map(code)).toEqual(['INVALID_TRANSITION']);
+    // what each request answered, so a rare failure on a busy CI machine says why instead of only "not 409"
+    const seen = JSON.stringify(rs.map((r) => [r.status, r.body?.code ?? r.body?.error?.code]));
+    expect(
+      rs.filter((r) => r.status === 200),
+      seen,
+    ).toHaveLength(1);
+    expect(rs.filter((r) => r.status === 409).map(code), seen).toEqual(['INVALID_TRANSITION']);
     expect(
       (await view(c.token, id)).history.filter((h: { action: string }) => h.action === 'approve'),
     ).toHaveLength(1);

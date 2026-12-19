@@ -57,9 +57,9 @@ export function BroadcastBanners() {
             gap: '0.875rem',
             padding: '0.875rem 1.125rem',
             borderRadius: '12px',
-            border: '1px solid rgba(13, 92, 58, 0.22)',
-            background:
-              'linear-gradient(135deg, rgba(13, 92, 58, 0.08) 0%, rgba(212, 163, 43, 0.1) 100%)',
+            border: '1px solid var(--border)',
+            background: 'var(--white)',
+            boxShadow: 'inset 3px 0 0 var(--barakah-gold), var(--shadow-1)',
           }}
         >
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', minWidth: 0 }}>
@@ -71,7 +71,7 @@ export function BroadcastBanners() {
                 width: '2rem',
                 height: '2rem',
                 borderRadius: '999px',
-                background: 'var(--brand, #0D5C3A)',
+                background: 'var(--primary)',
                 color: '#fff',
                 flexShrink: 0,
                 marginTop: '0.125rem',
@@ -98,15 +98,13 @@ export function BroadcastBanners() {
                     textTransform: 'uppercase',
                     padding: '0.125rem 0.5rem',
                     borderRadius: '999px',
-                    background: 'rgba(13, 92, 58, 0.14)',
-                    color: 'var(--brand, #0D5C3A)',
+                    background: 'var(--gold-100)',
+                    color: 'var(--warning-text)',
                   }}
                 >
                   {t('announcement')}
                 </span>
-                <strong style={{ fontSize: '0.9375rem', color: 'var(--ink, #111827)' }}>
-                  {item.title}
-                </strong>
+                <strong style={{ fontSize: '0.9375rem', color: 'var(--ink)' }}>{item.title}</strong>
                 <span className="muted small">{showDate(item.createdAt.slice(0, 10))}</span>
               </div>
               {item.body && (
@@ -115,7 +113,7 @@ export function BroadcastBanners() {
                     margin: 0,
                     fontSize: '0.875rem',
                     lineHeight: 1.45,
-                    color: 'var(--ink-2, #374151)',
+                    color: 'var(--ink-soft)',
                     whiteSpace: 'pre-wrap',
                   }}
                 >

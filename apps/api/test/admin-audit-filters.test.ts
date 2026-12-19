@@ -28,7 +28,9 @@ describe('filtering and exporting the staff audit trail [ADM-06]', () => {
       true,
     );
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(
+      new Date(),
+    ); /* audit dates are days in Nigeria */
     const day = await P.get(su.token, `/admin/audit?staff=${tag}&from=${today}&to=${today}`);
     expect(day.status).toBe(200);
     const old = await P.get(su.token, `/admin/audit?staff=${tag}&to=2000-01-01`).expect(200);

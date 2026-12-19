@@ -6,7 +6,6 @@ import {
   EmptyState,
   Icon,
   Money,
-  PageHead,
   Skeleton,
   StatusBadge,
   formatNaira,
@@ -19,6 +18,7 @@ import { useEffect, useState } from 'react';
 import { type AttentionItem, AttentionList } from '@/components/dashboard/attention';
 import { BroadcastBanners } from '@/components/dashboard/broadcast-banners';
 import { CashFlowChart, type CashFlowPoint } from '@/components/dashboard/cash-flow-chart';
+import { DashboardHero } from '@/components/dashboard/dashboard-hero';
 import { KpiCard } from '@/components/dashboard/kpi-card';
 import { isPeriodKey, type PeriodKey, PERIODS, periodRange } from '@/components/dashboard/periods';
 import { ExpiryAlert } from '@/components/expiry-alert';
@@ -353,14 +353,19 @@ function BusinessDashboard() {
 
   return (
     <>
-      <PageHead
+      <DashboardHero
         title={t('welcome', { name: name ?? '' })}
         sub={t('standing', {
           greeting: t(greeting()),
           company: state.access?.company.name ?? t('yourBusiness'),
           date: showDate(today),
         })}
-        actions={
+        cash={banks ? v(d?.cash?.total) : null}
+        previousCash={d?.previous.cash}
+        compareLabel={vs}
+        cashHref="/banking/accounts"
+        loading={loading}
+        controls={
           <>
             <PeriodPicker value={period} onChange={choosePeriod} />
             {can('accounting:invoice:create') && (
@@ -371,8 +376,9 @@ function BusinessDashboard() {
             )}
           </>
         }
-      />
-      <QuickActions can={can} hasModule={hasModule} />
+      >
+        <QuickActions can={can} hasModule={hasModule} />
+      </DashboardHero>
       <BroadcastBanners />
       {sub?.status === 'trialing' && sub.daysLeft !== null && (
         <TrialBanner daysLeft={sub.daysLeft} canChoose={can('billing:subscription:create')} />
@@ -390,25 +396,11 @@ function BusinessDashboard() {
         </Alert>
       )}
 
-      {(banks || reports) && (
+      {reports && (
         <section
           className={`kpis${summary.isFetching && !loading ? ' is-refreshing' : ''}`}
           aria-label={t('kpi.label')}
         >
-          {banks && (
-            <KpiCard
-              href="/banking/accounts"
-              label={t('stats.cash')}
-              icon="wallet"
-              tone="green"
-              value={v(d?.cash?.total)}
-              previous={d?.previous.cash}
-              goodWhen="up"
-              compareLabel={vs}
-              hint={t('stats.cashHint')}
-              loading={loading}
-            />
-          )}
           {reports && (
             <KpiCard
               href="/accounting/reports"

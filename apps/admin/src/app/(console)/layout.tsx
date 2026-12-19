@@ -77,19 +77,23 @@ export default function ConsoleLayout({ children }: { children: ReactNode }) {
     <div className={`shell${open ? ' open' : ''}`}>
       <aside className="sidebar admin" aria-label="Console navigation">
         <div className="brand">
-          {}
-          <img className="brand-logo" src="/brand/logo-white.png" alt="Barakah Suite" />
+          <img className="brand-logo brand-logo-light" src="/brand/logo.png" alt="Barakah Suite" />
+          <img
+            className="brand-logo brand-logo-dark"
+            src="/brand/logo-white.png"
+            alt="Barakah Suite"
+          />
           <span
             style={{
               fontSize: '0.625rem',
               fontWeight: 700,
               letterSpacing: '0.1em',
               textTransform: 'uppercase',
-              padding: '2px 7px',
+              padding: '2px 8px',
               borderRadius: '999px',
-              background: 'rgba(213, 181, 35, 0.18)',
-              border: '1px solid rgba(213, 181, 35, 0.35)',
-              color: '#e3c645',
+              background: 'var(--gold-100)',
+              border: '1px solid var(--warning-border)',
+              color: 'var(--warning-text)',
             }}
           >
             Admin

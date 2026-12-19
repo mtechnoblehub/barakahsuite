@@ -162,6 +162,19 @@
     color: var(--text-muted);
     text-align: start;
   }
+  /* Nothing may push past its card: a long word (an e-mail address, an action code) breaks, a badge wraps, and a cell's
+     second line (.cell-sub) goes under the value rather than squeezing in beside it. */
+  .stack .table td {
+    flex-wrap: wrap;
+  }
+  .stack .table td .badge {
+    white-space: normal;
+    text-align: start;
+  }
+  .stack .table td .cell-sub {
+    flex-basis: 100%;
+    margin-block-start: 0;
+  }
   .stack .table td:first-child {
     justify-content: flex-start;
     padding-block-end: var(--s-2);
@@ -542,7 +555,8 @@ input[type='date'].input {
 @media (max-width: 720px) {
   .stack .table td {
     white-space: normal;
-    overflow-wrap: break-word;
+    /* anywhere, not break-word: only anywhere lets a cell holding a long e-mail address shrink to its card */
+    overflow-wrap: anywhere;
   }
   .stack .table td:first-child > *,
   .stack .table td:first-child .party,

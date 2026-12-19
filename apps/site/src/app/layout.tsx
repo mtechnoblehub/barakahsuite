@@ -37,7 +37,7 @@ export async function generateMetadata(): Promise<Metadata> {
     twitter: { card: 'summary_large_image', images: ['/opengraph-image'] },
   };
 }
-export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#1f6b45' };
+export const viewport: Viewport = { width: 'device-width', initialScale: 1, themeColor: '#107050' };
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
   // the theme script must carry this request's nonce, or the content-security-policy would block it

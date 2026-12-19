@@ -21,9 +21,9 @@ export function AuthAside() {
             textTransform: 'uppercase',
             padding: '3px 8px',
             borderRadius: '999px',
-            background: 'rgba(213, 181, 35, 0.18)',
-            border: '1px solid rgba(213, 181, 35, 0.35)',
-            color: '#e3c645',
+            background: 'rgba(212, 175, 55, 0.18)',
+            border: '1px solid rgba(212, 175, 55, 0.38)',
+            color: '#e1c35c',
           }}
         >
           Admin

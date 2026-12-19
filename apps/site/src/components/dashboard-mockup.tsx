@@ -30,7 +30,7 @@ export function DashboardMockup({ compact = false }: DashboardMockupProps) {
         <Icon name="menu" size="sm" />
         <img
           className="dash-brand-logo"
-          src="/brand/logo-white.png"
+          src="/brand/logo-reversed.svg"
           alt=""
           width={97}
           height={24}
@@ -44,7 +44,7 @@ export function DashboardMockup({ compact = false }: DashboardMockupProps) {
           <div className="dash-sidebar-brand">
             <img
               className="dash-brand-logo"
-              src="/brand/logo-white.png"
+              src="/brand/logo-reversed.svg"
               alt=""
               width={113}
               height={28}

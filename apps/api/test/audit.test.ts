@@ -406,7 +406,9 @@ describe('reading the log', () => {
     expect((await get('action=approve')).map((r) => r.module)).toEqual(['payroll']);
     expect((await get(`actorId=${c.userId}&module=payroll`)).length).toBeLessThanOrEqual(1);
     expect(await get('from=2000-01-01&to=2000-01-02')).toEqual([]);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(
+      new Date(),
+    ); /* audit dates are days in Nigeria */
     expect((await get(`from=${today}&to=${today}`)).length).toBeGreaterThan(0);
   });
 
@@ -445,7 +447,9 @@ describe('reading the log', () => {
 });
 
 describe('export (PRD AUD-005)', () => {
-  const day = new Date().toISOString().slice(0, 10);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos' }).format(
+    new Date(),
+  ); /* audit dates are days in Nigeria */
   it('downloads a CSV, protects against formula injection, and is itself recorded', async () => {
     const c = await company();
     await seed(c.tenantId, 1, { summary: '=HYPERLINK("http://evil","x")' });

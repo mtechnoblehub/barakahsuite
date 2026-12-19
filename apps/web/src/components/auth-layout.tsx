@@ -34,7 +34,7 @@ export function AuthLayout({
           {}
           <img
             className="brand-logo"
-            src="/brand/logo-white.png"
+            src="/brand/logo-reversed.svg"
             alt="Barakah Suite"
             width={146}
             height={36}
