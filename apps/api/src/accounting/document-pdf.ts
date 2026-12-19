@@ -103,10 +103,30 @@ export async function renderDocument(d: DocLayout, generatedAt: Date): Promise<B
   // ------------------------------------------------------------------ header
   const modern = template === 'modern';
   const minimal = template === 'minimal';
-  if (modern) doc.rect(0, 0, doc.page.width, 112).fill(BRAND);
   const nameColour = modern ? '#ffffff' : minimal ? INK : BRAND;
   const subColour = modern ? BRAND_SOFT : MUTED;
   const top = modern ? 32 : 40;
+  // Measure the company name and contact lines first so a multi-line business name never overlaps
+  // the address/contact details (and the modern header banner grows to fit if needed).
+  const initialTextX = d.company.logo ? L + 76 : L;
+  const measureHeader = (x: number) => {
+    const w = W * 0.6 - (x - L);
+    doc.font('b').fontSize(15);
+    const maxNameH = doc.currentLineHeight(true) * 2 + 2;
+    const nameH = Math.min(doc.heightOfString(d.company.name, { width: w }), maxNameH);
+    doc.font('r').fontSize(8.5);
+    const two = doc.currentLineHeight(true) * 2 + 2;
+    let endY = top + Math.max(20, nameH + 4);
+    for (const l of d.company.lines) {
+      const h = Math.min(doc.heightOfString(l, { width: w }), two);
+      endY += Math.max(11, h + 1);
+    }
+    return { w, maxNameH, nameH, endY };
+  };
+  const pre = measureHeader(initialTextX);
+  const bannerH = modern ? Math.max(112, pre.endY + 14) : 0;
+  if (modern) doc.rect(0, 0, doc.page.width, bannerH).fill(BRAND);
+
   // the logo (if any) sits to the left, and the name and address move across to make room
   let textX = L;
   if (d.company.logo) {
@@ -115,14 +135,14 @@ export async function renderDocument(d: DocLayout, generatedAt: Date): Promise<B
       textX = L + 76;
     } catch {}
   }
-  const nameW = W * 0.6 - (textX - L);
+  const { w: nameW, maxNameH, nameH } = textX === initialTextX ? pre : measureHeader(textX);
   doc
     .font('b')
     .fontSize(15)
     .fillColor(nameColour)
-    .text(d.company.name, textX, top, { width: nameW, lineBreak: false, ellipsis: true });
+    .text(d.company.name, textX, top, { width: nameW, height: maxNameH, ellipsis: true });
   doc.font('r').fontSize(8.5).fillColor(subColour);
-  let y = top + 20;
+  let y = top + Math.max(20, nameH + 4);
   // a long address wraps onto a second line: each line is measured, so the next never prints on top of it
   for (const l of d.company.lines) {
     const two = doc.currentLineHeight(true) * 2 + 2; // at most two lines, then "…"
@@ -169,7 +189,7 @@ export async function renderDocument(d: DocLayout, generatedAt: Date): Promise<B
   }
 
   // ---------------------------------------------------------- party and meta
-  y = modern ? Math.max(124, headEnd + 14) : Math.max(headEnd, 100) + 14;
+  y = modern ? Math.max(bannerH + 12, headEnd + 14) : Math.max(headEnd, 100) + 14;
   if (!modern)
     doc
       .moveTo(L, y)
