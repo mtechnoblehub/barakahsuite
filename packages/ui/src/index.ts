@@ -4,6 +4,10 @@ export * from './components/basics';
 export * from './components/forms';
 export { ToastProvider, useDismissToast, useToast, useToastWhen } from './components/toast';
 export { Modal } from './components/modal';
+export {
+  PinnedAnnouncements,
+  type PinnedAnnouncementItem,
+} from './components/pinned-announcements';
 export { RowActions, type RowAction } from './components/row-actions';
 export { ThemePicker, ThemeToggle, useTheme } from './components/theme';
 export { LanguagePicker, LanguageToggle, type LanguageOption } from './components/language';

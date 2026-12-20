@@ -252,3 +252,11 @@
   align-items: center;
   gap: var(--s-2);
 }
+
+/* pinned announcements: a deep gold wash instead of the light one, so the promo reads clearly on dark surfaces */
+:root[data-theme='dark'] .pinned-news {
+  background: color-mix(in srgb, var(--gold-500) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--gold-500) 35%, transparent);
+  border-inline-start-color: var(--gold-500);
+  color: var(--ink);
+}

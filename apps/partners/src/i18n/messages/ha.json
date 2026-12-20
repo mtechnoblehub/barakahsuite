@@ -39,7 +39,9 @@
     "activePartner": "Abokin hulɗa mai aiki",
     "setupStage": "Shiryawa: {stage}",
     "certified": "An tabbatar",
-    "signOut": "Fita"
+    "signOut": "Fita",
+    "pinnedLabel": "Sanarwa",
+    "pinnedRefresh": "Sabunta shafi"
   },
   "labels": {
     "stage": {
@@ -443,7 +445,7 @@
     },
     "tier": "Matakinka",
     "progressTo": "Ci gaba zuwa {tier}",
-    "reached": "Ka kai {tier}: zai fara aiki daga bita ta gaba.",
+    "reached": "Ka kai {tier}. Matsayinka zai sabunta kansa cikin yini ɗaya.",
     "toGo": "{count, plural, one {Ƙarin kasuwanci # mai biya} other {Ƙarin kasuwanci # masu biya}} don kaiwa {tier}.",
     "topTier": "Kana a mataki mafi girma. Mun gode da duk abin da kake yi.",
     "glance": "A taƙaice",

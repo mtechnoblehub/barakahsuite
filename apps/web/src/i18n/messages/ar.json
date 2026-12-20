@@ -94,7 +94,9 @@
     "contactSupport": "تواصل مع الدعم",
     "twoStepTitle": "فعّل التحقق بخطوتين للمتابعة",
     "twoStepText": "تشترط {company} على الجميع تأكيد تسجيل الدخول بتطبيق مصادقة. يستغرق ذلك دقيقة تقريبًا: امسح رمزًا بتطبيق مثل Google Authenticator، ثم أدخل الأرقام الستة التي يعرضها.",
-    "twoStepAction": "فعّل التحقق بخطوتين"
+    "twoStepAction": "فعّل التحقق بخطوتين",
+    "pinnedLabel": "الإعلانات",
+    "pinnedRefresh": "تحديث الصفحة"
   },
   "userMenu": {
     "accountMenu": "قائمة الحساب:",

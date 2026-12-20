@@ -25,7 +25,9 @@ export class FakeGateway extends PaymentGateway {
   readonly transactions = new Map<string, Txn>();
   failInitialize = false;
   failVerify = false;
-  private n = 1000;
+  // starts from the clock, not a fixed number: the database outlives the process, and a restarted API (or the next
+  // test file) must never reuse an id, or its payment is taken for a repeat delivery and ignored
+  private n = Date.now();
 
   constructor(private readonly appBaseUrl = 'http://localhost:3001') {
     super();

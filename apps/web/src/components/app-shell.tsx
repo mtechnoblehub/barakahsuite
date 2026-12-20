@@ -12,6 +12,7 @@ import { formatLagosDay, formatLagosTime } from '@/lib/display-locale';
 import { api, apiFile, getActiveBranchId, setActiveBranchId } from '@/lib/api';
 import { CurrencySwitcher, WebCurrencyProvider } from '@/lib/currency';
 import { useApi } from '@/lib/queries';
+import { PinnedBanner } from '@/components/pinned-banner';
 import type { Branch } from '@/lib/types';
 import { useBlobUrl } from '@/lib/use-blob-url';
 import { IdleWatch } from './idle-watch';
@@ -541,6 +542,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </header>
           <div className={`main${locked ? ' read-only' : ''}`} id="main">
+            <PinnedBanner />
             <OfflineBanner />
             {me.deletionDueAt && !me.support && (
               <Alert tone="warning">

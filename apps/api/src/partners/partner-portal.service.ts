@@ -8,6 +8,7 @@ import {
 import { DomainError } from '../common/domain-error.js';
 import { type Env, ENV } from '../config/env.js';
 import { PlatformDbService } from '../platform/admin/platform-db.service.js';
+import { LIVE_SQL, toView } from '../announcements/pinned-announcements.js';
 import { PartnerCommissionService } from './partner-commission.service.js';
 import type { PartnerPrincipal } from './partner.guard.js';
 
@@ -22,14 +23,22 @@ export class PartnerPortalService {
     @Inject(ENV) private readonly env: Env,
   ) {}
 
+  /** The pinned banners for partners, shown at the top of every Partner Hub page until staff end them. */
+  async pinnedAnnouncements() {
+    const rows = await this.db.tx(async (tx) => (await tx.query(LIVE_SQL, ['partners'])).rows);
+    return { announcements: rows.map(toView) };
+  }
+
   async getDashboard(partner: PartnerPrincipal) {
     return this.db.tx(async (tx) => {
       const balances = await this.commissions.getBalances(tx, partner.id);
+      // the same count the tier comes from, and the tier brought up to date with it, so the two always agree
+      const paying = await this.commissions.payingCustomers(tx, partner.id);
+      const tier = await this.commissions.refreshPartnerTier(tx, partner.id);
 
       const stats = (
         await tx.query<{
           total_referrals: number;
-          active_subscribers: number;
           renewing_30d: number;
           direct_recruits: number;
           prospect_count: number;
@@ -38,10 +47,6 @@ export class PartnerPortalService {
           `SELECT
              (SELECT COUNT(DISTINCT t.id)::int FROM tenants t
                WHERE UPPER(COALESCE(t.referral_code,'')) = UPPER($1)) AS total_referrals,
-             (SELECT COUNT(DISTINCT t.id)::int FROM tenants t
-               JOIN subscriptions s ON s.tenant_id = t.id
-               WHERE UPPER(COALESCE(t.referral_code,'')) = UPPER($1)
-                 AND s.status = 'active') AS active_subscribers,
              (SELECT COUNT(DISTINCT t.id)::int FROM tenants t
                JOIN subscriptions s ON s.tenant_id = t.id
                WHERE UPPER(COALESCE(t.referral_code,'')) = UPPER($1)
@@ -123,11 +128,11 @@ export class PartnerPortalService {
       ).rows;
 
       return {
-        partner,
+        partner: { ...partner, tier },
         balances,
         stats: {
           totalReferrals: stats?.total_referrals ?? 0,
-          activeSubscribers: stats?.active_subscribers ?? 0,
+          activeSubscribers: paying,
           renewing30d: stats?.renewing_30d ?? 0,
           directRecruits: stats?.direct_recruits ?? 0,
           openProspects: stats?.prospect_count ?? 0,

@@ -39,7 +39,9 @@
     "activePartner": "Active partner",
     "setupStage": "Setup: {stage}",
     "certified": "Certified",
-    "signOut": "Sign out"
+    "signOut": "Sign out",
+    "pinnedLabel": "Announcements",
+    "pinnedRefresh": "Refresh page"
   },
   "labels": {
     "stage": {
@@ -443,7 +445,7 @@
     },
     "tier": "Your tier",
     "progressTo": "Progress to {tier}",
-    "reached": "You have reached {tier}: it applies from the next review.",
+    "reached": "You have reached {tier}. Your tier updates automatically within a day.",
     "toGo": "{count, plural, one {# more paying business} other {# more paying businesses}} to reach {tier}.",
     "topTier": "You are at the top tier. Thank you for all you do.",
     "glance": "At a glance",

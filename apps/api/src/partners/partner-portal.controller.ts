@@ -220,6 +220,12 @@ export class PartnerPortalController {
   }
 
   @UseGuards(PartnerGuard)
+  @Get('announcements/pinned')
+  pinnedAnnouncements() {
+    return this.portal.pinnedAnnouncements();
+  }
+
+  @UseGuards(PartnerGuard)
   @Get('dashboard')
   dashboard(@Req() req: PartnerRequest) {
     return this.portal.getDashboard(req.partner!);

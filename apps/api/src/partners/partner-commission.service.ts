@@ -184,9 +184,10 @@ export class PartnerCommissionService {
   }
 
   /**
-   * Recalculates a partner's tier from unique directly attributed customers with an active paid subscription.
+   * How many of a partner's directly referred businesses count towards the tier: an active subscription that has
+   * actually been paid for at least once. The partner dashboard shows this same number.
    */
-  async refreshPartnerTier(tx: PTx, partnerId: string): Promise<PartnerTier> {
+  async payingCustomers(tx: PTx, partnerId: string): Promise<number> {
     const res = await tx.query<{ cnt: number }>(
       `SELECT COUNT(DISTINCT t.id)::int AS cnt
          FROM platform_agents a
@@ -197,12 +198,35 @@ export class PartnerCommissionService {
           AND EXISTS (SELECT 1 FROM settlements st WHERE st.tenant_id = t.id AND st.amount_paid > 0)`,
       [partnerId],
     );
-    const tier = computePartnerTier(res.rows[0]?.cnt ?? 0);
-    await tx.query(`UPDATE platform_agents SET tier = $2, updated_at = now() WHERE id = $1`, [
-      partnerId,
-      tier,
-    ]);
+    return res.rows[0]?.cnt ?? 0;
+  }
+
+  /**
+   * Recalculates a partner's tier from unique directly attributed customers with an active paid subscription.
+   * Runs after each commission, daily for every partner, and when the partner opens their dashboard.
+   */
+  async refreshPartnerTier(tx: PTx, partnerId: string): Promise<PartnerTier> {
+    const tier = computePartnerTier(await this.payingCustomers(tx, partnerId));
+    await tx.query(
+      `UPDATE platform_agents SET tier = $2, updated_at = now() WHERE id = $1 AND tier IS DISTINCT FROM $2`,
+      [partnerId, tier],
+    );
     return tier;
+  }
+
+  /** The daily pass: brings every partner's tier up to date, up or down. Returns how many changed. */
+  async refreshAllTiers(): Promise<number> {
+    if (!this.db.enabled) return 0;
+    const ids = await this.db.tx(
+      async (tx) =>
+        (await tx.query<{ id: string; tier: string }>(`SELECT id, tier FROM platform_agents`)).rows,
+    );
+    let changed = 0;
+    for (const p of ids) {
+      const tier = await this.db.tx((tx) => this.refreshPartnerTier(tx, p.id));
+      if (tier !== p.tier) changed++;
+    }
+    return changed;
   }
 
   /**

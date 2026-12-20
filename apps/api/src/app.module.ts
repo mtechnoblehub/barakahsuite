@@ -44,6 +44,7 @@ import { DeveloperModule } from './developer/developer.module.js';
 import { WebhooksCoreModule } from './developer/webhooks-core.module.js';
 import { MonitoringModule } from './monitoring/monitoring.module.js';
 import { PartnersModule } from './partners/partners.module.js';
+import { AnnouncementsModule } from './announcements/announcements.module.js';
 import { ProfessionalServicesModule } from './professional-services/professional-services.module.js';
 @Module({
   imports: [
@@ -78,6 +79,7 @@ import { ProfessionalServicesModule } from './professional-services/professional
     AttachmentsModule,
     EnquiriesModule,
     PlatformModule,
+    AnnouncementsModule,
     WebhooksCoreModule,
     MonitoringModule,
     DeveloperModule,

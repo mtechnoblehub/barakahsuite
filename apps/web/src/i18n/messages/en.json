@@ -94,7 +94,9 @@
     "contactSupport": "Contact support",
     "twoStepTitle": "Set up two-step check to continue",
     "twoStepText": "{company} requires everyone to confirm sign-in with an authenticator app. It takes about a minute: scan a code with an app such as Google Authenticator, then enter the six digits it shows.",
-    "twoStepAction": "Set up two-step check"
+    "twoStepAction": "Set up two-step check",
+    "pinnedLabel": "Announcements",
+    "pinnedRefresh": "Refresh page"
   },
   "userMenu": {
     "accountMenu": "Account menu:",

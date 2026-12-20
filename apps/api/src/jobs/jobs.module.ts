@@ -5,6 +5,7 @@ import { BillingModule } from '../billing/billing.module.js';
 import { HrModule } from '../hr/hr.module.js';
 import { PrivacyModule } from '../privacy/privacy.module.js';
 import { VirtualAccountsModule } from '../virtual-accounts/virtual-accounts.module.js';
+import { PartnersModule } from '../partners/partners.module.js';
 import { JobsController } from './jobs.controller.js';
 
 @Module({
@@ -15,6 +16,7 @@ import { JobsController } from './jobs.controller.js';
     PrivacyModule,
     VendorModule,
     VirtualAccountsModule,
+    PartnersModule,
   ],
   controllers: [JobsController],
 })

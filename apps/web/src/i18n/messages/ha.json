@@ -94,7 +94,9 @@
     "contactSupport": "Tuntuɓi masu taimako",
     "twoStepTitle": "Saita tabbatarwa ta matakai biyu don ci gaba",
     "twoStepText": "{company} yana buƙatar kowa ya tabbatar da shiga da manhajar tabbatarwa. Yana ɗaukar kusan minti ɗaya: ɗauki hoton code da manhaja kamar Google Authenticator, sannan ka shigar da lambobi shida da ta nuna.",
-    "twoStepAction": "Saita tabbatarwa ta matakai biyu"
+    "twoStepAction": "Saita tabbatarwa ta matakai biyu",
+    "pinnedLabel": "Sanarwa",
+    "pinnedRefresh": "Sabunta shafi"
   },
   "userMenu": {
     "accountMenu": "Menu na asusu:",

@@ -18,6 +18,7 @@ import {
 } from '@barakah/ui';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { PAGE_SIZE, Pager } from '@/components/console';
+import { PinnedAnnouncementsPanel } from '@/components/pinned-announcements-panel';
 import { useDebounced } from '@/lib/use-debounced';
 import { act, ApiError, get, qs } from '@/lib/api';
 
@@ -146,13 +147,15 @@ export default function AdminBroadcastsPage() {
     <>
       <PageHead
         title="Platform Broadcasts"
-        sub="Compose and send segmented platform announcements to business owners and track recipient delivery counts."
+        sub="Pin a banner to the top of every page until you end it, or send a one-off announcement to business owners."
         actions={<Button onClick={() => setOpen(true)}>Compose broadcast</Button>}
       />
 
+      <PinnedAnnouncementsPanel />
+
       {error && <Alert tone="danger">{error}</Alert>}
 
-      <Card>
+      <Card title="Sent broadcasts">
         {!rows ? (
           <Skeleton lines={5} />
         ) : rows.length === 0 ? (

@@ -9,6 +9,7 @@ import { PartnerCommissionService } from './partner-commission.service.js';
 import { PartnerGuard } from './partner.guard.js';
 import { PartnerPortalController } from './partner-portal.controller.js';
 import { PartnerPortalService } from './partner-portal.service.js';
+import { PartnerTierJobs } from './partner-tier.jobs.js';
 import { PartnerTokenService } from './partner-token.service.js';
 
 @Module({
@@ -21,8 +22,9 @@ import { PartnerTokenService } from './partner-token.service.js';
     PartnerAuthService,
     PartnerPortalService,
     AdminPartnersService,
+    PartnerTierJobs,
   ],
-  exports: [PartnerCommissionService],
+  exports: [PartnerCommissionService, PartnerTierJobs],
 })
 export class PartnersModule implements OnModuleInit {
   constructor(

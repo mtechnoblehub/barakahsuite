@@ -176,56 +176,6 @@ export default function PartnerDashboardPage() {
         </Card>
       )}
 
-      {data.recentAlerts && data.recentAlerts.length > 0 && (
-        <Card>
-          <div className="card-head">
-            <h2>
-              <Icon name="bell" size="sm" /> {t('announcements')}
-            </h2>
-            <Link className="link small" href="/support">
-              {t('viewAll')}
-            </Link>
-          </div>
-          <ul className="ph-alerts">
-            {data.recentAlerts.slice(0, 3).map((a) => (
-              <li
-                key={a.id}
-                className={!a.read_at ? 'unread' : undefined}
-                style={{
-                  display: 'grid',
-                  gap: 4,
-                  paddingBlock: 10,
-                  borderBottom: '1px solid var(--border)',
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <Badge tone={a.is_broadcast ? 'info' : 'neutral'}>
-                      {ts.has(`kinds.${a.kind}` as never)
-                        ? ts(`kinds.${a.kind}` as 'kinds.payout')
-                        : a.kind}
-                    </Badge>
-                    <strong>{a.title}</strong>
-                  </div>
-                  <span className="small muted">{showDate(a.created_at)}</span>
-                </div>
-                <p className="small" style={{ margin: 0 }}>
-                  {a.body}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
-
       <div className="stats">
         <Link className="stat-link" href="/referrals">
           <Stat
@@ -336,6 +286,58 @@ export default function PartnerDashboardPage() {
           </ul>
         </Card>
       </div>
+
+      {data.recentAlerts && data.recentAlerts.length > 0 && (
+        <Card>
+          <div className="card-head">
+            <h2>
+              <Icon name="bell" size="sm" /> {t('announcements')}
+            </h2>
+            <Link className="link small" href="/support">
+              {t('viewAll')}
+            </Link>
+          </div>
+          {/* one line each, so news never pushes the money out of sight; the full text is under Messages */}
+          <ul className="ph-alerts" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+            {data.recentAlerts.slice(0, 3).map((a) => (
+              <li
+                key={a.id}
+                className={!a.read_at ? 'unread' : undefined}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingBlock: 8,
+                  borderBottom: '1px solid var(--border)',
+                  minInlineSize: 0,
+                }}
+              >
+                <Badge tone={a.is_broadcast ? 'info' : 'neutral'}>
+                  {ts.has(`kinds.${a.kind}` as never)
+                    ? ts(`kinds.${a.kind}` as 'kinds.payout')
+                    : a.kind}
+                </Badge>
+                <span
+                  title={`${a.title}: ${a.body}`}
+                  style={{
+                    flex: 1,
+                    minInlineSize: 0,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <strong>{a.title}</strong>
+                  <span className="small muted"> · {a.body}</span>
+                </span>
+                <span className="small muted" style={{ whiteSpace: 'nowrap' }}>
+                  {showDate(a.created_at)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       <div className="ph-cols">
         <Card title={t('earnings')}>

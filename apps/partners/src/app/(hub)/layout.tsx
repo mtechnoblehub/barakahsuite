@@ -7,6 +7,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { type ReactNode, useEffect, useState } from 'react';
 import { LanguageSwitch } from '@/components/language-switch';
 import { PartnerBadge } from '@/components/partner-badge';
+import { PinnedBanner } from '@/components/pinned-banner';
 import { useLabel, useStageLabel } from '@/lib/labels';
 import { usePartnerSession } from '@/lib/session';
 
@@ -147,6 +148,7 @@ export default function PartnerHubLayout({ children }: { children: ReactNode }) 
         </header>
 
         <main className="main" id="main">
+          <PinnedBanner />
           {children}
         </main>
       </div>
