@@ -34,6 +34,8 @@ export default defineConfig({
       timeout: 60_000,
       env: {
         PORT: '3100',
+        // the address the API gives for itself, e.g. in its OpenAPI description (the developer reference links to it)
+        API_BASE_URL: API,
         NODE_ENV: 'development',
         APP_BASE_URL: WEB,
         SITE_BASE_URL: SITE,

@@ -215,7 +215,10 @@ export function VirtualAccountsTab() {
       </div>
 
       <Card title="Businesses' virtual accounts">
-        <div className="toolbar" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
+        <div
+          className="toolbar"
+          style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}
+        >
           <TextField
             label="Search"
             value={q}
