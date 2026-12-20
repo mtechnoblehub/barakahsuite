@@ -7,10 +7,8 @@ import { api } from '@/lib/api';
 /** Pages that exist in the menu before their integration does; their tabs carry a "Soon" tag (WEB-01). */
 export const UPCOMING = new Set([
   '/settings/pos',
-  '/settings/virtual-bank-account',
   '/settings/virtual-wallets',
   '/banking/pos',
-  '/banking/virtual-account',
   '/banking/wallet',
 ]);
 

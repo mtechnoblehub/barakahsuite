@@ -41,6 +41,8 @@ import { PlatformCompaniesController } from './platform-companies.controller.js'
 import { PlatformCompaniesService } from './platform-companies.service.js';
 import { PlatformController } from './platform.controller.js';
 import { FundingTermsController } from './funding-terms.controller.js';
+import { PlatformVirtualAccountsController } from './platform-virtual-accounts.controller.js';
+import { VirtualAccountsModule } from '../../virtual-accounts/virtual-accounts.module.js';
 import { FundingTermsService } from './funding-terms.service.js';
 import { PlatformGuard } from './platform.guard.js';
 import { PlatformStaffPerformanceController } from './platform-staff-performance.controller.js';
@@ -53,6 +55,7 @@ import { PlatformBlogService } from './platform-blog.service.js';
 
 @Module({
   imports: [
+    VirtualAccountsModule,
     AmanahModule,
     AttachmentsModule,
     AuthModule,
@@ -79,6 +82,7 @@ import { PlatformBlogService } from './platform-blog.service.js';
     PublicBlogController,
     AdminBlogController,
     FundingTermsController,
+    PlatformVirtualAccountsController,
   ],
   providers: [
     PlatformDbService,

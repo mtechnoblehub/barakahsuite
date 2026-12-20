@@ -259,7 +259,10 @@
       "nameHint": "مطلوب إذا كنت جديدًا على Barakah Suite.",
       "accept": "اقبل الدعوة",
       "googleOrExisting": "هل تسجّل الدخول عبر Google، أو لديك حساب بالفعل؟ <link>سجّل الدخول لقبول الدعوة</link>"
-    }
+    },
+    "virtualAccountBank": "البنك لحساب نشاطك التجاري",
+    "virtualAccountBankHint": "نفتح لنشاطك التجاري رقم حساب مخصصًا لدى هذا البنك الإسلامي، ليتمكن العملاء من الدفع لك بالتحويل.",
+    "virtualAccountBankChoose": "اختر بنكًا"
   },
   "dashboard": {
     "morning": "صباح الخير",

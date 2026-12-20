@@ -31,7 +31,7 @@ interface OpenApiOperation {
   >;
 }
 
-interface OpenApiDoc {
+export interface OpenApiDoc {
   openapi: string;
   info: { title: string; version: string; description?: string };
   servers?: Array<{ url: string }>;
@@ -323,17 +323,30 @@ function OperationCard({
   );
 }
 
-export function ApiExplorer() {
-  const [doc, setDoc] = useState<OpenApiDoc | null>(null);
+export function ApiExplorer({
+  initialDoc = null,
+  specUrl: initialSpecUrl,
+}: {
+  initialDoc?: OpenApiDoc | null;
+  specUrl?: string;
+}) {
+  const [doc, setDoc] = useState<OpenApiDoc | null>(initialDoc);
   const [error, setError] = useState<string | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
 
-  const specUrl = `${API_URL}/v1/openapi.json`;
+  const specUrl = initialSpecUrl ?? `${API_URL}/v1/openapi.json`;
 
   useEffect(() => {
+    if (initialDoc) return;
     let active = true;
-    fetch(specUrl)
+    const targetUrl =
+      specUrl.startsWith('http://localhost') &&
+      typeof window !== 'undefined' &&
+      !['localhost', '127.0.0.1'].includes(window.location.hostname)
+        ? `https://api.${window.location.hostname.replace(/^www\./, '')}/v1/openapi.json`
+        : specUrl;
+    fetch(targetUrl)
       .then((r) => {
         if (!r.ok) throw new Error(`API returned ${r.status}`);
         return r.json() as Promise<OpenApiDoc>;
@@ -347,7 +360,7 @@ export function ApiExplorer() {
     return () => {
       active = false;
     };
-  }, [specUrl]);
+  }, [initialDoc, specUrl]);
 
   const grouped = useMemo(() => {
     if (!doc?.paths) return [];

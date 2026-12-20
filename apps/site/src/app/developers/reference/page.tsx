@@ -4,7 +4,9 @@ import Link from 'next/link';
 import { AppLink } from '@/components/app-link';
 import { PageHero } from '@/components/page-hero';
 import { API_URL } from '@/lib/config';
-import { ApiExplorer } from './api-explorer';
+import { ApiExplorer, type OpenApiDoc } from './api-explorer';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'Interactive API Reference',
@@ -12,7 +14,25 @@ export const metadata: Metadata = {
     'Explore and test Barakah Suite OpenAPI 3.1 endpoints, webhooks, and schemas interactively.',
 };
 
-export default function DevelopersReferencePage() {
+async function loadOpenApi(): Promise<OpenApiDoc | null> {
+  try {
+    const res = await fetch(`${process.env.API_URL ?? API_URL}/v1/openapi.json`, {
+      next: { revalidate: 300 },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as OpenApiDoc;
+  } catch {
+    return null;
+  }
+}
+
+export default async function DevelopersReferencePage() {
+  const initialDoc = await loadOpenApi();
+  const publicSpecUrl = initialDoc?.servers?.[0]?.url
+    ? `${initialDoc.servers[0].url.replace(/\/$/, '')}/openapi.json`
+    : `${API_URL}/v1/openapi.json`;
+
   return (
     <>
       <PageHero
@@ -26,7 +46,7 @@ export default function DevelopersReferencePage() {
           </Link>
           <a
             className={buttonClass('accent')}
-            href={`${API_URL}/v1/openapi.json`}
+            href={publicSpecUrl}
             target="_blank"
             rel="noreferrer"
           >
@@ -40,7 +60,7 @@ export default function DevelopersReferencePage() {
 
       <section className="section">
         <div className="wrap">
-          <ApiExplorer />
+          <ApiExplorer initialDoc={initialDoc} specUrl={publicSpecUrl} />
         </div>
       </section>
     </>

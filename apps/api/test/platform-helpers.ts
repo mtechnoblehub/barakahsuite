@@ -21,11 +21,12 @@ export interface Staff {
   name: string;
 }
 
-export async function bootPlatform() {
+export async function bootPlatform(over: Record<string, string> = {}) {
   const env = testEnv({
     DATABASE_PLATFORM_URL: url('barakah_platform', 'platform_dev'),
     PLATFORM_JWT_SECRET: 'platform-secret-platform-secret-9876543',
     ADMIN_BASE_URL: ADMIN_ORIGIN,
+    ...over,
   });
   Object.assign(process.env, env);
   const mail = new MemoryEmailSender();

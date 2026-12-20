@@ -9,6 +9,7 @@ import { type Env, ENV } from '../config/env.js';
 import { HrReminderJobs } from '../hr/hr-reminders.jobs.js';
 import { PrivacyService } from '../privacy/privacy.service.js';
 import { RateLimit } from '../security/rate-limit.decorator.js';
+import { VirtualAccountJobs } from '../virtual-accounts/virtual-accounts.jobs.js';
 
 @Controller('internal/jobs')
 export class JobsController {
@@ -19,6 +20,7 @@ export class JobsController {
     @Inject(AmanahService) private readonly amanah: AmanahService,
     @Inject(PrivacyService) private readonly privacy: PrivacyService,
     @Inject(VendorBillingService) private readonly vendorPlans: VendorBillingService,
+    @Inject(VirtualAccountJobs) private readonly virtualAccounts: VirtualAccountJobs,
   ) {}
 
   @Post('run')
@@ -32,13 +34,14 @@ export class JobsController {
     const b = Buffer.from(expected);
     if (a.length !== b.length || !timingSafeEqual(a, b))
       throw new DomainError('FORBIDDEN', 403, 'Not allowed');
-    const [hr, billing, amanah, privacy, vendorPlans] = await Promise.all([
+    const [hr, billing, amanah, privacy, vendorPlans, virtualAccounts] = await Promise.all([
       this.hr.tick(),
       this.billing.tick(),
       this.amanah.tick(),
       this.privacy.anonymiseDue(),
       this.vendorPlans.tick(),
+      this.virtualAccounts.tick(),
     ]);
-    return { hr, billing, amanah, privacy, vendorPlans };
+    return { hr, billing, amanah, privacy, vendorPlans, virtualAccounts };
   }
 }

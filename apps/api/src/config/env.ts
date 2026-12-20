@@ -56,6 +56,20 @@ const base = z.object({
     .trim()
     .regex(/^ACCT_[A-Za-z0-9]+$/, 'must be a Paystack subaccount code, such as ACCT_xxxxxxxx')
     .optional(),
+  // Virtual accounts opened at sign-up (Mtech). 'fake' issues made-up numbers, for development only (production
+  // treats it as 'off'). 'off' hides the bank choice at sign-up.
+  VIRTUAL_ACCOUNT_PROVIDER: z.enum(['mtech', 'fake', 'off']).default('fake'),
+  MTECH_BASE_URL: z.string().url().default('https://dev-api.mtechnoblehub.com'),
+  // The secret API key (sk_test_... or sk_live_...) used for every partner bank without a key of its own.
+  MTECH_SECRET_KEY: z
+    .string()
+    .trim()
+    .regex(/^sk_(test|live)_\S+$/, 'must be an Mtech secret key, sk_test_... or sk_live_...')
+    .optional(),
+  // A key per partner bank, when each bank is a separate Mtech merchant: JSON such as {"jaiz":"sk_live_..."}.
+  MTECH_BANK_KEYS: z.string().max(4000).optional(),
+  // The signing secret(s) of the webhook endpoint registered in the Mtech dashboard, comma separated.
+  MTECH_WEBHOOK_SECRETS: z.string().max(4000).optional(),
   DEFAULT_TRIAL_PLAN: z.string().default('growth-standard'),
   TRIAL_DAYS: z.coerce.number().int().min(0).max(90).default(14),
   DEFAULT_GRACE_DAYS: z.coerce.number().int().min(0).max(60).default(7),
@@ -183,6 +197,47 @@ const schema = base.superRefine((v, ctx) => {
       path: ['PAYMENT_PROVIDER'],
       message: 'the fake payment provider is not allowed in production',
     });
+  // (In production 'fake' is treated as 'off': see virtual-accounts.module.ts.)
+  if (v.VIRTUAL_ACCOUNT_PROVIDER === 'mtech') {
+    if (!v.MTECH_SECRET_KEY && !v.MTECH_BANK_KEYS)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MTECH_SECRET_KEY'],
+        message:
+          'MTECH_SECRET_KEY or MTECH_BANK_KEYS is required when VIRTUAL_ACCOUNT_PROVIDER=mtech',
+      });
+    if (!v.MTECH_WEBHOOK_SECRETS)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MTECH_WEBHOOK_SECRETS'],
+        message: 'required when VIRTUAL_ACCOUNT_PROVIDER=mtech, or payments are never recorded',
+      });
+    if (v.MTECH_BANK_KEYS) {
+      let ok = false;
+      try {
+        const m = JSON.parse(v.MTECH_BANK_KEYS) as unknown;
+        ok =
+          !!m &&
+          typeof m === 'object' &&
+          !Array.isArray(m) &&
+          Object.entries(m).every(
+            ([k, s]) =>
+              /^[a-z0-9_]{2,40}$/.test(k) &&
+              typeof s === 'string' &&
+              /^sk_(test|live)_\S+$/.test(s),
+          );
+      } catch {
+        ok = false;
+      }
+      if (!ok)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['MTECH_BANK_KEYS'],
+          message:
+            'must be JSON mapping bank keys to Mtech secret keys, such as {"jaiz":"sk_live_..."}',
+        });
+    }
+  }
   if (v.PAYMENT_PROVIDER === 'paystack' && !v.PAYSTACK_SECRET_KEY)
     ctx.addIssue({
       code: 'custom',

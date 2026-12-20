@@ -1,16 +1,6 @@
-import { IntegrationPlaceholder } from '@/components/integration-placeholder';
+import { redirect } from 'next/navigation';
 
+/** The virtual account now lives in Banking, where its number and payments are. */
 export default function VirtualBankAccountSettingsPage() {
-  return (
-    <IntegrationPlaceholder
-      feature="virtual bank accounts"
-      meanwhile={{
-        text: 'Meanwhile, import your bank statements and match them in Banking.',
-        href: '/banking/accounts',
-        label: 'Open Banking',
-      }}
-      title="Virtual bank account"
-      description="Connect your virtual bank account engine and manage its settings here when the integration is available."
-    />
-  );
+  redirect('/banking/virtual-account');
 }

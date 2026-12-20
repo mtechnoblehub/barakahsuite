@@ -11,6 +11,7 @@ import { api, ApiError, newIdempotencyKey } from '@/lib/api';
 import { passwordProblems } from '@/lib/messages';
 import { useHydrated } from '@/lib/use-hydrated';
 import { useSubmit } from '@/lib/use-submit';
+import { usePartnerBanks, VirtualAccountBankField } from '@/components/virtual-account-bank-field';
 
 function SignupForm() {
   const router = useRouter();
@@ -23,6 +24,8 @@ function SignupForm() {
     phone: '',
     password: '',
   });
+  const banks = usePartnerBanks();
+  const [bank, setBank] = useState('');
   const key = useRef(newIdempotencyKey()); // a double tap sends the same key, so one company is made, not two
   const s = useSubmit();
   const hydrated = useHydrated();
@@ -43,6 +46,7 @@ function SignupForm() {
           email: f.email.trim(),
           phone: f.phone.trim(),
           ...(ref ? { referralCode: ref } : {}),
+          ...(bank ? { virtualAccountBank: bank } : {}),
         },
       });
       router.push(`/verify-email?sent=1&email=${encodeURIComponent(f.email.trim())}`);
@@ -117,6 +121,12 @@ function SignupForm() {
           error={problems.length ? problems.join(' ') : undefined}
         />
         <PasswordRules value={f.password} />
+        <VirtualAccountBankField
+          banks={banks}
+          value={bank}
+          onChange={setBank}
+          error={field('virtualAccountBank')}
+        />
         <Button type="submit" loading={s.pending} disabled={!hydrated}>
           {t('createAccount')}
         </Button>

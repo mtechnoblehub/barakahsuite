@@ -259,7 +259,10 @@
       "nameHint": "Ana buƙata idan kai sabo ne a Barakah Suite.",
       "accept": "Karɓi gayyata",
       "googleOrExisting": "Kana shiga da Google, ko kana da asusu? <link>Shiga don karɓa</link>"
-    }
+    },
+    "virtualAccountBank": "Bankin asusun kasuwancinka",
+    "virtualAccountBankHint": "Za mu buɗe wa kasuwancinka lambar asusu ta musamman a wannan bankin Musulunci, don abokan ciniki su biya ka ta hanyar tura kuɗi.",
+    "virtualAccountBankChoose": "Zaɓi banki"
   },
   "dashboard": {
     "morning": "Barka da safiya",

@@ -24,6 +24,12 @@ export const registerSchema = z.object({
     .enum(['manufacturer', 'wholesaler', 'distributor', 'retailer', 'service_provider'])
     .optional(),
   vendorState: z.string().trim().max(80).optional(),
+  /** the partner bank the business's virtual account is opened with (required when any bank is offered) */
+  virtualAccountBank: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9_]{2,40}$/, 'Choose a bank')
+    .optional(),
 });
 export type RegisterInput = z.infer<typeof registerSchema>;
 
@@ -35,6 +41,11 @@ export const googleCompleteSchema = z.object({
   planKey: z.string().trim().max(60).optional(),
   referralCode: z.string().trim().max(40).optional(),
   fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
+  virtualAccountBank: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9_]{2,40}$/, 'Choose a bank')
+    .optional(),
 });
 export type GoogleCompleteInput = z.infer<typeof googleCompleteSchema>;
 

@@ -64,6 +64,8 @@ export const testEnv = (over: Record<string, string> = {}): NodeJS.ProcessEnv =>
     // Ordinary tests are never throttled. The rate-limit tests turn the limits back on with their own scale and prefix.
     RATE_LIMIT_SCALE: '1000',
     RATE_LIMIT_PREFIX: `rl:test:${process.pid}:`,
+    // sign-up asks for a partner bank only when virtual accounts are on; the virtual account tests turn them on
+    VIRTUAL_ACCOUNT_PROVIDER: 'off',
     ...over,
   }) as NodeJS.ProcessEnv;
 

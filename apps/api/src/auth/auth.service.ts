@@ -16,6 +16,7 @@ import { DbService, type Tx } from '../db/db.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { Logger } from '../logger/logger.js';
 import { ProvisioningService } from '../platform/provisioning/provisioning.service.js';
+import { VirtualAccountsService } from '../virtual-accounts/virtual-accounts.service.js';
 import type { GoogleProfile } from './google.service.js';
 import { decrypt, encrypt, randomToken, sha256Hex } from './crypto.js';
 import { MailService } from '../notifications/email.service.js';
@@ -87,6 +88,7 @@ export class AuthService {
     @Inject(Logger) private readonly log: Logger,
     @Inject(ENV) private readonly env: Env,
     @Inject(AuditService) private readonly audits: AuditService,
+    @Inject(VirtualAccountsService) private readonly virtualAccounts: VirtualAccountsService,
   ) {
     this.totpKey = Buffer.from(env.TOTP_ENC_KEY, 'base64');
   }
@@ -124,6 +126,7 @@ export class AuthService {
     const passwordHash = await hashPassword(input.password); // slow by design, so done outside the transaction
     const now = this.clock.now();
     const verifyToken = randomToken();
+    let openVirtualAccount = false;
 
     try {
       await this.db.run({ tenantId, userId }, async (tx) => {
@@ -145,6 +148,13 @@ export class AuthService {
           fiscalYearStartMonth: input.fiscalYearStartMonth,
           today: now,
         });
+        if (!isVendorOnly)
+          openVirtualAccount = await this.virtualAccounts.reserveAtSignup(tx, {
+            tenantId,
+            userId,
+            bankKey: input.virtualAccountBank,
+            businessName: input.businessName,
+          });
         if (isVendorOnly) {
           const vendorCode = `VND-${randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()}`;
           await tx.query(
@@ -212,8 +222,21 @@ export class AuthService {
       }
       throw e;
     }
+    if (openVirtualAccount) this.openVirtualAccountLater(tenantId);
     await this.sendVerification(input.email, input.ownerName, input.businessName, verifyToken);
     return { userId, tenantId, replayed: false };
+  }
+
+  /**
+   * Opens the virtual account with the provider once sign-up has committed, without making the person wait for the
+   * bank. If it cannot be opened now, the background job retries it.
+   */
+  private openVirtualAccountLater(tenantId: string) {
+    void this.virtualAccounts
+      .provision(tenantId)
+      .catch((err: unknown) =>
+        this.log.error({ err, tenantId }, 'virtual account provisioning failed'),
+      );
   }
 
   private async findSignup(
@@ -759,6 +782,7 @@ export class AuthService {
     const userId = randomUUID();
     const tenantId = randomUUID();
     const now = this.clock.now();
+    let openVirtualAccount = false;
     try {
       await this.db.run({ tenantId, userId }, async (tx) => {
         await tx.query(
@@ -782,6 +806,12 @@ export class AuthService {
           fiscalYearStartMonth: input.fiscalYearStartMonth,
           today: now,
         });
+        openVirtualAccount = await this.virtualAccounts.reserveAtSignup(tx, {
+          tenantId,
+          userId,
+          bankKey: input.virtualAccountBank,
+          businessName: input.businessName,
+        });
         await tx.query(`INSERT INTO signup_requests (request_id, user_id) VALUES ($1,$2)`, [
           randomUUID(),
           userId,
@@ -804,6 +834,7 @@ export class AuthService {
       if (c === 'users_email_lower_uq') return this.googleSignIn(profile, meta); // a concurrent tap won
       throw e;
     }
+    if (openVirtualAccount) this.openVirtualAccountLater(tenantId);
     const session = await this.startSession(userId, meta, 'google');
     await this.auditSignIn(userId, session, 'google');
     return { kind: 'session', session };

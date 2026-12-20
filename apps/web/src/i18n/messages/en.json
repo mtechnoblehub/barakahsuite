@@ -259,7 +259,10 @@
       "nameHint": "Needed if you are new to Barakah Suite.",
       "accept": "Accept invitation",
       "googleOrExisting": "Do you sign in with Google, or already have an account? <link>Sign in to accept</link>"
-    }
+    },
+    "virtualAccountBank": "Bank for your business account",
+    "virtualAccountBankHint": "We open a dedicated account number for your business with this Islamic bank, so customers can pay you by transfer.",
+    "virtualAccountBankChoose": "Choose a bank"
   },
   "dashboard": {
     "morning": "Good morning",

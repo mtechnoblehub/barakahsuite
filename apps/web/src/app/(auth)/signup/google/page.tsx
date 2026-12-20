@@ -10,6 +10,7 @@ import { safeNext } from '@/lib/safe-next';
 import { useSession } from '@/lib/session';
 import { useHydrated } from '@/lib/use-hydrated';
 import { useSubmit } from '@/lib/use-submit';
+import { usePartnerBanks, VirtualAccountBankField } from '@/components/virtual-account-bank-field';
 
 function GoogleSignupForm() {
   const { completeGoogleSignup } = useSession();
@@ -22,6 +23,8 @@ function GoogleSignupForm() {
   const [email, setEmail] = useState('');
   const [f, setF] = useState({ businessName: '', ownerName: '', phone: '' });
   const [read, setRead] = useState(false);
+  const banks = usePartnerBanks();
+  const [bank, setBank] = useState('');
   const s = useSubmit();
   const hydrated = useHydrated();
 
@@ -47,6 +50,7 @@ function GoogleSignupForm() {
         ownerName: f.ownerName.trim(),
         phone: f.phone.trim(),
         ...(ref ? { referralCode: ref } : {}),
+        ...(bank ? { virtualAccountBank: bank } : {}),
       });
       // They already had an account with two-step sign-in on: take them to the normal sign-in to finish.
       router.replace(r.mfaToken ? '/login' : next);
@@ -103,6 +107,12 @@ function GoogleSignupForm() {
           required
           hint={t('phoneHint')}
           error={field('phone')}
+        />
+        <VirtualAccountBankField
+          banks={banks}
+          value={bank}
+          onChange={setBank}
+          error={field('virtualAccountBank')}
         />
         <Button type="submit" loading={s.pending} disabled={!hydrated || !ticket}>
           {t('createAccount')}

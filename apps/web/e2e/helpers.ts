@@ -47,6 +47,8 @@ export async function signUpAndLogIn(
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Phone').fill('+234 803 000 0000');
   await page.getByLabel('Password').fill(PASSWORD);
+  // the API runs with the development virtual account provider, so a partner bank is asked for
+  await page.getByLabel('Bank for your business account').selectOption('jaiz');
   await page.getByRole('button', { name: 'Create my account' }).click();
   await expect(page).toHaveURL(/verify-email/);
   const mail = await latestMail('verify_email', email);

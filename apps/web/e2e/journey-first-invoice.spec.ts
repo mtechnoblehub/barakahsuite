@@ -104,6 +104,8 @@ test.describe('journey 1: from sign-up to a paid, shared invoice', () => {
     await page.getByLabel('Email').fill(email);
     await page.getByLabel('Phone').fill('08031112222');
     await page.getByLabel('Password').fill(PASSWORD);
+    // the API runs with the development virtual account provider, so a partner bank is asked for
+    await page.getByLabel('Bank for your business account').selectOption('jaiz');
     await page.getByRole('button', { name: 'Create my account' }).click();
     await expect(page.getByRole('heading', { name: 'Check your inbox' })).toBeVisible();
 

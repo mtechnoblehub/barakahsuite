@@ -116,3 +116,31 @@ export const bookQuerySchema = z
     format: z.enum(['json', 'xlsx', 'pdf']).optional(),
   })
   .strict();
+
+// ------------------------------------------------------------------ virtual accounts
+
+/** A partner bank's key, as GET /virtual-account/banks lists them. */
+export const virtualAccountBankKey = z
+  .string()
+  .trim()
+  .regex(/^[a-z0-9_]{2,40}$/, 'Choose a bank');
+
+export const openVirtualAccountSchema = z.object({ bankKey: virtualAccountBankKey }).strict();
+
+/** Development only: pretend someone paid into the business's virtual account. Amount in whole naira. */
+export const simulateVirtualPaymentSchema = z
+  .object({
+    amount: z.number().int().min(1).max(100_000_000),
+    payerName: z.string().trim().min(1).max(120).optional(),
+    reference: z.string().trim().max(120).optional(),
+  })
+  .strict();
+
+/** Staff switching a partner bank on or off for new businesses. */
+export const updateVirtualAccountBankSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    name: z.string().trim().min(2).max(100).optional(),
+    sortOrder: z.number().int().min(0).max(10_000).optional(),
+  })
+  .strict();

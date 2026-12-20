@@ -81,6 +81,7 @@ export interface GoogleSignupBody {
   ownerName: string;
   phone: string;
   referralCode?: string;
+  virtualAccountBank?: string;
 }
 type State =
   | { status: 'loading' }

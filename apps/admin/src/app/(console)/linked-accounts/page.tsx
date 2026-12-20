@@ -19,6 +19,7 @@ import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } fro
 import { CompanySelect } from '@/components/company-select';
 import { PAGE_SIZE, Pager, Toolbar } from '@/components/console';
 import { act, ApiError, download, get, qs } from '@/lib/api';
+import { VirtualAccountsTab } from '@/components/virtual-accounts-tab';
 
 type AccountType = 'bank' | 'wallet' | 'virtual' | 'other';
 
@@ -109,7 +110,7 @@ interface AccountReport {
 
 export default function LinkedAccountsPage() {
   const toast = useToast();
-  const [tab, setTab] = useState<'accounts' | 'reports'>('accounts');
+  const [tab, setTab] = useState<'accounts' | 'reports' | 'virtual'>('accounts');
 
   // Accounts list state
   const [accounts, setAccounts] = useState<LinkedAccount[]>([]);
@@ -269,9 +270,21 @@ export default function LinkedAccountsPage() {
           <Icon name="bar-chart-3" size="sm" />
           Virtual &amp; Bank Reports
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'virtual'}
+          className={tab === 'virtual' ? 'active' : undefined}
+          onClick={() => setTab('virtual')}
+        >
+          <Icon name="landmark" size="sm" />
+          Partner Banks &amp; Virtual Accounts
+        </button>
       </div>
 
-      {tab === 'accounts' ? (
+      {tab === 'virtual' && <VirtualAccountsTab />}
+
+      {tab === 'virtual' ? null : tab === 'accounts' ? (
         <>
           {error && <Alert tone="danger">{error}</Alert>}
 
@@ -696,10 +709,8 @@ export default function LinkedAccountsPage() {
               </Card>
 
               <Alert tone="info">
-                Virtual account provisioning (e.g. dedicated virtual bank accounts and wallets) is
-                currently marked as an upcoming integration in business settings. As soon as a
-                virtual account provider is connected, its accounts and inflows automatically flow
-                into this report alongside linked settlement accounts.
+                Virtual accounts opened at sign-up through the partner banks, and the payments into
+                them, are under Partner Banks &amp; Virtual Accounts.
               </Alert>
             </>
           ) : null}
