@@ -17,7 +17,7 @@ import {
 } from '@barakah/ui';
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CompanySelect } from '@/components/company-select';
-import { PAGE_SIZE, Pager, Toolbar } from '@/components/console';
+import { PAGE_SIZE, Pager, SectionTabs, Toolbar } from '@/components/console';
 import { act, ApiError, download, get, qs } from '@/lib/api';
 import { VirtualAccountsTab } from '@/components/virtual-accounts-tab';
 
@@ -249,38 +249,16 @@ export default function LinkedAccountsPage() {
         sub="Monitor linked settlement and virtual bank accounts, track inflows/outflows, reconciliation rates, and export platform banking reports."
       />
 
-      <div className="tabs" role="tablist" aria-label="Bank and virtual account views">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'accounts'}
-          className={tab === 'accounts' ? 'active' : undefined}
-          onClick={() => setTab('accounts')}
-        >
-          <Icon name="credit-card" size="sm" />
-          Linked Accounts
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'reports'}
-          className={tab === 'reports' ? 'active' : undefined}
-          onClick={() => setTab('reports')}
-        >
-          <Icon name="bar-chart-3" size="sm" />
-          Virtual &amp; Bank Reports
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'virtual'}
-          className={tab === 'virtual' ? 'active' : undefined}
-          onClick={() => setTab('virtual')}
-        >
-          <Icon name="landmark" size="sm" />
-          Partner Banks &amp; Virtual Accounts
-        </button>
-      </div>
+      <SectionTabs
+        label="Bank and virtual account views"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { key: 'accounts', label: 'Linked accounts', icon: 'credit-card' },
+          { key: 'reports', label: 'Virtual & bank reports', icon: 'bar-chart-3' },
+          { key: 'virtual', label: 'Partner banks & virtual accounts', icon: 'landmark' },
+        ]}
+      />
 
       {tab === 'virtual' && <VirtualAccountsTab />}
 
