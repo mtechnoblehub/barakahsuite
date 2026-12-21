@@ -35,6 +35,8 @@ export interface Me {
   locale?: Locale | null;
   twoFactorEnabled: boolean;
   localLogin: boolean;
+  /** onboarded by staff with a password they chose: must set their own before using the app */
+  credentialsChangeRequired?: boolean;
 
   hasAvatar: boolean;
   avatarVersion: number | null;

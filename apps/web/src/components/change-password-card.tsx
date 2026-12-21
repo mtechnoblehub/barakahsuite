@@ -13,7 +13,12 @@ import { useSubmit } from '@/lib/use-submit';
 export function ChangePasswordCard({
   email,
   hasPassword,
+  onChanged,
+  title = 'Change password',
 }: {
+  /** called once the password has been changed, e.g. to reload the session */
+  onChanged?: () => void;
+  title?: string;
   email: string;
   hasPassword: boolean;
 }) {
@@ -34,6 +39,7 @@ export function ChangePasswordCard({
         body: { currentPassword: f.current, newPassword: f.next },
       });
       setF({ current: '', next: '', confirm: '' });
+      onChanged?.();
       toast(
         r.otherSessionsEnded > 0
           ? `Password changed. You were signed out on ${r.otherSessionsEnded} other device${r.otherSessionsEnded === 1 ? '' : 's'}`
@@ -67,7 +73,7 @@ export function ChangePasswordCard({
     );
 
   return (
-    <Card title="Change password">
+    <Card title={title}>
       <form onSubmit={submit} noValidate>
         {s.message && !err?.errors.length && <Alert tone="danger">{s.message}</Alert>}
         <input type="text" name="username" autoComplete="username" value={email} readOnly hidden />

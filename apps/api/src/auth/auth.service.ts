@@ -98,6 +98,8 @@ export class AuthService {
   async register(
     input: RegisterInput,
     requestId: string,
+    /** staff onboarding sends its own welcome e-mail instead of the confirmation link */
+    opts: { sendVerification?: boolean } = {},
   ): Promise<{ userId: string; tenantId: string; replayed: boolean }> {
     const issues = checkPasswordPolicy(input.password, input.email);
     if (issues.length) {
@@ -223,7 +225,8 @@ export class AuthService {
       throw e;
     }
     if (openVirtualAccount) this.openVirtualAccountLater(tenantId);
-    await this.sendVerification(input.email, input.ownerName, input.businessName, verifyToken);
+    if (opts.sendVerification !== false)
+      await this.sendVerification(input.email, input.ownerName, input.businessName, verifyToken);
     return { userId, tenantId, replayed: false };
   }
 
@@ -1239,7 +1242,7 @@ export class AuthService {
           'This link has expired or was already used. Request a new one',
         );
       await tx.query(
-        `UPDATE users SET password_hash=$2, failed_login_count=0, locked_until=NULL, email_verified_at=COALESCE(email_verified_at,$3) WHERE id=$1`,
+        `UPDATE users SET password_hash=$2, failed_login_count=0, locked_until=NULL, must_change_password=false, email_verified_at=COALESCE(email_verified_at,$3) WHERE id=$1`,
         [row.user_id, hash, now],
       );
       await tx.query(
@@ -1273,12 +1276,13 @@ export class AuthService {
             UserRow & {
               phone: string | null;
               has_password: boolean;
+              must_change_password: boolean;
               avatar_version: string | null;
               deletion_due_at: Date | null;
               locale: string | null;
             }
           >(
-            `SELECT id, email, name, phone, locale, totp_enabled_at, email_verified_at, deletion_due_at, (password_hash IS NOT NULL) AS has_password,
+            `SELECT id, email, name, phone, locale, totp_enabled_at, email_verified_at, deletion_due_at, (password_hash IS NOT NULL) AS has_password, must_change_password,
                     (SELECT (extract(epoch from a.updated_at) * 1000)::bigint FROM user_avatars a WHERE a.user_id = users.id) AS avatar_version
                FROM users WHERE id=$1`,
             [userId],
@@ -1301,6 +1305,8 @@ export class AuthService {
       twoFactorEnabled: !!u.totp_enabled_at,
 
       localLogin: u.has_password,
+      /** onboarded by staff with a password they chose: must set their own before using the app */
+      credentialsChangeRequired: u.must_change_password === true,
       /** set while a request to delete the account is waiting (SEC-10) */
       deletionDueAt: u.deletion_due_at ? new Date(u.deletion_due_at).toISOString() : null,
 
@@ -1315,6 +1321,50 @@ export class AuthService {
    * Changes the password of someone signed in. The current password is checked first; every other session is
    * signed out (this one stays), and an e-mail tells the owner, so a change they did not make is noticed.
    */
+  /**
+   * A business onboarded by staff: its owner can sign in at once with the address and the password staff chose
+   * (the welcome e-mail stands in for the confirmation link), and must change that password at first sign-in.
+   */
+  async welcomeStaffOnboarded(
+    userId: string,
+    o: { email: string; ownerName: string; businessName: string; password: string },
+  ): Promise<void> {
+    const now = this.clock.now().toISOString();
+    await this.db.forUser(userId, async (tx) => {
+      await tx.query(
+        `UPDATE users SET must_change_password = true, email_verified_at = COALESCE(email_verified_at, $2) WHERE id = $1`,
+        [userId, now],
+      );
+      await tx.query(
+        `UPDATE email_tokens SET used_at = $2 WHERE user_id = $1 AND purpose = 'verify_email' AND used_at IS NULL`,
+        [userId, now],
+      );
+    });
+    const login = `${this.env.APP_BASE_URL.replace(/\/$/, '')}/login`;
+    try {
+      await this.mail.send({
+        to: o.email,
+        kind: 'notification',
+        token: '',
+        subject: `Your Barakah Suite account for ${o.businessName} is ready`,
+        text: [
+          `Hello ${o.ownerName},`,
+          '',
+          `Barakah Suite has set up an account for ${o.businessName}. Sign in here: ${login}`,
+          '',
+          `Login (your e-mail address): ${o.email}`,
+          `Password: ${o.password}`,
+          '',
+          'For your security, change this password immediately after you sign in. You will be asked to choose your own password before you can use the app.',
+          '',
+          'If you were not expecting this e-mail, reply to it and we will look into it.',
+        ].join('\n'),
+      });
+    } catch (e) {
+      this.log.error({ err: e }, 'could not send onboarding welcome e-mail');
+    }
+  }
+
   async changePassword(
     userId: string,
     currentSessionId: string,
@@ -1354,7 +1404,10 @@ export class AuthService {
     const hash = await hashPassword(input.newPassword);
     const now = this.clock.now().toISOString();
     const ended = await this.db.forUser(userId, async (tx) => {
-      await tx.query(`UPDATE users SET password_hash=$2 WHERE id=$1`, [userId, hash]);
+      await tx.query(`UPDATE users SET password_hash=$2, must_change_password=false WHERE id=$1`, [
+        userId,
+        hash,
+      ]);
       // any reset link still open would otherwise undo this change
       await tx.query(
         `UPDATE email_tokens SET used_at=$2 WHERE user_id=$1 AND purpose='reset_password' AND used_at IS NULL`,

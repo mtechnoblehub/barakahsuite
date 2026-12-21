@@ -13,6 +13,7 @@ import { api, apiFile, getActiveBranchId, setActiveBranchId } from '@/lib/api';
 import { CurrencySwitcher, WebCurrencyProvider } from '@/lib/currency';
 import { useApi } from '@/lib/queries';
 import { PinnedBanner } from '@/components/pinned-banner';
+import { ChangePasswordCard } from '@/components/change-password-card';
 import type { Branch } from '@/lib/types';
 import { useBlobUrl } from '@/lib/use-blob-url';
 import { IdleWatch } from './idle-watch';
@@ -591,7 +592,31 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Alert>
             )}
             {!me.support && <IdleWatch minutes={access?.sessionIdleMinutes} onIdle={signOutIdle} />}
-            {access?.signInMethodRequired ? (
+            {me.credentialsChangeRequired && !me.support ? (
+              // onboarded by staff with a password they chose and e-mailed: replace it before anything else
+              <div
+                className="two-factor-gate"
+                style={{ display: 'grid', gap: 16, maxInlineSize: 560 }}
+              >
+                <section className="card" aria-labelledby="pw-gate-title">
+                  <span className="list-icon" aria-hidden="true">
+                    <Icon name="lock" />
+                  </span>
+                  <h1 id="pw-gate-title">Set your own password</h1>
+                  <p className="muted">
+                    Your account was set up by Barakah Suite with a password sent to you by e-mail.
+                    For your security, choose your own password now. Use the e-mailed password as
+                    the current one.
+                  </p>
+                </section>
+                <ChangePasswordCard
+                  email={me.email}
+                  hasPassword={me.localLogin}
+                  title="Choose your password"
+                  onChanged={() => void reload()}
+                />
+              </div>
+            ) : access?.signInMethodRequired ? (
               <section className="card two-factor-gate" aria-labelledby="method-gate-title">
                 <span className="list-icon" aria-hidden="true">
                   <Icon name="shield-check" />

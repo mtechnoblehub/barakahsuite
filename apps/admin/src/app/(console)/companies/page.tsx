@@ -635,6 +635,7 @@ function CompaniesList() {
             required
             value={ownerPassword}
             onChange={(e) => setOwnerPassword(e.target.value)}
+            hint="E-mailed to the owner with their login (their e-mail address). They must change it the first time they sign in."
           />
           <TextField
             label="Plan key (optional)"

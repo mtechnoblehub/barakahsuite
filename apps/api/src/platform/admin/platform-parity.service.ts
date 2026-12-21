@@ -209,7 +209,15 @@ export class PlatformParityService {
         referralCode: partner?.referral_code,
       },
       randomUUID(),
+      { sendVerification: false },
     );
+    // one e-mail with how to sign in, in place of the confirmation link; the password must be changed at first sign-in
+    await this.auth.welcomeStaffOnboarded(out.userId, {
+      email: input.email,
+      ownerName: input.ownerName,
+      businessName: input.businessName,
+      password: input.password,
+    });
 
     await this.db.tx(async (tx) => {
       await this.audit.record(tx, staff, {
