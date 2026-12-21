@@ -1272,6 +1272,11 @@ export default function HalalFinanceFundingPage() {
       <FundingConsentDialog
         open={consentFor !== null}
         busy={submittingApp}
+        partnerName={
+          consentFor === 'draft'
+            ? submitDraftTarget?.partnerName
+            : (partners.find((p) => p.id === partnerId)?.name ?? null)
+        }
         onClose={() => setConsentFor(null)}
         onAgree={(v) =>
           consentFor === 'draft' ? void confirmDraftSubmit(v) : void saveApplication(true, v)
