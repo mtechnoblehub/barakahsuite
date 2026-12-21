@@ -41,6 +41,12 @@ jobs:
       - run: pnpm format:check
       - name: Create application roles (same script as local dev)
         run: PGPASSWORD=migrator_dev psql -h localhost -p 5440 -U barakah_migrator -d barakah -f infra/docker/init/01-roles.sql
+      # The same checks as the pre-push hook, so a push made with --no-verify is still caught: migration numbers are
+      # unique and in order, every admin route checks a permission, and all migrations apply to an empty database.
+      - name: Migration and admin-route guards
+        env:
+          DATABASE_MIGRATOR_URL: postgres://barakah_migrator:migrator_dev@localhost:5440/barakah
+        run: pnpm check:guards
       - run: pnpm typecheck
       - run: pnpm test
 
