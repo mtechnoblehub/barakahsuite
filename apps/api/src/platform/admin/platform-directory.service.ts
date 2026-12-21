@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { DomainError } from '../../common/domain-error.js';
 import { likePattern } from '../../accounting/shared.js';
@@ -5,19 +6,43 @@ import { PlatformAuditService } from './platform-audit.service.js';
 import { PlatformDbService } from './platform-db.service.js';
 import type { StaffProfile } from './platform-auth.service.js';
 
+export type EnquirySource =
+  | 'website'
+  | 'phone'
+  | 'whatsapp'
+  | 'referral'
+  | 'salesperson'
+  | 'walk_in'
+  | 'other';
+
 export interface EnquiryRow {
   id: string;
   kind: string;
+  source: EnquirySource;
   name: string;
-  email: string;
+  email: string | null;
   phone: string | null;
   business: string | null;
+  referredBy: string | null;
   message: string | null;
   createdAt: string;
+  recordedBy: string | null;
   handledAt: string | null;
   handledBy: string | null;
   demoCompletedAt: string | null;
   demoCompletedBy: string | null;
+}
+
+export interface CreateEnquiryInput {
+  kind?: 'demo' | 'contact';
+  source: Exclude<EnquirySource, 'website'>;
+  name: string;
+  email?: string;
+  phone?: string;
+  business?: string;
+  referredBy?: string;
+  message?: string;
+  demoCompleted?: boolean;
 }
 
 @Injectable()
@@ -36,14 +61,16 @@ export class PlatformDirectoryService {
     const like = likePattern(q.search);
     return this.db.tx(async (tx) => {
       const r = await tx.query(
-        `SELECT e.id, e.kind, e.name, e.email, e.phone, e.business, e.message, e.created_at,
+        `SELECT e.id, e.kind, e.source, e.name, e.email, e.phone, e.business, e.referred_by, e.message, e.created_at,
+                ru.name AS recorded_by,
                 e.handled_at, pu.name AS handled_by,
                 e.demo_completed_at, du.name AS demo_completed_by
            FROM enquiries e
+           LEFT JOIN platform_users ru ON ru.id = e.recorded_by
            LEFT JOIN platform_users pu ON pu.id = e.handled_by
            LEFT JOIN platform_users du ON du.id = e.demo_completed_by
           WHERE ($1::text = 'all' OR ($1 = 'waiting' AND e.handled_at IS NULL) OR ($1 = 'handled' AND e.handled_at IS NOT NULL))
-            AND ($2::text IS NULL OR e.name ILIKE $2 OR e.email ILIKE $2 OR e.business ILIKE $2 OR e.message ILIKE $2)
+            AND ($2::text IS NULL OR e.name ILIKE $2 OR e.email ILIKE $2 OR e.phone ILIKE $2 OR e.business ILIKE $2 OR e.referred_by ILIKE $2 OR e.message ILIKE $2)
           ORDER BY e.created_at DESC, e.id LIMIT $3 OFFSET $4`,
         [q.status, like, q.limit + 1, q.offset],
       );
@@ -55,12 +82,15 @@ export class PlatformDirectoryService {
         enquiries: r.rows.slice(0, q.limit).map((x) => ({
           id: x.id,
           kind: x.kind,
+          source: (x.source ?? 'website') as EnquirySource,
           name: x.name,
-          email: x.email,
+          email: x.email ?? null,
           phone: x.phone,
           business: x.business,
+          referredBy: x.referred_by ?? null,
           message: x.message,
           createdAt: (x.created_at as Date).toISOString(),
+          recordedBy: x.recorded_by ?? null,
           handledAt: x.handled_at ? (x.handled_at as Date).toISOString() : null,
           handledBy: x.handled_by,
           demoCompletedAt: x.demo_completed_at ? (x.demo_completed_at as Date).toISOString() : null,
@@ -70,6 +100,59 @@ export class PlatformDirectoryService {
         waiting,
       };
     });
+  }
+
+  async createEnquiry(
+    staff: StaffProfile,
+    input: CreateEnquiryInput,
+    ip?: string,
+  ): Promise<{ id: string }> {
+    const id = randomUUID();
+    const kind = input.kind ?? 'demo';
+    const done = kind === 'demo' && Boolean(input.demoCompleted);
+    const nowIso = new Date().toISOString();
+    const email = input.email?.trim() ? input.email.trim().toLowerCase() : null;
+    const phone = input.phone?.trim() || null;
+    const business = input.business?.trim() || null;
+    const referredBy = input.referredBy?.trim() || null;
+    const message = input.message?.trim() || null;
+
+    await this.db.tx(async (tx) => {
+      await tx.query(
+        `INSERT INTO enquiries (
+           id, kind, source, name, email, phone, business, referred_by, message,
+           recorded_by, handled_at, handled_by, demo_completed_at, demo_completed_by
+         ) VALUES (
+           $1, $2, $3, $4, $5, $6, $7, $8, $9,
+           $10, $11, $12, $13, $14
+         )`,
+        [
+          id,
+          kind,
+          input.source,
+          input.name.trim(),
+          email,
+          phone,
+          business,
+          referredBy,
+          message,
+          staff.id,
+          done ? nowIso : null,
+          done ? staff.id : null,
+          done ? nowIso : null,
+          done ? staff.id : null,
+        ],
+      );
+      await this.audit.record(tx, staff, {
+        action: done ? 'demo_completed' : 'enquiry_logged',
+        entityType: 'enquiry',
+        entityId: id,
+        summary: `Logged ${kind} (${input.source}) for ${input.name.trim()}${business ? ` · ${business}` : ''}${done ? ' (completed)' : ''}`,
+        ip,
+      });
+    });
+
+    return { id };
   }
 
   async setHandled(

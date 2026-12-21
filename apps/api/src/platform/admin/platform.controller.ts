@@ -63,6 +63,22 @@ const enquiriesQuery = z
     ...paging,
   })
   .strict();
+const createEnquiryBody = z
+  .object({
+    kind: z.enum(['demo', 'contact']).default('demo'),
+    source: z.enum(['phone', 'whatsapp', 'referral', 'salesperson', 'walk_in', 'other']),
+    name: z.string().trim().min(2).max(120),
+    email: z.string().trim().email().max(254).optional().or(z.literal('')),
+    phone: z.string().trim().max(40).optional().or(z.literal('')),
+    business: z.string().trim().max(160).optional().or(z.literal('')),
+    referredBy: z.string().trim().max(120).optional().or(z.literal('')),
+    message: z.string().trim().max(2000).optional().or(z.literal('')),
+    demoCompleted: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => Boolean(v.email?.trim()) || Boolean(v.phone?.trim()), {
+    message: 'Enter a phone number or an e-mail address',
+  });
 const handledBody = z
   .object({
     handled: z.boolean().optional(),
@@ -497,6 +513,17 @@ export class PlatformController {
     // requests from the public site carry names, e-mails and phone numbers (SEC-07)
     need(req.staff!, 'support:tickets');
     return this.directory.enquiries(q);
+  }
+
+  @UseGuards(PlatformGuard)
+  @Post('enquiries')
+  @HttpCode(201)
+  async createEnquiry(
+    @Body(new ZodValidationPipe(createEnquiryBody)) b: z.infer<typeof createEnquiryBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'support:tickets');
+    return this.directory.createEnquiry(req.staff!, b, req.ip);
   }
 
   @UseGuards(PlatformGuard)
