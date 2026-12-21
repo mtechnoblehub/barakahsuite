@@ -4,13 +4,15 @@ import { PlatformAuditService } from './platform-audit.service.js';
 import type { StaffProfile } from './platform-auth.service.js';
 import { PlatformDbService, type PTx } from './platform-db.service.js';
 
-export const TERMS_SCOPES = ['funding', 'takaful', 'investment'] as const;
+export const TERMS_SCOPES = ['funding', 'takaful', 'investment', 'terms', 'privacy'] as const;
 export type TermsScope = (typeof TERMS_SCOPES)[number];
 
 const NAME: Record<TermsScope, string> = {
   funding: 'Funding Terms and Conditions',
   takaful: 'Takaful Terms and Privacy Notice',
   investment: 'Investment Terms and Privacy Notice',
+  terms: 'Terms of Use',
+  privacy: 'Privacy Policy',
 };
 
 export interface TermsDraftInput {
@@ -31,7 +33,7 @@ interface Row {
   published_at: string | null;
   editor_name: string | null;
   publisher_name: string | null;
-  consent_count: number;
+  consent_count: number | null;
 }
 
 const SELECT = `
@@ -43,8 +45,10 @@ const SELECT = `
              WHERE t.funding_financial_consent AND t.funding_consent_version = v.version)
            WHEN 'takaful' THEN (SELECT COUNT(DISTINCT p.tenant_id)::int FROM takaful_policies p
              WHERE p.terms_version = v.version)
-           ELSE (SELECT COUNT(DISTINCT a.tenant_id)::int FROM investment_applications a
+           WHEN 'investment' THEN (SELECT COUNT(DISTINCT a.tenant_id)::int FROM investment_applications a
              WHERE a.terms_version = v.version)
+           -- the website's Terms of Use and Privacy Policy are not accepted per version (yet)
+           ELSE NULL
          END AS consent_count
     FROM funding_terms_versions v
     LEFT JOIN platform_users eu ON eu.id = COALESCE(v.updated_by, v.created_by)

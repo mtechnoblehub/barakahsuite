@@ -63,7 +63,9 @@ describe('app messages', () => {
       limit: '1,500',
       used: '300',
     };
-    const tags = Object.fromEntries(['b', 'strong', 'link'].map((n) => [n, (c: unknown) => c]));
+    const tags = Object.fromEntries(
+      ['b', 'strong', 'link', 'terms', 'privacy'].map((n) => [n, (c: unknown) => c]),
+    );
     for (const k of keys(messages)) {
       // rich text keys use tags; formatting them with t.rich checks both kinds
       (t.rich as (k: string, v: object) => unknown)(k, { ...values, ...tags });

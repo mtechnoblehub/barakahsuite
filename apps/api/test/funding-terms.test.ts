@@ -23,9 +23,13 @@ describe('funding terms staff publish', () => {
   it('starts with the version consents were already recorded under, readable by anyone', async () => {
     const pub = (await P.http.get('/public/funding-terms').expect(200)).body;
     expect(pub).toMatchObject({ current: true, title: 'Funding Terms and Conditions' });
-    expect(pub.body).toContain('{#financial-records}');
+    expect(pub.body).toContain('## 1. What these terms cover');
+    expect(pub.body).toContain('[Privacy Notice](/privacy)');
+    expect(pub.body).toContain('## 3. What we access and why {#financial-records}');
+    expect(pub.body).toContain('Nigeria Data Protection Commission');
     const first = (await P.http.get('/public/funding-terms/2026.12-funding-tc').expect(200)).body;
-    expect(first.version).toBe('2026.12-funding-tc');
+    expect(first).toMatchObject({ version: '2026.12-funding-tc', current: false });
+    expect(first.body).toContain('{#financial-records}');
   });
 
   it('drafts, previews nothing publicly until published, then keeps the old version', async () => {
@@ -122,5 +126,44 @@ describe('agreeing to the funding terms', () => {
       .send({ granted: true, version: current })
       .expect(200);
     expect(ok.body).toMatchObject({ consentGranted: true, version: current });
+  });
+});
+
+describe('website Terms of Use and Privacy Policy', () => {
+  it('are published from the start, readable by anyone, and staff can publish a new version', async () => {
+    const terms = (await P.http.get('/public/funding-terms?scope=terms').expect(200)).body;
+    expect(terms).toMatchObject({ title: 'Terms of Use', current: true });
+    expect(terms.body).toContain('Mtech Noblehub International Ltd');
+    const privacy = (await P.http.get('/public/funding-terms?scope=privacy').expect(200)).body;
+    expect(privacy).toMatchObject({ title: 'Privacy Policy', current: true });
+    expect(privacy.body).toContain('We do not sell your business data.');
+
+    await P.http
+      .put('/admin/funding-terms/draft?scope=terms')
+      .set({ Authorization: `Bearer ${su}` })
+      .send({
+        title: 'Terms of Use',
+        body: `${terms.body}\n\n## 20. Test clause\n\nAdded in a test.`,
+      })
+      .expect(200);
+    // nothing changes publicly until it is published
+    expect((await P.http.get('/public/funding-terms?scope=terms').expect(200)).body.version).toBe(
+      terms.version,
+    );
+    const pub = await P.post(su, '/admin/funding-terms/publish?scope=terms', {
+      changeNote: 'Added a test clause.',
+    }).expect(201);
+    const now = (await P.http.get('/public/funding-terms?scope=terms').expect(200)).body;
+    expect(now.version).not.toBe(terms.version);
+    expect(now.version).toMatch(/^terms-\d{4}\.\d{2}-v2$/);
+    expect(now.body).toContain('Test clause');
+    // the earlier wording is kept, and the privacy policy is untouched
+    const old = (await P.http.get(`/public/funding-terms/${terms.version}?scope=terms`).expect(200))
+      .body;
+    expect(old.current).toBe(false);
+    expect((await P.http.get('/public/funding-terms?scope=privacy').expect(200)).body.version).toBe(
+      privacy.version,
+    );
+    expect(pub.status).toBe(201);
   });
 });

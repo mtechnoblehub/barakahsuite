@@ -31,7 +31,7 @@ interface TermsVersion {
   updatedBy: string | null;
   publishedAt: string | null;
   publishedBy: string | null;
-  consentCount: number;
+  consentCount: number | null;
 }
 type HistoryRow = Omit<TermsVersion, 'body' | 'lead'>;
 interface Overview {
@@ -56,9 +56,12 @@ const FORMAT_HELP = [
   ['blank line', 'starts a new paragraph'],
 ];
 
-type Scope = 'funding' | 'takaful' | 'investment';
+type Scope = 'funding' | 'takaful' | 'investment' | 'terms' | 'privacy';
 
-const SCOPE: Record<Scope, { tab: string; name: string; agreeWhen: string; empty: string }> = {
+const SCOPE: Record<
+  Scope,
+  { tab: string; name: string; agreeWhen: string; empty: string; site?: string }
+> = {
   funding: {
     tab: 'Funding',
     name: 'Funding Terms and Conditions',
@@ -77,7 +80,29 @@ const SCOPE: Record<Scope, { tab: string; name: string; agreeWhen: string; empty
     agreeWhen: 'before they apply to invest or ask a provider to contact them',
     empty: 'Businesses cannot apply to invest until a version is published.',
   },
+  terms: {
+    tab: 'Terms of Use',
+    name: 'Terms of Use',
+    agreeWhen: 'by using Barakah Suite',
+    empty: 'The website shows "not available" at /terms until a version is published.',
+    site: '/terms',
+  },
+  privacy: {
+    tab: 'Privacy Policy',
+    name: 'Privacy Policy',
+    agreeWhen: 'by using Barakah Suite',
+    empty: 'The website shows "not available" at /privacy until a version is published.',
+    site: '/privacy',
+  },
 };
+
+const TABS = [
+  { key: 'funding' as const, label: SCOPE.funding.tab, icon: 'banknote' },
+  { key: 'takaful' as const, label: SCOPE.takaful.tab, icon: 'shield-check' },
+  { key: 'investment' as const, label: SCOPE.investment.tab, icon: 'trending-up' },
+  { key: 'terms' as const, label: SCOPE.terms.tab, icon: 'scale' },
+  { key: 'privacy' as const, label: SCOPE.privacy.tab, icon: 'lock' },
+];
 
 export default function FundingTermsPage() {
   const toast = useToast();
@@ -206,16 +231,7 @@ export default function FundingTermsPage() {
     return (
       <>
         <PageHead title="Terms & privacy" />
-        <SectionTabs
-          label="Which terms"
-          value={scope}
-          onChange={setScope}
-          items={[
-            { key: 'funding', label: SCOPE.funding.tab, icon: 'banknote' },
-            { key: 'takaful', label: SCOPE.takaful.tab, icon: 'shield-check' },
-            { key: 'investment', label: SCOPE.investment.tab, icon: 'trending-up' },
-          ]}
-        />
+        <SectionTabs label="Which terms" value={scope} onChange={setScope} items={TABS} />
         <Alert tone="danger">{error}</Alert>
       </>
     );
@@ -224,16 +240,7 @@ export default function FundingTermsPage() {
     return (
       <>
         <PageHead title="Terms & privacy" />
-        <SectionTabs
-          label="Which terms"
-          value={scope}
-          onChange={setScope}
-          items={[
-            { key: 'funding', label: SCOPE.funding.tab, icon: 'banknote' },
-            { key: 'takaful', label: SCOPE.takaful.tab, icon: 'shield-check' },
-            { key: 'investment', label: SCOPE.investment.tab, icon: 'trending-up' },
-          ]}
-        />
+        <SectionTabs label="Which terms" value={scope} onChange={setScope} items={TABS} />
         <Skeleton lines={10} />
       </>
     );
@@ -245,18 +252,13 @@ export default function FundingTermsPage() {
     <>
       <PageHead
         title="Terms & privacy"
-        sub={`The ${SCOPE[scope].name} businesses accept ${SCOPE[scope].agreeWhen}. Each published version is kept, and every acceptance records the version agreed to.`}
+        sub={
+          SCOPE[scope].site
+            ? `The ${SCOPE[scope].name} shown on the website at ${SCOPE[scope].site}, which everyone agrees to ${SCOPE[scope].agreeWhen}. Each published version is kept and can be read again.`
+            : `The ${SCOPE[scope].name} businesses accept ${SCOPE[scope].agreeWhen}. Each published version is kept, and every acceptance records the version agreed to.`
+        }
       />
-      <SectionTabs
-        label="Which terms"
-        value={scope}
-        onChange={setScope}
-        items={[
-          { key: 'funding', label: SCOPE.funding.tab, icon: 'banknote' },
-          { key: 'takaful', label: SCOPE.takaful.tab, icon: 'shield-check' },
-          { key: 'investment', label: SCOPE.investment.tab, icon: 'trending-up' },
-        ]}
-      />
+      <SectionTabs label="Which terms" value={scope} onChange={setScope} items={TABS} />
 
       <Card title="In force">
         {pub ? (
@@ -272,8 +274,12 @@ export default function FundingTermsPage() {
             </dd>
             <dt>What changed</dt>
             <dd>{pub.changeNote ?? '—'}</dd>
-            <dt>Businesses agreed</dt>
-            <dd>{pub.consentCount}</dd>
+            {pub.consentCount !== null && (
+              <>
+                <dt>Businesses agreed</dt>
+                <dd>{pub.consentCount}</dd>
+              </>
+            )}
           </dl>
         ) : (
           <EmptyState icon="file-text" title="Nothing published yet">
@@ -412,7 +418,7 @@ export default function FundingTermsPage() {
                       {v.publishedBy ? ` · ${v.publishedBy}` : ''}
                     </td>
                     <td className="small">{v.changeNote ?? '—'}</td>
-                    <td className="num num-col">{v.consentCount}</td>
+                    <td className="num num-col">{v.consentCount ?? '—'}</td>
                     <td className="num-col">
                       <Button small variant="secondary" onClick={() => void onView(v)}>
                         View

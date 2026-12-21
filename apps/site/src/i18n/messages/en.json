@@ -39,6 +39,8 @@
     "contact": "Contact and demo",
     "developers": "API for developers",
     "fundingTerms": "Funding terms",
+    "termsOfUse": "Terms of use",
+    "privacyPolicy": "Privacy policy",
     "getInTouch": "Get in touch",
     "email": "E-mail",
     "phone": "Phone",
@@ -652,5 +654,31 @@
         "note": "Employee deductions before PAYE: pension (8%) {pension} · NHF (2.5%) {nhf}. Barakah Suite works out PAYE, pension schedules and payslips for you."
       }
     }
+  },
+  "termsOfUse": {
+    "metaTitle": "Terms of Use",
+    "metaDescription": "The terms that apply when you access or use Barakah Suite.",
+    "kicker": "Legal",
+    "title": "Terms of Use",
+    "notFound": "We could not find version {version} of the Terms of Use.",
+    "unavailable": "The Terms of Use could not be loaded just now. Please try again in a moment.",
+    "readCurrentOr": "<link>Read the current Terms of Use</link>, or ",
+    "writeTo": "write to <mail>support@barakahsuite.com</mail>.",
+    "meta": "Version {version} · in force from {date}",
+    "earlier": "This is an earlier version, kept for the record. <link>Read the current Terms of Use</link>.",
+    "englishOnly": "These terms are published in English, and the English wording is the one that applies."
+  },
+  "privacyPolicy": {
+    "metaTitle": "Privacy Policy",
+    "metaDescription": "How Barakah Suite collects, uses, stores, protects and shares your information.",
+    "kicker": "Legal",
+    "title": "Privacy Policy",
+    "notFound": "We could not find version {version} of the Privacy Policy.",
+    "unavailable": "The Privacy Policy could not be loaded just now. Please try again in a moment.",
+    "readCurrentOr": "<link>Read the current Privacy Policy</link>, or ",
+    "writeTo": "write to <mail>support@barakahsuite.com</mail>.",
+    "meta": "Version {version} · in force from {date}",
+    "earlier": "This is an earlier version, kept for the record. <link>Read the current Privacy Policy</link>.",
+    "englishOnly": "This policy is published in English, and the English wording is the one that applies."
   }
 }

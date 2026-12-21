@@ -6,7 +6,9 @@ import { RateLimit } from '../security/rate-limit.decorator.js';
 import { FundingService } from './funding.service.js';
 
 const versionParam = z.string().regex(/^[0-9A-Za-z._-]{3,60}$/);
-const scopeParam = z.enum(['funding', 'takaful', 'investment']).default('funding');
+const scopeParam = z
+  .enum(['funding', 'takaful', 'investment', 'terms', 'privacy'])
+  .default('funding');
 const readScope = (v?: string) => new ZodValidationPipe(scopeParam).transform(v || undefined);
 
 /** The Funding Terms and Conditions staff have published: shown on the public site and in the app. */

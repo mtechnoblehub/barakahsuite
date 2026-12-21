@@ -183,7 +183,7 @@
     "goToLogIn": "Go to log in",
     "sendLinkAgain": "Send the link again",
     "linkResent": "If that address has an account, a new link is on its way.",
-    "agree": "By continuing you agree to the terms of service and privacy notice.",
+    "agree": "By continuing you agree to the <terms>Terms of Use</terms> and <privacy>Privacy Policy</privacy>.",
     "createAccount": "Create my account",
     "or": "or",
     "openingGoogle": "Opening Google…",

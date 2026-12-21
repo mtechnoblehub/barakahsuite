@@ -57,6 +57,12 @@ export function SiteFooter() {
                 <Link href="/funding-terms">{t('fundingTerms')}</Link>
               </li>
               <li>
+                <Link href="/terms">{t('termsOfUse')}</Link>
+              </li>
+              <li>
+                <Link href="/privacy">{t('privacyPolicy')}</Link>
+              </li>
+              <li>
                 <AppLink path="/login">{tc('logIn')}</AppLink>
               </li>
               <li>

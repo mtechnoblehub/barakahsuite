@@ -1860,7 +1860,7 @@ export class FundingService {
 
   private async termsRow(
     version?: string,
-    scope: 'funding' | 'takaful' | 'investment' = 'funding',
+    scope: 'funding' | 'takaful' | 'investment' | 'terms' | 'privacy' = 'funding',
   ) {
     return this.db.withoutTenant(async (tx) => {
       const r = await tx.query<{
@@ -1881,7 +1881,10 @@ export class FundingService {
   }
 
   /** The terms in force, or a past version by name: for the public terms page. */
-  async publishedTerms(version?: string, scope: 'funding' | 'takaful' | 'investment' = 'funding') {
+  async publishedTerms(
+    version?: string,
+    scope: 'funding' | 'takaful' | 'investment' | 'terms' | 'privacy' = 'funding',
+  ) {
     const r = await this.termsRow(version, scope);
     if (!r || r.status === 'draft') {
       throw fail('NOT_FOUND', 404, 'Those terms were not found.');

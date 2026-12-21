@@ -183,7 +183,7 @@
     "goToLogIn": "Je wajen shiga",
     "sendLinkAgain": "Sake aiko da adireshin",
     "linkResent": "Idan wannan adireshin yana da asusu, sabon adireshi yana kan hanya.",
-    "agree": "Ta ci gaba, ka yarda da sharuɗɗan sabis da sanarwar sirri.",
+    "agree": "Ta ci gaba, ka yarda da <terms>Sharuɗɗan amfani</terms> da <privacy>Manufar sirri</privacy>.",
     "createAccount": "Ƙirƙiri asusuna",
     "or": "ko",
     "openingGoogle": "Ana buɗe Google…",

@@ -39,6 +39,8 @@
     "contact": "Tuntuɓa da nunawa",
     "developers": "API ga masu haɓaka manhaja",
     "fundingTerms": "Sharuɗɗan samun kuɗi",
+    "termsOfUse": "Sharuɗɗan amfani",
+    "privacyPolicy": "Manufar sirri",
     "getInTouch": "Tuntuɓe mu",
     "email": "Imel",
     "phone": "Waya",
@@ -652,5 +654,31 @@
         "note": "Abubuwan da ake cirewa daga ma'aikaci kafin PAYE: fansho (8%) {pension} · NHF (2.5%) {nhf}. Barakah Suite na ƙididdige PAYE, jadawalin fansho da takardun albashi a gare ka."
       }
     }
+  },
+  "termsOfUse": {
+    "metaTitle": "Sharuɗɗan amfani",
+    "metaDescription": "Sharuɗɗan da ke aiki idan ka shiga ko ka yi amfani da Barakah Suite.",
+    "kicker": "Doka",
+    "title": "Sharuɗɗan amfani",
+    "notFound": "Ba mu sami sigar {version} ta Sharuɗɗan amfani ba.",
+    "unavailable": "Ba a iya loda Sharuɗɗan amfani yanzu ba. Da fatan za a sake gwadawa nan ba da jimawa ba.",
+    "readCurrentOr": "<link>Karanta Sharuɗɗan amfani na yanzu</link>, ko ",
+    "writeTo": "rubuta zuwa <mail>support@barakahsuite.com</mail>.",
+    "meta": "Siga {version} · tana aiki daga {date}",
+    "earlier": "Wannan sigar da ta gabata ce, an ajiye ta don tarihi. <link>Karanta Sharuɗɗan amfani na yanzu</link>.",
+    "englishOnly": "An wallafa waɗannan sharuɗɗa da Turanci, kuma kalmomin Turancin su ne ke aiki."
+  },
+  "privacyPolicy": {
+    "metaTitle": "Manufar sirri",
+    "metaDescription": "Yadda Barakah Suite ke tattarawa, amfani, adanawa, kare da raba bayananka.",
+    "kicker": "Doka",
+    "title": "Manufar sirri",
+    "notFound": "Ba mu sami sigar {version} ta Manufar sirri ba.",
+    "unavailable": "Ba a iya loda Manufar sirri yanzu ba. Da fatan za a sake gwadawa nan ba da jimawa ba.",
+    "readCurrentOr": "<link>Karanta Manufar sirri ta yanzu</link>, ko ",
+    "writeTo": "rubuta zuwa <mail>support@barakahsuite.com</mail>.",
+    "meta": "Siga {version} · tana aiki daga {date}",
+    "earlier": "Wannan sigar da ta gabata ce, an ajiye ta don tarihi. <link>Karanta Manufar sirri ta yanzu</link>.",
+    "englishOnly": "An wallafa wannan manufa da Turanci, kuma kalmomin Turancin su ne ke aiki."
   }
 }

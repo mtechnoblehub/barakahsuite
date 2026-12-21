@@ -3,7 +3,7 @@ import { Alert, Button, buttonClass, TextField } from '@barakah/ui';
 import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { type FormEvent, Suspense, useEffect, useState } from 'react';
+import { type FormEvent, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { AuthLayout } from '@/components/auth-layout';
 import { ApiError } from '@/lib/api';
 import { safeNext } from '@/lib/safe-next';
@@ -11,6 +11,14 @@ import { useSession } from '@/lib/session';
 import { useHydrated } from '@/lib/use-hydrated';
 import { useSubmit } from '@/lib/use-submit';
 import { usePartnerBanks, VirtualAccountBankField } from '@/components/virtual-account-bank-field';
+
+// the public website, where the Terms of Use and Privacy Policy are published
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3002').replace(/\/$/, '');
+const legalLink = (path: string) => (c: ReactNode) => (
+  <a href={`${SITE_URL}${path}`} target="_blank" rel="noopener noreferrer">
+    {c}
+  </a>
+);
 
 function GoogleSignupForm() {
   const { completeGoogleSignup } = useSession();
@@ -118,7 +126,9 @@ function GoogleSignupForm() {
           {t('createAccount')}
         </Button>
       </form>
-      <p className="muted small">{t('agree')}</p>
+      <p className="muted small">
+        {t.rich('agree', { terms: legalLink('/terms'), privacy: legalLink('/privacy') })}
+      </p>
     </AuthLayout>
   );
 }
