@@ -315,7 +315,7 @@ export class PlatformApprovalsController {
   ) {
     // anyone who may ask for something, or decide it, sees the list; a person who can only ask sees their own requests
     const mayLook = (['companies:close', 'support:reset2fa', 'approvals:decide'] as const).some(
-      (p) => staffCan(req.staff!.role, p),
+      (p) => staffCan(req.staff!.role, p, req.staff!.permissions),
     );
     if (!mayLook) need(req.staff!, 'approvals:decide');
     return this.approvals.list(req.staff!, q);

@@ -301,7 +301,7 @@ export class PlatformCompaniesService {
   }
 
   async detail(staff: StaffProfile, id: string, ip?: string) {
-    const can = (p: Parameters<typeof staffCan>[1]) => staffCan(staff.role, p);
+    const can = (p: Parameters<typeof staffCan>[1]) => staffCan(staff.role, p, staff.permissions);
     return this.db.tx(async (tx) => {
       const head = (
         await tx.query(`${BASE_CTE} SELECT *, ${SIGNALS} FROM base WHERE id = $1`, [id])
@@ -352,7 +352,7 @@ export class PlatformCompaniesService {
       ]);
       return {
         company,
-        permissions: permissionsOf(staff.role),
+        permissions: permissionsOf(staff.role, staff.permissions),
         subscription,
         usage: subscription
           ? { seats: head.people as number, seatLimit: subscription.seatLimit }
