@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { post, renew, type Session, setAccessToken, type Staff } from './api';
+import { get, post, renew, type Session, setAccessToken, type Staff } from './api';
 
 type State =
   | { status: 'loading' }
@@ -99,6 +99,42 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     );
     return () => clearInterval(t);
   }, [ready, adopt, idleSeconds]);
+
+  // Role and permission changes reach an open console within a minute (or as soon as the tab is looked at again),
+  // so a section a super admin has just granted appears, and one just taken away disappears, without signing out.
+  useEffect(() => {
+    if (!ready) return;
+    let last = 0;
+    const check = () => {
+      if (Date.now() - last < 15_000) return;
+      last = Date.now();
+      void get<Staff>('/admin/me')
+        .then((fresh) =>
+          setState((s) => {
+            if (s.status !== 'ready') return s;
+            const same =
+              s.staff.role === fresh.role &&
+              JSON.stringify(s.staff.permissions ?? null) ===
+                JSON.stringify(fresh.permissions ?? null);
+            return same
+              ? s
+              : { ...s, staff: { ...s.staff, role: fresh.role, permissions: fresh.permissions } };
+          }),
+        )
+        .catch(() => undefined); // a failed check changes nothing; the session's own renewal handles sign-out
+    };
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') check();
+    };
+    const t = setInterval(check, 60_000);
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [ready]);
 
   // Idle watch: any input counts as activity.
   useEffect(() => {

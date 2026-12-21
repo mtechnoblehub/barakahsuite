@@ -11,6 +11,7 @@ import { PeopleTab } from '@/components/company/people-tab';
 import { ApiError, get } from '@/lib/api';
 import { ATTENTION_LABEL, day, LIFECYCLE, naira, relative, when } from '@/lib/companies';
 import type { CompanyDetail } from '@/lib/company-detail';
+import { useSession } from '@/lib/session';
 
 type TabKey = 'overview' | 'financials' | 'people' | 'billing' | 'activity' | 'notes';
 
@@ -31,9 +32,12 @@ function CompanyPage() {
         .catch((e: ApiError) => setError({ status: e.status, message: e.message })),
     [id],
   );
+  // the tabs and actions follow the staff member's permissions, so a change to their role reloads the page's data
+  const { state } = useSession();
+  const permsKey = state.status === 'ready' ? (state.staff.permissions ?? []).join(',') : '';
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, permsKey]);
 
   const tabs: Array<[TabKey, string]> = d
     ? [
