@@ -60,6 +60,12 @@ describe('PRD Module 15: Admin Console Operations (Plans, Finance, Agents, Suppo
     expect(createdPlan?.name).toBe('Growth Plus Pro');
     expect(createdPlan?.versions.find((v) => v.isCurrent)?.version).toBe(2);
     expect(createdPlan?.versions.find((v) => v.version === 1)?.isCurrent).toBe(false);
+    // archive it, so it does not change the public plan list other test files count
+    await P.http
+      .patch(`/admin/plans/${planId}`)
+      .set({ Authorization: `Bearer ${su.token}` })
+      .send({ isActive: false })
+      .expect(200);
 
     // 2. Finance Settlements, Batch Locking, CSV Export & Logged Company Finance Summary
     const now = new Date();

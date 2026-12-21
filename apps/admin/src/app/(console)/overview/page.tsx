@@ -14,7 +14,13 @@ interface Overview {
   subscriptions: Record<string, number>;
   trialsEndingSoon: number;
   /** null for roles that may not read finance figures */
-  revenue: { thisMonth: string; lastMonth: string } | null;
+  revenue: {
+    thisMonth: string;
+    lastMonth: string;
+    allTime?: string;
+    payments?: number;
+    firstPaidAt?: string | null;
+  } | null;
   plans: Array<{ name: string; count: number }>;
   recentTenants: Array<{
     id: string;
@@ -179,12 +185,29 @@ export default function OverviewPage() {
           </div>
           {data.revenue && trend && (
             <div className="hero-aside">
-              <span className="lbl">Subscription revenue this month</span>
-              <span className="amt">{formatNaira(data.revenue.thisMonth)}</span>
-              <span className="small trend">
-                {trend.icon && <Icon name={trend.icon} size="sm" />}
-                {trend.text}
-              </span>
+              <div className="hero-figure">
+                <span className="lbl">Subscription revenue this month</span>
+                <span className="amt">{formatNaira(data.revenue.thisMonth)}</span>
+                <span className="small trend">
+                  {trend.icon && <Icon name={trend.icon} size="sm" />}
+                  {trend.text}
+                </span>
+              </div>
+              {data.revenue.allTime !== undefined && (
+                <div className="hero-figure hero-figure--all">
+                  <span className="lbl">All time</span>
+                  <span className="amt amt-sm">{formatNaira(data.revenue.allTime)}</span>
+                  <span className="small trend">
+                    {data.revenue.payments
+                      ? `${n(data.revenue.payments)} payment${data.revenue.payments === 1 ? '' : 's'}${
+                          data.revenue.firstPaidAt
+                            ? ` since ${new Date(data.revenue.firstPaidAt).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'Africa/Lagos' })}`
+                            : ''
+                        }`
+                      : 'No payments yet'}
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>

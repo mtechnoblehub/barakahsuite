@@ -7,6 +7,7 @@ import { ActionForm } from './action-form';
 import { RenewalReminderForm } from './renewal-reminder';
 
 type Key =
+  | 'period'
   | 'suspend'
   | 'reinstate'
   | 'close'
@@ -80,6 +81,12 @@ export function ActionBar({ detail: d, reload }: { detail: CompanyDetail; reload
         label: 'Record bank transfer',
         icon: 'landmark',
         show: can(d, 'subscriptions:manage') && !closed,
+      },
+      {
+        key: 'period',
+        label: 'Correct paid period',
+        icon: 'calendar',
+        show: can(d, 'subscriptions:manage') && !closed && !!sub,
       },
       {
         key: 'plan',
@@ -175,7 +182,12 @@ export function ActionBar({ detail: d, reload }: { detail: CompanyDetail; reload
         />
       )}
       {open === 'trial' && <TrialForm base={base} name={c.name} onClose={close} onDone={reload} />}
-      {open === 'free' && <FreeForm base={base} name={c.name} onClose={close} onDone={reload} />}
+      {open === 'period' && (
+        <PeriodForm base={base} name={c.name} sub={sub} onClose={close} onDone={reload} />
+      )}
+      {open === 'free' && (
+        <FreeForm base={base} name={c.name} sub={sub} onClose={close} onDone={reload} />
+      )}
       {open === 'plan' && (
         <PlanForm base={base} current={sub?.planKey} onClose={close} onDone={reload} />
       )}
@@ -238,28 +250,125 @@ function TrialForm({ base, name, onClose, onDone }: FormProps & { name: string }
   );
 }
 
-function FreeForm({ base, name, onClose, onDone }: FormProps & { name: string }) {
-  const [days, setDays] = useState('30');
+const DAY_MS = 86_400_000;
+/** a moment's calendar day in Lagos (UTC+1 all year), as YYYY-MM-DD */
+const lagosDay = (t: number) => new Date(t + 3_600_000).toISOString().slice(0, 10);
+const showDay = (day: string) =>
+  new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+
+/**
+ * Where free time starts, as the server works it out: after the paid period, after a trial that is still
+ * running (so no trial days are lost), or today when the plan has already ended.
+ */
+function freeTimeStart(sub: CompanyDetail['subscription']): { at: number; why: string } {
+  const now = Date.now();
+  const end = sub?.periodEnd ? new Date(sub.periodEnd).getTime() : 0;
+  const trial = sub?.trialEndsAt ? new Date(sub.trialEndsAt).getTime() : 0;
+  if (sub?.storedStatus === 'active' && end > now)
+    return { at: end, why: 'when their paid plan ends' };
+  if (sub?.storedStatus === 'trialing' && trial > now)
+    return { at: trial, why: 'when their trial ends' };
+  return { at: now, why: 'today, as their plan has already ended' };
+}
+
+function FreeForm({
+  base,
+  name,
+  sub,
+  onClose,
+  onDone,
+}: FormProps & { name: string; sub: CompanyDetail['subscription'] }) {
+  const start = freeTimeStart(sub);
+  const fromDay = lagosDay(start.at);
+  const firstChoice = lagosDay(start.at + DAY_MS);
+  const [until, setUntil] = useState(lagosDay(start.at + 30 * DAY_MS));
+  // whole calendar days, from the day the plan ends to the chosen last day
+  const days = until > fromDay ? Math.round((Date.parse(until) - Date.parse(fromDay)) / DAY_MS) : 0;
   return (
     <ActionForm
       title={`Give ${name} free time`}
-      sub="Adds days to what they have paid for. No invoice is raised and nothing is charged."
+      sub="Extends their plan from the day it ends to the day you choose. No invoice is raised and nothing is charged."
       consequence="The owner is told by e-mail."
       submit="Give free time"
       done="Free time added"
       onClose={onClose}
       onDone={onDone}
-      run={(reason) =>
-        act('POST', `${base}/subscription/grant-free-period`, { days: Number(days), reason })
-      }
+      run={(reason) => act('POST', `${base}/subscription/grant-free-period`, { until, reason })}
+    >
+      <TextField label="Starts from" value={`${showDay(fromDay)}, ${start.why}`} readOnly />
+      <TextField
+        label="Free until"
+        type="date"
+        min={firstChoice}
+        value={until}
+        onChange={(e) => setUntil(e.target.value)}
+        hint={
+          days > 0
+            ? `${days} day${days === 1 ? '' : 's'} of free time, through ${showDay(until)}.`
+            : `Choose a day after ${showDay(fromDay)}.`
+        }
+        error={until && until <= fromDay ? `Choose a day after ${showDay(fromDay)}.` : undefined}
+      />
+    </ActionForm>
+  );
+}
+
+/**
+ * Set the paid period by hand, for a record that came out wrong. Starts from the dates on record, so staff
+ * change only what is wrong.
+ */
+function PeriodForm({
+  base,
+  name,
+  sub,
+  onClose,
+  onDone,
+}: FormProps & { name: string; sub: CompanyDetail['subscription'] }) {
+  const today = lagosDay(Date.now());
+  const [from, setFrom] = useState(
+    sub?.periodStart ? lagosDay(Date.parse(sub.periodStart)) : today,
+  );
+  const [to, setTo] = useState(
+    sub?.periodEnd ? lagosDay(Date.parse(sub.periodEnd)) : lagosDay(Date.now() + 30 * DAY_MS),
+  );
+  const days = to > from ? Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) : 0;
+  const now =
+    sub?.periodStart && sub.periodEnd
+      ? `${showDay(lagosDay(Date.parse(sub.periodStart)))} to ${showDay(lagosDay(Date.parse(sub.periodEnd)))}`
+      : 'no paid period yet';
+  return (
+    <ActionForm
+      title={`Correct ${name}'s paid period`}
+      sub={`On record now: ${now}. Use this when the dates are wrong, for example a transfer that was counted from the day it was entered instead of the day it was paid.`}
+      consequence="No invoice is raised and nothing is charged. The owner is told the new dates by e-mail."
+      submit="Correct the period"
+      done="Paid period corrected"
+      onClose={onClose}
+      onDone={onDone}
+      run={(reason) => act('POST', `${base}/subscription/correct-period`, { from, to, reason })}
     >
       <TextField
-        label="Days to give"
-        type="number"
-        min={1}
-        max={365}
-        value={days}
-        onChange={(e) => setDays(e.target.value)}
+        label="Paid from"
+        type="date"
+        value={from}
+        onChange={(e) => setFrom(e.target.value)}
+      />
+      <TextField
+        label="Paid until"
+        type="date"
+        min={from}
+        value={to}
+        onChange={(e) => setTo(e.target.value)}
+        hint={
+          days > 0
+            ? `${days} day${days === 1 ? '' : 's'}: ${showDay(from)} to ${showDay(to)}.${to < today ? ' This period has already ended, so the plan will show as ended.' : ''}`
+            : undefined
+        }
+        error={to && from && to <= from ? 'The end must come after the start.' : undefined}
       />
     </ActionForm>
   );

@@ -121,11 +121,12 @@ export class PlatformActionsService {
   async grantFreePeriod(
     staff: StaffProfile,
     id: string,
-    days: number,
+    grant: { days: number } | { until: string },
     reason: string,
     ip?: string,
   ) {
-    const r = await this.billing.staffGrantFreePeriod(staff.id, id, days);
+    const r = await this.billing.staffGrantFreePeriod(staff.id, id, grant);
+    const days = r.days;
     await this.recordAndTell(
       staff,
       id,
@@ -138,7 +139,34 @@ export class PlatformActionsService {
       }),
       ip,
     );
-    return { periodEnd: r.periodEnd.toISOString() };
+    return { periodEnd: r.periodEnd.toISOString(), from: r.from.toISOString(), days };
+  }
+
+  async correctPeriod(
+    staff: StaffProfile,
+    id: string,
+    from: string,
+    to: string,
+    reason: string,
+    ip?: string,
+  ) {
+    const r = await this.billing.staffCorrectPeriod(staff.id, id, from, to);
+    const was = r.previous.end
+      ? `${r.previous.start ? dayOf(r.previous.start) : '?'} to ${dayOf(r.previous.end)}`
+      : 'no paid period';
+    await this.recordAndTell(
+      staff,
+      id,
+      'paid_period_corrected',
+      (n) =>
+        `Corrected the paid period of ${n} to ${dayOf(r.start)} – ${dayOf(r.end)} (was ${was}). Reason: ${reason}`,
+      (o, n) => ({
+        subject: 'Your Barakah Suite plan dates have been corrected',
+        text: `Hello ${o.name},\n\nWe have corrected the dates of the plan for ${n}. It now runs from ${dayOf(r.start)} to ${dayOf(r.end)}.\n\nIf this does not match your records, reply to this e-mail and we will look into it.`,
+      }),
+      ip,
+    );
+    return { periodStart: r.start.toISOString(), periodEnd: r.end.toISOString() };
   }
 
   async changePlan(

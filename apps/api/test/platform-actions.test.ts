@@ -103,6 +103,12 @@ describe('who may do what', () => {
     const attempts: Array<[string, string, object, typeof support]> = [
       ['/subscription/extend-trial', 'post', { days: 5, reason: 'because' }, support],
       [
+        '/subscription/correct-period',
+        'post',
+        { from: '2026-08-21', to: '2027-08-21', reason: 'because' },
+        support,
+      ],
+      [
         '/subscription/offline-payment',
         'post',
         { planKey: planA, period: 'monthly', bankReference: 'TRF-1' },
@@ -284,15 +290,18 @@ describe('the subscription', () => {
     ).toBe('NOT_ON_TRIAL');
   });
 
-  it('grants free time with no invoice: added to a paid period, or starting now', async () => {
+  it('grants free time with no invoice: after the trial or the paid period, never losing days', async () => {
     const b = await P.business(`Free ${P.stamp}`);
+    const trialEnd = new Date((await detail(b.id)).subscription.trialEndsAt).getTime();
     const r1 = (
       await P.post(su.token, `/admin/companies/${b.id}/subscription/grant-free-period`, {
         days: 30,
         reason: 'Pilot partner',
       }).expect(201)
     ).body;
-    expect(Math.abs(new Date(r1.periodEnd).getTime() - (Date.now() + 30 * DAY))).toBeLessThan(5000);
+    // the rest of the trial is kept: the 30 days start when the trial would have ended
+    expect(new Date(r1.periodEnd).getTime() - trialEnd).toBe(30 * DAY);
+    expect(new Date(r1.from).getTime()).toBe(trialEnd);
     let d = await detail(b.id);
     expect(d.company.lifecycle).toBe('active');
     expect(d.billing.invoices).toHaveLength(0); // nothing was charged or invoiced
@@ -305,6 +314,33 @@ describe('the subscription', () => {
     expect(new Date(r2.periodEnd).getTime() - new Date(r1.periodEnd).getTime()).toBe(10 * DAY); // added to the end
     d = await detail(b.id);
     expect(d.subscription.periodEnd).toBe(r2.periodEnd);
+  });
+
+  it('gives free time up to a chosen day, from where the current plan ends', async () => {
+    const b = await P.business(`Until ${P.stamp}`);
+    const url = `/admin/companies/${b.id}/subscription/grant-free-period`;
+    const paid = (await P.post(su.token, url, { days: 10, reason: 'Start' }).expect(201)).body;
+    const endDay = new Date(new Date(paid.periodEnd).getTime() + 3_600_000)
+      .toISOString()
+      .slice(0, 10);
+    // a day on or before the current end is refused, in words
+    const early = await P.post(su.token, url, { until: endDay, reason: 'Too early' }).expect(422);
+    expect(code(early)).toBe('FREE_UNTIL_TOO_EARLY');
+    // either days or a date, not both and not neither
+    await P.post(su.token, url, { days: 5, until: '2099-01-01', reason: 'Both' }).expect(422);
+    await P.post(su.token, url, { reason: 'Neither' }).expect(422);
+    // a day well after the end: runs to the end of that day in Lagos, and counts the days from the old end
+    const target = new Date(new Date(paid.periodEnd).getTime() + 20 * DAY);
+    const until = new Date(target.getTime() + 3_600_000).toISOString().slice(0, 10);
+    const r = (await P.post(su.token, url, { until, reason: 'Promised to month end' }).expect(201))
+      .body;
+    expect(r.periodEnd).toBe(new Date(`${until}T23:59:59.999+01:00`).toISOString());
+    expect(r.from).toBe(paid.periodEnd);
+    const paidDay = new Date(new Date(paid.periodEnd).getTime() + 3_600_000)
+      .toISOString()
+      .slice(0, 10);
+    expect(r.days).toBe(Math.round((Date.parse(until) - Date.parse(paidDay)) / DAY));
+    expect((await detail(b.id)).subscription.periodEnd).toBe(r.periodEnd);
   });
 
   it('changes plan now or at renewal, never beyond what the plan allows, and says which plan', async () => {
@@ -491,6 +527,121 @@ describe('the subscription', () => {
     expect(new Date((await detail(b.id)).subscription.periodEnd).getTime()).toBeGreaterThan(
       end1 + 27 * DAY,
     );
+  });
+
+  it('counts a recorded transfer from the day it was paid, and a later one from its own date', async () => {
+    const b = await P.business(`Backdated ${P.stamp}`);
+    const url = `/admin/companies/${b.id}/subscription/offline-payment`;
+    const daysAgo = (n: number) =>
+      new Date(Date.now() - n * DAY + 3_600_000).toISOString().slice(0, 10);
+    const lagosNoon = (day: string) => new Date(`${day}T12:00:00+01:00`);
+    const plusMonths = (d: Date, m: number) => {
+      const x = new Date(d);
+      x.setUTCMonth(x.getUTCMonth() + m);
+      return x;
+    };
+    // a monthly plan paid about six months ago, entered today: it ran for that month and has ended
+    const june = daysAgo(177);
+    await P.post(su.token, url, {
+      planKey: planA,
+      period: 'monthly',
+      bankReference: `TRF-${P.stamp}-jun`,
+      paidOn: june,
+    }).expect(201);
+    let s = (await detail(b.id)).subscription;
+    expect(s.periodStart).toBe(lagosNoon(june).toISOString());
+    expect(new Date(s.periodEnd).getTime()).toBeLessThan(Date.now());
+    // a yearly plan paid later, after that month had run out: a year from its own date
+    const august = daysAgo(122);
+    await P.post(su.token, url, {
+      planKey: planA,
+      period: 'yearly',
+      bankReference: `TRF-${P.stamp}-aug`,
+      paidOn: august,
+    }).expect(201);
+    s = (await detail(b.id)).subscription;
+    expect(s.periodStart).toBe(lagosNoon(august).toISOString());
+    expect(new Date(s.periodEnd).getTime()).toBeLessThanOrEqual(
+      plusMonths(lagosNoon(august), 12).getTime() + DAY,
+    );
+    expect(new Date(s.periodEnd).getTime()).toBeGreaterThanOrEqual(
+      plusMonths(lagosNoon(august), 12).getTime() - DAY,
+    );
+  });
+
+  it('corrects a paid period by hand, tells the owner and keeps the old dates in the record', async () => {
+    const b = await P.business(`Correct ${P.stamp}`);
+    const url = `/admin/companies/${b.id}/subscription/correct-period`;
+    const t0 = new Date(Date.now() - 1000);
+    // a record that came out wrong, as with a payment entered before payments counted from their date
+    await P.post(su.token, `/admin/companies/${b.id}/subscription/grant-free-period`, {
+      days: 30,
+      reason: 'Setup',
+    }).expect(201);
+    const from = new Date(Date.now() - 120 * DAY + 3_600_000).toISOString().slice(0, 10);
+    const toDate = new Date(`${from}T12:00:00+01:00`);
+    toDate.setUTCFullYear(toDate.getUTCFullYear() + 1);
+    const to = new Date(toDate.getTime() + 3_600_000).toISOString().slice(0, 10);
+    const r = (
+      await P.post(su.token, url, { from, to, reason: 'Yearly plan paid on this date' }).expect(201)
+    ).body;
+    expect(r).toEqual({
+      periodStart: new Date(`${from}T12:00:00+01:00`).toISOString(),
+      periodEnd: new Date(`${to}T12:00:00+01:00`).toISOString(),
+    });
+    const d = await detail(b.id);
+    expect(d.subscription.periodStart).toBe(r.periodStart);
+    expect(d.subscription.periodEnd).toBe(r.periodEnd);
+    expect(d.company.lifecycle).toBe('active');
+    expect(lastMail(b.email)!.subject).toMatch(/dates have been corrected/);
+    const [entry] = await audits('paid_period_corrected', t0, 'Yearly plan paid on this date');
+    expect(entry!.summary).toMatch(/\(was .+ to .+\)/);
+    // the end must come after the start, and a period cannot be endless
+    expect(code(await P.post(su.token, url, { from: to, to: from, reason: 'Backwards' }))).toBe(
+      'PERIOD_INVALID',
+    );
+    expect(
+      code(await P.post(su.token, url, { from, to: '2035-01-01', reason: 'Far too long' })),
+    ).toBe('PERIOD_TOO_LONG');
+    await P.post(su.token, url, { from: '21-08-2026', to, reason: 'Wrong format' }).expect(422);
+  });
+
+  it('shows revenue received between two days, and all-time revenue on the overview', async () => {
+    const b = await P.business(`Revenue ${P.stamp}`);
+    const url = `/admin/companies/${b.id}/subscription/offline-payment`;
+    const day = (n: number) =>
+      new Date(Date.now() - n * DAY + 3_600_000).toISOString().slice(0, 10);
+    const before = (await P.get(su.token, '/admin/overview').expect(200)).body.revenue;
+    const span = (from: string, to: string) =>
+      P.get(su.token, `/admin/analytics/revenue?from=${from}&to=${to}`).expect(200);
+    const base = (await span(day(100), day(0))).body;
+    await P.post(su.token, url, {
+      planKey: planA,
+      period: 'monthly',
+      amountKobo: '500000',
+      bankReference: `TRF-${P.stamp}-rv1`,
+      paidOn: day(60),
+    }).expect(201);
+    await P.post(su.token, url, {
+      planKey: planA,
+      period: 'monthly',
+      amountKobo: '700000',
+      bankReference: `TRF-${P.stamp}-rv2`,
+      paidOn: day(5),
+    }).expect(201);
+    // only the payment inside the days asked for, the first day and the last included
+    const recent = (await span(day(5), day(5))).body;
+    expect(BigInt(recent.total)).toBeGreaterThanOrEqual(700000n);
+    const both = (await span(day(100), day(0))).body;
+    expect(BigInt(both.total) - BigInt(base.total)).toBe(1_200_000n);
+    expect(both.payments - base.payments).toBe(2);
+    expect(both.byPlan.length).toBeGreaterThan(0);
+    // all time grows by both payments
+    const after = (await P.get(su.token, '/admin/overview').expect(200)).body.revenue;
+    expect(BigInt(after.allTime) - BigInt(before.allTime)).toBe(1_200_000n);
+    expect(after.payments - before.payments).toBe(2);
+    // a backwards range is refused
+    await P.get(su.token, `/admin/analytics/revenue?from=${day(0)}&to=${day(5)}`).expect(422);
   });
 
   it('refuses a bad payment date, an unknown plan and a missing reference', async () => {

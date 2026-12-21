@@ -29,7 +29,29 @@ const note = z.string().trim().min(1).max(4000);
 
 const statusBody = z.object({ to: z.enum(['suspended', 'active']), reason }).strict();
 const trialBody = z.object({ days: z.number().int().min(1).max(60), reason }).strict();
-const freeBody = z.object({ days: z.number().int().min(1).max(366), reason }).strict();
+const freeBody = z
+  .object({
+    days: z.number().int().min(1).max(366).optional(),
+    /** the last free day (YYYY-MM-DD); the time starts where the current plan or trial ends */
+    until: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    reason,
+  })
+  .strict()
+  .refine((b) => (b.days === undefined) !== (b.until === undefined), {
+    message: 'Give either a number of days or the day it runs until',
+    path: ['until'],
+  });
+const periodBody = z
+  .object({
+    /** the first and last day of the paid period, YYYY-MM-DD on the Lagos calendar */
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    reason,
+  })
+  .strict();
 const planBody = z
   .object({ planKey: z.string().trim().min(1).max(60), when: z.enum(['now', 'renewal']), reason })
   .strict();
@@ -121,6 +143,16 @@ export class PlatformActionsController {
     need(req.staff!, 'subscriptions:manage');
     return this.act.extendTrial(req.staff!, id, b.days, b.reason, req.ip);
   }
+  @Post('subscription/correct-period')
+  correctPeriod(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(periodBody)) b: z.infer<typeof periodBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'subscriptions:manage');
+    return this.act.correctPeriod(req.staff!, id, b.from, b.to, b.reason, req.ip);
+  }
+
   @Post('subscription/grant-free-period')
   freePeriod(
     @Param('id', uuid) id: string,
@@ -128,7 +160,13 @@ export class PlatformActionsController {
     @Req() req: StaffRequest,
   ) {
     need(req.staff!, 'subscriptions:manage');
-    return this.act.grantFreePeriod(req.staff!, id, b.days, b.reason, req.ip);
+    return this.act.grantFreePeriod(
+      req.staff!,
+      id,
+      b.until !== undefined ? { until: b.until } : { days: b.days! },
+      b.reason,
+      req.ip,
+    );
   }
   @Post('subscription/change-plan')
   changePlan(

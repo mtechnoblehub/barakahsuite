@@ -11,6 +11,7 @@ import {
 } from '@barakah/ui';
 import { useEffect, useState } from 'react';
 import { ApiError, get } from '@/lib/api';
+import { RevenueRange } from '@/components/revenue-range';
 
 interface Analytics {
   asOf: string;
@@ -170,6 +171,7 @@ export default function AnalyticsPage() {
   return (
     <>
       {head}
+      <RevenueRange />
       <div className="stats">
         <Stat
           icon="trending-up"

@@ -93,6 +93,59 @@ const ratio = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 1000) / 10
 export class PlatformAnalyticsService {
   constructor(@Inject(PlatformDbService) private readonly db: PlatformDbService) {}
 
+  /**
+   * Subscription payments received between two days (Lagos calendar, both included): the total, how many,
+   * from how many businesses, and by plan, first payments apart from renewals.
+   */
+  revenueBetween(from: string, to: string) {
+    return this.db.tx(async (tx) => {
+      const range = `p.paid_at >= ($1::date)::timestamp AT TIME ZONE ${TZ}
+                 AND p.paid_at < (($2::date + 1))::timestamp AT TIME ZONE ${TZ}`;
+      const totals = (
+        await tx.query<{
+          total: string;
+          payments: number;
+          businesses: number;
+          initial: string;
+          renewal: string;
+        }>(
+          `SELECT COALESCE(SUM(p.amount), 0)::text AS total,
+                  count(*)::int AS payments,
+                  count(DISTINCT p.tenant_id)::int AS businesses,
+                  COALESCE(SUM(p.amount) FILTER (WHERE bi.kind = 'initial'), 0)::text AS initial,
+                  COALESCE(SUM(p.amount) FILTER (WHERE bi.kind <> 'initial'), 0)::text AS renewal
+             FROM billing_payments p
+             JOIN billing_invoices bi ON bi.id = p.invoice_id
+            WHERE ${range}`,
+          [from, to],
+        )
+      ).rows[0]!;
+      const byPlan = (
+        await tx.query<{ plan: string; total: string; payments: number }>(
+          `SELECT pl.name AS plan, SUM(p.amount)::text AS total, count(*)::int AS payments
+             FROM billing_payments p
+             JOIN billing_invoices bi ON bi.id = p.invoice_id
+             JOIN plan_versions pv ON pv.id = bi.plan_version_id
+             JOIN plans pl ON pl.id = pv.plan_id
+            WHERE ${range}
+            GROUP BY pl.name
+            ORDER BY SUM(p.amount) DESC`,
+          [from, to],
+        )
+      ).rows;
+      return {
+        from,
+        to,
+        total: totals.total,
+        payments: totals.payments,
+        businesses: totals.businesses,
+        firstPayments: totals.initial,
+        renewals: totals.renewal,
+        byPlan,
+      };
+    });
+  }
+
   get(months = 12): Promise<Analytics> {
     return this.db.tx(async (tx) => {
       // one row per paid invoice: from when it was paid, until when it keeps the company paying

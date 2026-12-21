@@ -133,6 +133,12 @@ function readCookie(req: Request): string | undefined {
 }
 
 const analyticsQuery = z.object({ months: z.coerce.number().int().min(3).max(24).default(12) });
+const revenueQuery = z
+  .object({
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  })
+  .refine((q) => q.from <= q.to, { message: 'The start must not be after the end', path: ['to'] });
 
 @Public()
 @Controller('admin')
@@ -502,6 +508,17 @@ export class PlatformController {
   ) {
     need(req.staff!, 'finance:read');
     return this.analytics_.get(q.months);
+  }
+
+  /** Subscription revenue received between two days the staff member picks. */
+  @UseGuards(PlatformGuard)
+  @Get('analytics/revenue')
+  revenue(
+    @Query(new ZodValidationPipe(revenueQuery)) q: z.infer<typeof revenueQuery>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'finance:read');
+    return this.analytics_.revenueBetween(q.from, q.to);
   }
 
   @UseGuards(PlatformGuard)

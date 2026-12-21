@@ -13,7 +13,14 @@ export interface Overview {
 
   trialsEndingSoon: number;
 
-  revenue: { thisMonth: string; lastMonth: string };
+  revenue: {
+    thisMonth: string;
+    lastMonth: string;
+    /** every subscription payment ever received */
+    allTime: string;
+    payments: number;
+    firstPaidAt: string | null;
+  };
 
   plans: Array<{ name: string; count: number }>;
   recentTenants: Array<{
@@ -69,10 +76,19 @@ export class PlatformOverviewService {
         await tx.query(
           `SELECT
              COALESCE(SUM(amount) FILTER (WHERE date_trunc('month', paid_at AT TIME ZONE ${TZ}) = date_trunc('month', now() AT TIME ZONE ${TZ})), 0)::text AS this_month,
-             COALESCE(SUM(amount) FILTER (WHERE date_trunc('month', paid_at AT TIME ZONE ${TZ}) = date_trunc('month', now() AT TIME ZONE ${TZ}) - interval '1 month'), 0)::text AS last_month
+             COALESCE(SUM(amount) FILTER (WHERE date_trunc('month', paid_at AT TIME ZONE ${TZ}) = date_trunc('month', now() AT TIME ZONE ${TZ}) - interval '1 month'), 0)::text AS last_month,
+             COALESCE(SUM(amount), 0)::text AS all_time,
+             count(*)::int AS payments,
+             min(paid_at) AS first_paid_at
            FROM billing_payments`,
         )
-      ).rows[0] as { this_month: string; last_month: string };
+      ).rows[0] as {
+        this_month: string;
+        last_month: string;
+        all_time: string;
+        payments: number;
+        first_paid_at: Date | null;
+      };
       const plans = (
         await tx.query(
           `SELECT p.name, count(*)::int AS n
@@ -124,7 +140,13 @@ export class PlatformOverviewService {
         trialsEndingSoon: await n(
           `SELECT count(*)::int AS n FROM subscriptions WHERE status='trialing' AND trial_ends_at >= now() AND trial_ends_at < now() + interval '7 days'`,
         ),
-        revenue: { thisMonth: rev.this_month, lastMonth: rev.last_month },
+        revenue: {
+          thisMonth: rev.this_month,
+          lastMonth: rev.last_month,
+          allTime: rev.all_time,
+          payments: rev.payments,
+          firstPaidAt: rev.first_paid_at ? new Date(rev.first_paid_at).toISOString() : null,
+        },
         plans: plans.map((p) => ({ name: p.name, count: p.n })),
         recentTenants: tenants.map((t) => ({
           id: t.id,

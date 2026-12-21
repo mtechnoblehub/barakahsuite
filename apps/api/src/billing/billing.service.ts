@@ -631,7 +631,6 @@ export class BillingService {
         [inv.subscription_id],
       )
     ).rows[0];
-    const eff = effectiveState(this.subState(sub), now);
 
     const payment = randomUUID();
     await tx.query(
@@ -661,9 +660,15 @@ export class BillingService {
         [sub.id, inv.plan_version_id, now.toISOString()],
       );
     } else {
-      // A renewal paid before the end extends the period; anything else starts a fresh one now.
-      const extending = inv.kind === 'renewal' && eff.status === 'active' && sub.current_period_end;
-      start = extending ? new Date(sub.current_period_end) : now;
+      // A payment buys time from the day it was paid: for a bank transfer staff record later, that is the
+      // transfer's date, not the day it was entered. If paid time was still running on that day (a renewal
+      // paid early), the new time follows it, so nothing is lost or doubled.
+      const paidUntil =
+        sub.status !== 'trialing' && sub.current_period_end
+          ? new Date(sub.current_period_end)
+          : null;
+      const extending = inv.kind === 'renewal' && paidUntil !== null && paidUntil > paidAt;
+      start = extending ? paidUntil : paidAt;
       end = periodEnd(start, inv.billing_period);
       await tx.query(
         `UPDATE subscriptions SET status='active', plan_version_id=$2, billing_period=$3, current_period_start=$4, current_period_end=$5, cancel_at_period_end=false,
@@ -917,17 +922,53 @@ export class BillingService {
     });
   }
 
-  async staffGrantFreePeriod(staffId: string, tenantId: string, days: number) {
+  /**
+   * Free time from Barakah Suite staff. It always starts where what the business already has ends: the paid
+   * period, or a trial that is still running (so its remaining days are kept), or today if the plan has
+   * already ended. Given either as a number of days or as the day it runs until (Lagos calendar, inclusive).
+   */
+  async staffGrantFreePeriod(
+    staffId: string,
+    tenantId: string,
+    grant: { days: number } | { until: string },
+  ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const sub = await this.lockSubscription(tx);
       const now = this.clock.now();
       const eff = effectiveState(this.subState(sub), now);
       const running =
         eff.status === 'active' && sub.status !== 'trialing' && sub.current_period_end;
+      const trialLeft =
+        sub.status === 'trialing' && sub.trial_ends_at && new Date(sub.trial_ends_at) > now;
+      const from = running
+        ? new Date(sub.current_period_end)
+        : trialLeft
+          ? new Date(sub.trial_ends_at)
+          : now;
       const start = running ? new Date(sub.current_period_start) : now;
-      const end = new Date(
-        (running ? new Date(sub.current_period_end) : now).getTime() + days * 86_400_000,
-      );
+      // 'until' is the last free day: it runs to the end of that day in Lagos (UTC+1, no summer time)
+      const end =
+        'until' in grant
+          ? new Date(`${grant.until}T23:59:59.999+01:00`)
+          : new Date(from.getTime() + grant.days * 86_400_000);
+      // the day the current plan ends, on the Lagos calendar; the chosen day must come after it
+      const fromDay = new Date(from.getTime() + 3_600_000).toISOString().slice(0, 10);
+      if (
+        Number.isNaN(end.getTime()) ||
+        end <= from ||
+        ('until' in grant && grant.until <= fromDay)
+      )
+        throw fail(
+          'FREE_UNTIL_TOO_EARLY',
+          422,
+          `Choose a day after ${fromDay}, when their current plan ends`,
+        );
+      // in whole calendar days: from the day the plan ends to the chosen last day
+      const days =
+        'until' in grant
+          ? Math.round((Date.parse(grant.until) - Date.parse(fromDay)) / 86_400_000)
+          : grant.days;
+      if (days > 366) throw fail('FREE_TOO_LONG', 422, 'Free time can be at most a year');
       await tx.query(
         `UPDATE subscriptions SET status='active', current_period_start=$2, current_period_end=$3, cancel_at_period_end=false,
                 pending_plan_version_id=NULL, pending_billing_period=NULL, version=version+1, updated_at=$4 WHERE id=$1`,
@@ -943,7 +984,51 @@ export class BillingService {
           periodEnd: { from: sub.current_period_end, to: end.toISOString() },
         },
       );
-      return { periodEnd: end };
+      return { periodEnd: end, from, days };
+    });
+  }
+
+  /**
+   * Staff correcting the paid period by hand, for a record that came out wrong (for example a payment entered
+   * before payments counted from their own date). Both days are on the Lagos calendar; the period runs from
+   * midday on the first to midday on the second, as a payment recorded for those dates would.
+   */
+  async staffCorrectPeriod(staffId: string, tenantId: string, fromDay: string, toDay: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const sub = await this.lockSubscription(tx);
+      const now = this.clock.now();
+      const start = new Date(`${fromDay}T12:00:00+01:00`);
+      const end = new Date(`${toDay}T12:00:00+01:00`);
+      if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end <= start)
+        throw fail('PERIOD_INVALID', 422, 'The end of the paid period must come after its start');
+      if (end.getTime() - start.getTime() > 3 * 366 * 86_400_000)
+        throw fail('PERIOD_TOO_LONG', 422, 'A paid period can be at most three years');
+      if (end.getTime() > now.getTime() + 3 * 366 * 86_400_000)
+        throw fail('PERIOD_TOO_FAR', 422, 'The end is too far in the future');
+      await tx.query(
+        `UPDATE subscriptions SET status='active', current_period_start=$2, current_period_end=$3,
+                version=version+1, updated_at=$4 WHERE id=$1`,
+        [sub.id, start.toISOString(), end.toISOString(), now.toISOString()],
+      );
+      await this.staffAudit(
+        tx,
+        staffId,
+        sub.id,
+        'paid_period_corrected',
+        `Paid period corrected by Barakah Suite staff to ${fromDay} – ${toDay}`,
+        {
+          periodStart: { from: sub.current_period_start, to: start.toISOString() },
+          periodEnd: { from: sub.current_period_end, to: end.toISOString() },
+        },
+      );
+      return {
+        start,
+        end,
+        previous: {
+          start: sub.current_period_start ? new Date(sub.current_period_start) : null,
+          end: sub.current_period_end ? new Date(sub.current_period_end) : null,
+        },
+      };
     });
   }
 
