@@ -43,6 +43,8 @@ import { PlatformController } from './platform.controller.js';
 import { FundingTermsController } from './funding-terms.controller.js';
 import { PlatformVirtualAccountsController } from './platform-virtual-accounts.controller.js';
 import { PlatformPinnedAnnouncementsController } from './platform-pinned-announcements.controller.js';
+import { PlatformPromotionsController } from './platform-promotions.controller.js';
+import { PlatformFreeTimeController } from './platform-free-time.controller.js';
 import { VirtualAccountsModule } from '../../virtual-accounts/virtual-accounts.module.js';
 import { FundingTermsService } from './funding-terms.service.js';
 import { PlatformGuard } from './platform.guard.js';
@@ -85,6 +87,8 @@ import { PlatformBlogService } from './platform-blog.service.js';
     FundingTermsController,
     PlatformVirtualAccountsController,
     PlatformPinnedAnnouncementsController,
+    PlatformPromotionsController,
+    PlatformFreeTimeController,
   ],
   providers: [
     PlatformDbService,

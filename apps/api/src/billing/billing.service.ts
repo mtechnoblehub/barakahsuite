@@ -14,6 +14,14 @@ import { EventsService } from '../workflow/events.service.js';
 import { EntitlementsService } from '../access/entitlements.service.js';
 import { GatewayError, PaymentGateway, type VerifiedTransaction } from './payment-gateway.js';
 import {
+  addBonus,
+  completePromoUse,
+  type PromoQuote,
+  quotePromo,
+  recordPromoUse,
+} from './promo.js';
+import {
+  addMonths,
   effectiveState,
   type Period,
   periodEnd,
@@ -240,9 +248,37 @@ export class BillingService {
 
   // ============================================================== checkout
 
+  /**
+   * What a code would do to a plan's full price, for the checkout page. The amount actually charged is worked out
+   * again at checkout (an upgrade cannot use a code).
+   */
+  async checkPromo(tenantId: string, input: { code: string; planKey: string; period: Period }) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const target = await this.currentVersion(tx, input.planKey);
+      const price = priceFor(prices(target), input.period);
+      const q = await quotePromo(tx, {
+        code: input.code,
+        planKey: target.key,
+        period: input.period,
+        price,
+        now: this.clock.now(),
+      });
+      return {
+        code: q.promo.code,
+        name: q.promo.name,
+        description: q.promo.description,
+        listPrice: q.listAmount.toString(),
+        discount: q.discount.toString(),
+        total: q.total.toString(),
+        bonusMonths: q.bonusMonths,
+        bonusDays: q.bonusDays,
+      };
+    });
+  }
+
   async checkout(
     a: BillingActor,
-    input: { planKey: string; period: Period },
+    input: { planKey: string; period: Period; promoCode?: string },
     idempotencyKey?: string,
   ) {
     const raised = await this.db.forTenant(a.tenantId, async (tx) => {
@@ -352,7 +388,35 @@ export class BillingService {
         partner = priceFor(partnerPrices(target), input.period);
       }
 
-      if (amount === 0n) {
+      // A promo code prices the plan itself: not an upgrade's difference, and not a plan that costs nothing.
+      let promo: PromoQuote | null = null;
+      if (input.promoCode?.trim()) {
+        if (kind === 'upgrade')
+          throw new DomainError(
+            'PROMO_NOT_FOR_UPGRADE',
+            422,
+            'A promo code applies to a full plan price, not to the difference for an upgrade',
+            [{ path: 'promoCode', message: 'Not for upgrades', code: 'PROMO_NOT_FOR_UPGRADE' }],
+          );
+        if (amount === 0n)
+          throw new DomainError(
+            'PROMO_NOT_NEEDED',
+            422,
+            'This plan costs nothing; no code is needed',
+            [{ path: 'promoCode', message: 'Not needed', code: 'PROMO_NOT_NEEDED' }],
+          );
+        promo = await quotePromo(tx, {
+          code: input.promoCode,
+          planKey: target.key,
+          period: input.period,
+          price: amount,
+          now,
+        });
+        amount = promo.total;
+        if (partner > amount) partner = amount;
+      }
+
+      if (amount === 0n && !promo) {
         await tx.query(
           `UPDATE subscriptions
               SET plan_version_id=$1, status='active', billing_period=$2,
@@ -391,8 +455,8 @@ export class BillingService {
       const id = randomUUID();
       const reference = newReference(a.tenantId);
       await tx.query(
-        `INSERT INTO billing_invoices (id, tenant_id, number, subscription_id, plan_version_id, kind, billing_period, amount, vat, partner_amount, total, currency, status, reference, idempotency_key, created_by, due_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,$9,$8,'NGN','open',$10,$11,$12,$13)`,
+        `INSERT INTO billing_invoices (id, tenant_id, number, subscription_id, plan_version_id, kind, billing_period, amount, vat, partner_amount, total, currency, status, reference, idempotency_key, created_by, due_at, promo_code, discount_amount, bonus_months, bonus_days)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,$9,$8,'NGN','open',$10,$11,$12,$13,$14,$15,$16,$17)`,
         [
           id,
           a.tenantId,
@@ -407,8 +471,13 @@ export class BillingService {
           idempotencyKey ?? null,
           a.userId,
           new Date(now.getTime() + 86_400_000).toISOString(),
+          promo?.promo.code ?? null,
+          (promo?.discount ?? 0n).toString(),
+          promo?.bonusMonths ?? 0,
+          promo?.bonusDays ?? 0,
         ],
       );
+      if (promo) await recordPromoUse(tx, a.tenantId, id, promo);
       await this.audit.record(tx, {
         actorId: a.userId,
         module: 'billing',
@@ -419,6 +488,27 @@ export class BillingService {
         summary: `Invoice ${number} for ${target.name} (${input.period}) raised`,
         changes: { total: { from: null, to: amount.toString() }, kind: { from: null, to: kind } },
       });
+      if (amount === 0n) {
+        // the code covers the whole price: nothing to pay, so the invoice is settled at once
+        const done = await this.apply(
+          tx,
+          a.tenantId,
+          reference,
+          {
+            status: 'success',
+            reference,
+            amountKobo: 0n,
+            currency: 'NGN',
+            paidAt: now,
+            providerId: `promo-${id}`,
+            channel: 'promo',
+          },
+          'promo',
+        );
+        if (done.outcome !== 'applied')
+          throw fail('NOT_APPLIED', 409, 'The promo code could not be applied');
+        return { kind: 'applied' as const, planName: target.name };
+      }
       const email = (await tx.query(`SELECT u.email FROM users u WHERE u.id = $1`, [a.userId]))
         .rows[0]?.email as string;
       return {
@@ -669,7 +759,12 @@ export class BillingService {
           : null;
       const extending = inv.kind === 'renewal' && paidUntil !== null && paidUntil > paidAt;
       start = extending ? paidUntil : paidAt;
-      end = periodEnd(start, inv.billing_period);
+      // a promo code's free time comes on top of the period paid for
+      end = addBonus(
+        periodEnd(start, inv.billing_period),
+        Number(inv.bonus_months ?? 0),
+        Number(inv.bonus_days ?? 0),
+      );
       await tx.query(
         `UPDATE subscriptions SET status='active', plan_version_id=$2, billing_period=$3, current_period_start=$4, current_period_end=$5, cancel_at_period_end=false,
                 pending_plan_version_id=NULL, pending_billing_period=NULL, version=version+1, updated_at=$6 WHERE id=$1`,
@@ -683,6 +778,9 @@ export class BillingService {
         ],
       );
     }
+
+    // a promo code on this invoice is now used (and a partner's code credits the business to that partner first)
+    if (inv.promo_code) await completePromoUse(tx, tenantId, inv.id, now);
 
     // Partner commissions are tracked per partner profile in agent_commissions / partner_commission_ledger
     // (no flat 1/3 deduction on subscription settlements).
@@ -930,7 +1028,7 @@ export class BillingService {
   async staffGrantFreePeriod(
     staffId: string,
     tenantId: string,
-    grant: { days: number } | { until: string },
+    grant: { days: number } | { months: number } | { until: string },
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const sub = await this.lockSubscription(tx);
@@ -950,7 +1048,9 @@ export class BillingService {
       const end =
         'until' in grant
           ? new Date(`${grant.until}T23:59:59.999+01:00`)
-          : new Date(from.getTime() + grant.days * 86_400_000);
+          : 'months' in grant
+            ? addMonths(from, grant.months)
+            : new Date(from.getTime() + grant.days * 86_400_000);
       // the day the current plan ends, on the Lagos calendar; the chosen day must come after it
       const fromDay = new Date(from.getTime() + 3_600_000).toISOString().slice(0, 10);
       if (
@@ -967,7 +1067,9 @@ export class BillingService {
       const days =
         'until' in grant
           ? Math.round((Date.parse(grant.until) - Date.parse(fromDay)) / 86_400_000)
-          : grant.days;
+          : 'months' in grant
+            ? Math.round((end.getTime() - from.getTime()) / 86_400_000)
+            : grant.days;
       if (days > 366) throw fail('FREE_TOO_LONG', 422, 'Free time can be at most a year');
       await tx.query(
         `UPDATE subscriptions SET status='active', current_period_start=$2, current_period_end=$3, cancel_at_period_end=false,
@@ -1142,15 +1244,31 @@ export class BillingService {
       amountKobo?: bigint;
       bankReference: string;
       paidAt?: Date;
+      promoCode?: string;
     },
   ) {
+    if (input.promoCode && input.amountKobo !== undefined)
+      throw fail(
+        'PROMO_WITH_AMOUNT',
+        422,
+        'Give either a promo code or the amount paid, not both: the code works out the amount',
+      );
     try {
       return await this.db.forTenant(tenantId, async (tx) => {
         const sub = await this.lockSubscription(tx);
         const target = await this.currentVersion(tx, input.planKey);
         const now = this.clock.now();
         const list = priceFor(prices(target), input.period);
-        const amount = input.amountKobo ?? list;
+        const promo = input.promoCode
+          ? await quotePromo(tx, {
+              code: input.promoCode,
+              planKey: target.key,
+              period: input.period,
+              price: list,
+              now,
+            })
+          : null;
+        const amount = promo ? promo.total : (input.amountKobo ?? list);
         const partner = (() => {
           const p = priceFor(partnerPrices(target), input.period);
           return p > amount ? amount : p;
@@ -1159,8 +1277,8 @@ export class BillingService {
         const id = randomUUID();
         const reference = newReference(tenantId);
         await tx.query(
-          `INSERT INTO billing_invoices (id, tenant_id, number, subscription_id, plan_version_id, kind, billing_period, amount, vat, partner_amount, total, currency, status, reference, created_by, due_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,$9,$8,'NGN','open',$10,NULL,$11)`,
+          `INSERT INTO billing_invoices (id, tenant_id, number, subscription_id, plan_version_id, kind, billing_period, amount, vat, partner_amount, total, currency, status, reference, created_by, due_at, promo_code, discount_amount, bonus_months, bonus_days)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,0,$9,$8,'NGN','open',$10,NULL,$11,$12,$13,$14,$15)`,
           [
             id,
             tenantId,
@@ -1173,8 +1291,13 @@ export class BillingService {
             partner.toString(),
             reference,
             now.toISOString(),
+            promo?.promo.code ?? null,
+            (promo?.discount ?? 0n).toString(),
+            promo?.bonusMonths ?? 0,
+            promo?.bonusDays ?? 0,
           ],
         );
+        if (promo) await recordPromoUse(tx, tenantId, id, promo);
         const out = await this.apply(
           tx,
           tenantId,

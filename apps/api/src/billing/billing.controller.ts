@@ -37,7 +37,18 @@ const trackUpgradePromptSchema = z
   .strict();
 
 const checkoutSchema = z
-  .object({ planKey: z.string().min(1).max(60), period: z.enum(['monthly', 'yearly']) })
+  .object({
+    planKey: z.string().min(1).max(60),
+    period: z.enum(['monthly', 'yearly']),
+    promoCode: z.string().trim().min(3).max(40).optional(),
+  })
+  .strict();
+const promoCheckSchema = z
+  .object({
+    code: z.string().trim().min(3).max(40),
+    planKey: z.string().min(1).max(60),
+    period: z.enum(['monthly', 'yearly']),
+  })
   .strict();
 const uuid = new ParseUUIDPipe();
 
@@ -74,6 +85,16 @@ export class BillingController {
   planChangeImpact(@Query('planKey') planKey: string) {
     if (!planKey?.trim()) throw new DomainError('VALIDATION_ERROR', 400, 'planKey is required');
     return this.billing.getPlanChangeImpact(actor().tenantId, planKey.trim());
+  }
+
+  /** What a promo code would do to a plan's price, before paying. */
+  @Post('promo/check')
+  @HttpCode(200)
+  @AllowWhenReadOnly()
+  @RequirePermission('billing:subscription:create')
+  @RateLimit({ name: 'billing-promo-check', limit: 30, windowSeconds: 600, by: 'ip' })
+  checkPromo(@Body(new ZodValidationPipe(promoCheckSchema)) b: z.infer<typeof promoCheckSchema>) {
+    return this.billing.checkPromo(actor().tenantId, b);
   }
 
   @Post('checkout')

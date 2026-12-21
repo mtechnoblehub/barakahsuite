@@ -421,6 +421,7 @@ function BankForm({ base, current, onClose, onDone }: FormProps & { current?: st
   const [bankReference, setRef] = useState('');
   const [amount, setAmount] = useState('');
   const [paidOn, setPaidOn] = useState('');
+  const [promoCode, setPromoCode] = useState('');
   return (
     <ActionForm
       title="Record a bank transfer"
@@ -440,6 +441,7 @@ function BankForm({ base, current, onClose, onDone }: FormProps & { current?: st
           note,
           ...(amount.trim() ? { amountKobo: String(Math.round(Number(amount) * 100)) } : {}),
           ...(paidOn ? { paidOn } : {}),
+          ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}),
         })
       }
     >
@@ -469,7 +471,16 @@ function BankForm({ base, current, onClose, onDone }: FormProps & { current?: st
         hint="Leave empty to charge the plan's list price."
         inputMode="decimal"
         value={amount}
+        disabled={!!promoCode.trim()}
         onChange={(e) => setAmount(e.target.value)}
+      />
+      <TextField
+        label="Promo code (optional)"
+        hint="The code's discount or free time is applied and counted as a use. Leave the amount empty."
+        value={promoCode}
+        maxLength={32}
+        disabled={!!amount.trim()}
+        onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
       />
       <TextField
         label="Paid on (optional)"

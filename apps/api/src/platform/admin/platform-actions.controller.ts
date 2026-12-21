@@ -32,6 +32,7 @@ const trialBody = z.object({ days: z.number().int().min(1).max(60), reason }).st
 const freeBody = z
   .object({
     days: z.number().int().min(1).max(366).optional(),
+    months: z.number().int().min(1).max(12).optional(),
     /** the last free day (YYYY-MM-DD); the time starts where the current plan or trial ends */
     until: z
       .string()
@@ -40,8 +41,8 @@ const freeBody = z
     reason,
   })
   .strict()
-  .refine((b) => (b.days === undefined) !== (b.until === undefined), {
-    message: 'Give either a number of days or the day it runs until',
+  .refine((b) => [b.days, b.months, b.until].filter((x) => x !== undefined).length === 1, {
+    message: 'Give one of: a number of days, a number of months, or the day it runs until',
     path: ['until'],
   });
 const periodBody = z
@@ -66,6 +67,7 @@ const offlineBody = z
       .string()
       .regex(/^\d{1,13}$/)
       .optional(),
+    promoCode: z.string().trim().min(3).max(40).optional(),
     bankReference: z
       .string()
       .trim()
@@ -163,7 +165,11 @@ export class PlatformActionsController {
     return this.act.grantFreePeriod(
       req.staff!,
       id,
-      b.until !== undefined ? { until: b.until } : { days: b.days! },
+      b.until !== undefined
+        ? { until: b.until }
+        : b.months !== undefined
+          ? { months: b.months }
+          : { days: b.days! },
       b.reason,
       req.ip,
     );
@@ -213,6 +219,7 @@ export class PlatformActionsController {
         amountKobo: b.amountKobo ? BigInt(b.amountKobo) : undefined,
         bankReference: b.bankReference,
         paidAt: paidAt(b.paidOn),
+        promoCode: b.promoCode,
       },
       b.note,
       req.ip,

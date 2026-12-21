@@ -5,8 +5,9 @@ import { act } from '@/lib/api';
 import type { Facets } from '@/lib/companies';
 import { ActionForm } from './action-form';
 import { RenewalReminderForm } from './renewal-reminder';
+import { BulkFreeTimeForm } from './free-time-many';
 
-type Mode = 'tag' | 'untag' | 'assign' | 'email' | 'remind';
+type Mode = 'tag' | 'untag' | 'assign' | 'email' | 'remind' | 'free';
 
 export function BulkBar({
   ids,
@@ -28,6 +29,7 @@ export function BulkBar({
   const [text, setText] = useState('');
   const canNote = permissions.includes('notes:write');
   const canMail = permissions.includes('bulk:email');
+  const canGive = permissions.includes('subscriptions:manage');
   const close = () => setMode(null);
   const n = `${ids.length} business${ids.length === 1 ? '' : 'es'}`;
 
@@ -57,9 +59,24 @@ export function BulkBar({
           <Icon name="bell" size="sm" /> Send renewal reminder
         </Button>
       )}
+      {canGive && (
+        <Button type="button" small variant="secondary" onClick={() => setMode('free')}>
+          <Icon name="calendar" size="sm" /> Give free time
+        </Button>
+      )}
       <Button type="button" small variant="ghost" onClick={clear}>
         Clear
       </Button>
+      {mode === 'free' && (
+        <BulkFreeTimeForm
+          ids={ids}
+          onClose={close}
+          onDone={() => {
+            clear();
+            onDone();
+          }}
+        />
+      )}
 
       {(mode === 'tag' || mode === 'untag') && (
         <ActionForm

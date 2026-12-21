@@ -61,6 +61,16 @@ export const SECTIONS: Section[] = [
     will: [],
   },
   {
+    key: 'promotions',
+    permission: 'plans:manage',
+    label: 'Promotions',
+    icon: 'tag',
+    built: true,
+    summary:
+      'Promo codes and campaigns: discounts, free months, partner codes and how they performed.',
+    will: [],
+  },
+  {
     key: 'finance',
     permission: 'finance:read',
     label: 'Finance',

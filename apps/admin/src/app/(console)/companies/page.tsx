@@ -31,6 +31,7 @@ import {
   when,
 } from '@/lib/companies';
 import { BulkBar } from '@/components/company/bulk-bar';
+import { EveryoneFreeTimeForm } from '@/components/company/free-time-many';
 import { SavedViews } from '@/components/company/saved-views';
 import { useDebounced } from '@/lib/use-debounced';
 
@@ -111,6 +112,7 @@ function CompaniesList() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const [addOpen, setAddOpen] = useState(false);
+  const [freeAllOpen, setFreeAllOpen] = useState(false);
   const [bizName, setBizName] = useState('');
   const [ownerName, setOwnerName] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');
@@ -217,6 +219,11 @@ function CompaniesList() {
         actions={
           <div className="actions">
             <Button onClick={() => setAddOpen(true)}>Add company</Button>
+            {data?.permissions.includes('subscriptions:manage') && (
+              <Button variant="secondary" onClick={() => setFreeAllOpen(true)}>
+                <Icon name="calendar" size="sm" /> Free time for everyone
+              </Button>
+            )}
             <Button variant="secondary" loading={exporting} onClick={() => void exportCsv()}>
               <Icon name="download" size="sm" /> Export spreadsheet
             </Button>
@@ -602,6 +609,12 @@ function CompaniesList() {
         </>
       ) : null}
 
+      {freeAllOpen && (
+        <EveryoneFreeTimeForm
+          onClose={() => setFreeAllOpen(false)}
+          onDone={() => setReloadKey((k) => k + 1)}
+        />
+      )}
       <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Onboard new business">
         <form onSubmit={addCompany} style={{ display: 'grid', gap: 12 }}>
           <TextField

@@ -9,18 +9,37 @@ import {
   Icon,
   PageHead,
   Skeleton,
+  TextField,
 } from '@barakah/ui';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useRef, useState } from 'react';
 import { BackLink } from '@/components/back-link';
-import { api, newIdempotencyKey } from '@/lib/api';
+import { api, ApiError, newIdempotencyKey } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
 import { planPoints } from '@/lib/plans';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import type { CheckoutResult, Plan } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
+
+interface PromoQuote {
+  code: string;
+  name: string;
+  description: string | null;
+  listPrice: string;
+  discount: string;
+  total: string;
+  bonusMonths: number;
+  bonusDays: number;
+}
+
+function freeTimeWords(months: number, days: number): string {
+  const parts = [];
+  if (months) parts.push(`${months} month${months === 1 ? '' : 's'}`);
+  if (days) parts.push(`${days} day${days === 1 ? '' : 's'}`);
+  return parts.join(' and ');
+}
 
 function Checkout() {
   const { state, can } = useSession();
@@ -33,6 +52,10 @@ function Checkout() {
   const key = useRef(newIdempotencyKey()); // pressing twice raises one invoice
   const [result, setResult] = useState<CheckoutResult | null>(null);
   const s = useSubmit();
+  const [codeText, setCodeText] = useState('');
+  const [promo, setPromo] = useState<PromoQuote | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
 
   if (!can('billing:subscription:create'))
     return (
@@ -68,13 +91,43 @@ function Checkout() {
     if (next === period || result) return;
     setPeriod(next);
     key.current = newIdempotencyKey();
+    setPromo(null); // the discount depends on the period: check the code again
   };
+
+  const checkCode = async () => {
+    const code = codeText.trim();
+    if (!code) return;
+    setChecking(true);
+    setPromoError(null);
+    try {
+      const q = await api<PromoQuote>('/billing/promo/check', {
+        method: 'POST',
+        body: { code, planKey, period },
+      });
+      setPromo(q);
+      key.current = newIdempotencyKey(); // a new price is a new invoice
+    } catch (e) {
+      setPromo(null);
+      setPromoError(
+        e instanceof ApiError ? (e.field('promoCode') ?? e.message) : 'Could not check the code.',
+      );
+    } finally {
+      setChecking(false);
+    }
+  };
+  const removeCode = () => {
+    setPromo(null);
+    setCodeText('');
+    setPromoError(null);
+    key.current = newIdempotencyKey();
+  };
+  const bonus = promo ? freeTimeWords(promo.bonusMonths, promo.bonusDays) : '';
 
   const start = () =>
     void s.run(async () => {
       const r = await api<CheckoutResult>('/billing/checkout', {
         method: 'POST',
-        body: { planKey, period },
+        body: { planKey, period, ...(promo ? { promoCode: promo.code } : {}) },
         idempotencyKey: key.current,
       });
       if ('invoice' in r)
@@ -280,6 +333,22 @@ function Checkout() {
                 </span>
                 <span className="money">{formatNaira(price)}</span>
               </div>
+              {promo && BigInt(promo.discount) > 0n && (
+                <div
+                  style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }}
+                >
+                  <span>Promo {promo.code}</span>
+                  <span className="money">−{formatNaira(promo.discount)}</span>
+                </div>
+              )}
+              {promo && bonus && (
+                <div
+                  style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }}
+                >
+                  <span>Promo {promo.code}: free time</span>
+                  <span>+{bonus}</span>
+                </div>
+              )}
               {!result && (
                 <div
                   style={{
@@ -309,11 +378,61 @@ function Checkout() {
                 <span className="money" style={{ fontSize: '1.125rem' }}>
                   {result && 'invoice' in result
                     ? formatNaira(result.invoice.total)
-                    : formatNaira(price)}
+                    : formatNaira(promo ? promo.total : price)}
                 </span>
               </div>
             </div>
           </div>
+
+          {!result && BigInt(price) > 0n && (
+            <div style={{ marginBottom: '1rem' }}>
+              {promo ? (
+                <Alert tone="success">
+                  <strong>{promo.name}</strong> applied
+                  {BigInt(promo.discount) > 0n && <> : you save {formatNaira(promo.discount)}</>}
+                  {bonus && (
+                    <>
+                      {BigInt(promo.discount) > 0n ? ' and get' : ': you get'} {bonus} free, added
+                      to your plan
+                    </>
+                  )}
+                  .{' '}
+                  <button type="button" className="link" onClick={removeCode}>
+                    Remove
+                  </button>
+                </Alert>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void checkCode();
+                  }}
+                  style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}
+                >
+                  <TextField
+                    grow
+                    label="Promo code"
+                    placeholder="For example RAMADAN25"
+                    value={codeText}
+                    autoCapitalize="characters"
+                    onChange={(e) => {
+                      setCodeText(e.target.value.toUpperCase());
+                      setPromoError(null);
+                    }}
+                    error={promoError ?? undefined}
+                  />
+                  <Button
+                    type="submit"
+                    variant="secondary"
+                    loading={checking}
+                    disabled={!codeText.trim()}
+                  >
+                    Apply
+                  </Button>
+                </form>
+              )}
+            </div>
+          )}
 
           {/* Step actions */}
           {!result && (

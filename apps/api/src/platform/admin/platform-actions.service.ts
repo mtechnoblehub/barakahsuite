@@ -121,7 +121,7 @@ export class PlatformActionsService {
   async grantFreePeriod(
     staff: StaffProfile,
     id: string,
-    grant: { days: number } | { until: string },
+    grant: { days: number } | { months: number } | { until: string },
     reason: string,
     ip?: string,
   ) {
@@ -240,6 +240,7 @@ export class PlatformActionsService {
       amountKobo?: bigint;
       bankReference: string;
       paidAt?: Date;
+      promoCode?: string;
     },
     note: string | undefined,
     ip?: string,
