@@ -25,6 +25,7 @@ import { useRouter } from 'next/navigation';
 import { type FormEvent, use, useRef, useState, useCallback } from 'react';
 import { BankSelect } from '@/components/bank-select';
 import { DeleteDraft } from '@/components/confirm';
+import { milliText } from '@/lib/quantity';
 import { api, apiFile, newIdempotencyKey, saveFile } from '@/lib/api';
 import { bpToPercent, lagosToday, showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
@@ -203,12 +204,15 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
                         ...(inv.location ? { locationId: inv.location.id } : {}),
                         ...(inv.branchId ? { branchId: inv.branchId } : {}),
                         ...(inv.notes ? { notes: inv.notes } : {}),
+                        // the API takes the quantity as a decimal ("2.5"); the invoice holds it in thousandths
                         lines: inv.lines.map((l) => ({
                           description: l.description,
-                          quantityMilli: l.quantityMilli,
+                          quantity: milliText(l.quantityMilli),
                           unitPrice: l.unitPrice,
                           discountBp: l.discountBp,
                           taxRateBp: l.taxRateBp,
+                          ...(l.itemId ? { itemId: l.itemId } : {}),
+                          ...(l.revenueAccountId ? { revenueAccountId: l.revenueAccountId } : {}),
                         })),
                       },
                     });

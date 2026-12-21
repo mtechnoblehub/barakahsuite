@@ -582,3 +582,40 @@ describe('waybill QR scan confirmation', () => {
     });
   });
 });
+
+describe('duplicating an invoice', () => {
+  it('posts an issued invoice’s lines back as a new draft, the way the invoice page’s button does', async () => {
+    const c = await company();
+    const issued = await invoice(c, (await customer(c)).id);
+    const inv = (
+      await http.get(`/accounting/invoices/${issued.id}`).set(bearer(c.token)).expect(200)
+    ).body;
+    // the web app turns the stored thousandths back into a decimal quantity
+    const milliText = (m: string) => {
+      const v = BigInt(m);
+      const f = (v % 1000n).toString().padStart(3, '0').replace(/0+$/, '');
+      return `${v / 1000n}${f ? `.${f}` : ''}`;
+    };
+    const copy = await http
+      .post('/accounting/invoices')
+      .set(bearer(c.token))
+      .send({
+        contactId: inv.contact.id,
+        issueDate: TODAY,
+        notes: inv.notes,
+        lines: inv.lines.map((l: Record<string, any>) => ({
+          description: l.description,
+          quantity: milliText(l.quantityMilli),
+          unitPrice: l.unitPrice,
+          discountBp: l.discountBp,
+          taxRateBp: l.taxRateBp,
+          ...(l.itemId ? { itemId: l.itemId } : {}),
+          ...(l.revenueAccountId ? { revenueAccountId: l.revenueAccountId } : {}),
+        })),
+      })
+      .expect(201);
+    expect(copy.body.status).toBe('draft');
+    expect(copy.body.lines[0]).toMatchObject({ quantityMilli: '2500', unitPrice: '1000000' });
+    expect(copy.body.total).toBe(inv.total);
+  });
+});
