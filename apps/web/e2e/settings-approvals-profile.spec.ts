@@ -334,7 +334,8 @@ test.describe('profile and two-step sign-in', () => {
 
     // turn it off again
     await page.getByRole('button', { name: 'Turn off' }).first().click();
-    await page.getByLabel('Password').fill(PASSWORD);
+    // exact: the Security tab also has the change-password card's Current, New and Confirm fields
+    await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
     await page.getByLabel('6-digit code').fill(totp(secret, Date.now() + 30_000));
     await page.getByRole('button', { name: 'Turn off' }).last().click();
     await expect(page.getByText('Two-step check is off')).toBeVisible();
