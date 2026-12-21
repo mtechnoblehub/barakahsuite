@@ -29,6 +29,7 @@ describe('partner hub messages', () => {
       step: 1,
       pct: 0.8,
       name: 'Aisha',
+      email: 'aisha@example.ng',
       amount: '₦1',
       date: '1 Jan',
       code: 'PRT-1',
