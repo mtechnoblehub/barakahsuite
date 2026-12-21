@@ -90,7 +90,7 @@
     "password": "Kalmar sirri",
     "signIn": "Shiga",
     "newHere": "Sabon shiga Shirin Abokan Hulɗa? <link>Nemi zama abokin hulɗa</link>",
-    "forgot": "Ka manta kalmar sirri? Rubuta zuwa <mail>support@barakahsuite.com</mail>.",
+    "forgot": "Ka manta kalmar sirrinka? <link>Sake saita ta</link>",
     "legal": "© 2026 Barakah Suite"
   },
   "errors": {
@@ -113,7 +113,8 @@
     "PARTNER_HUB_UNAVAILABLE": "Ba a kunna Cibiyar Abokan Hulɗa a wannan sabar ba.",
     "CURRENT_PASSWORD_WRONG": "Kalmar sirrinka ta yanzu ba daidai ba ce.",
     "SAME_PASSWORD": "Zaɓi kalmar sirri da ba ka amfani da ita yanzu.",
-    "NAME_LOCKED": "Ana duba sunanka da katin shaidarka da asusun bankinka. Tuntuɓi tallafi don canza shi."
+    "NAME_LOCKED": "Ana duba sunanka da katin shaidarka da asusun bankinka. Tuntuɓi tallafi don canza shi.",
+    "TOKEN_INVALID": "Wannan hanyar ta ƙare ko an riga an yi amfani da ita. Nemi sabuwa."
   },
   "apply": {
     "title": "Zama abokin hulɗa na Barakah",
@@ -704,5 +705,24 @@
     "passwordChanged": "An canza kalmar sirri",
     "passwordChangedOthers": "An canza kalmar sirri. An fitar da kai daga {count, plural, one {wata na'ura #} other {wasu na'urori #}}",
     "passwordFailed": "Ba a iya canza kalmar sirrinka ba"
+  },
+  "reset": {
+    "forgotTitle": "Ka manta kalmar sirrinka?",
+    "forgotSub": "Shigar da adireshin imel da kake amfani da shi a Partner Hub. Za mu aiko maka da hanyar saita sabuwar kalmar sirri.",
+    "email": "Adireshin imel",
+    "sendLink": "Aiko min da hanyar",
+    "sent": "Idan {email} na da asusun abokin hulɗa, hanyar sake saitawa na kan hanya. Tana aiki sau ɗaya kuma na minti 30. Duba akwatin spam idan ba ta zo ba.",
+    "backToSignIn": "Koma wurin shiga",
+    "resetTitle": "Saita sabuwar kalmar sirri",
+    "resetSub": "Zaɓi sabuwar kalmar sirri don asusunka na Partner Hub. Za a fitar da kai daga kowace na'ura.",
+    "newPassword": "Sabuwar kalmar sirri",
+    "confirmPassword": "Tabbatar da sabuwar kalmar sirri",
+    "passwordHint": "Aƙalla haruffa 10, tare da harafi da lamba.",
+    "mismatch": "Kalmomin sirri biyu ba su yi daidai ba",
+    "setPassword": "Saita sabuwar kalmar sirri",
+    "resetDone": "An canza kalmar sirrinka. Shiga da sabuwar kalmar sirrinka.",
+    "signIn": "Shiga",
+    "noToken": "Wannan hanyar ba ta cika ba. Sake buɗe hanyar daga imel ɗinka, ko nemi sabuwa.",
+    "askAgain": "Nemi sabuwar hanya"
   }
 }

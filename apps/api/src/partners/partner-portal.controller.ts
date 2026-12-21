@@ -14,7 +14,12 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { changePasswordSchema, partnerProfileSchema } from '@barakah/contracts';
+import {
+  changePasswordSchema,
+  emailOnlySchema,
+  partnerProfileSchema,
+  resetPasswordSchema,
+} from '@barakah/contracts';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { Public } from '../common/public.decorator.js';
@@ -202,6 +207,27 @@ export class PartnerPortalController {
       expiresIn: session.expiresIn,
       partner: session.partner,
     };
+  }
+
+  @Post('auth/forgot-password')
+  @Public()
+  @HttpCode(202)
+  @RateLimit(
+    { name: 'partner-forgot', limit: 5, windowSeconds: 3600, by: 'email' },
+    { name: 'partner-forgot', limit: 30, windowSeconds: 3600, by: 'ip' },
+  )
+  async forgotPassword(@Body() body: unknown) {
+    await this.auth.forgotPassword(parse(emailOnlySchema, body).email);
+    return { message: 'If that address has a partner account, a reset link is on its way.' };
+  }
+
+  @Post('auth/reset-password')
+  @Public()
+  @HttpCode(204)
+  @RateLimit({ name: 'partner-reset', limit: 30, windowSeconds: 3600, by: 'ip' })
+  async resetPassword(@Body() body: unknown) {
+    const b = parse(resetPasswordSchema, body);
+    await this.auth.resetPassword(b.token, b.password);
   }
 
   @Post('auth/logout')

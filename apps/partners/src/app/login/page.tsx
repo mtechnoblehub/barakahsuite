@@ -82,10 +82,10 @@ export default function PartnerLoginPage() {
           </p>
           <p className="muted small" style={{ textAlign: 'center', margin: 0 }}>
             {t.rich('forgot', {
-              mail: (c) => (
-                <a className="link" href="mailto:support@barakahsuite.com">
+              link: (c) => (
+                <Link className="link" href="/forgot-password">
                   {c}
-                </a>
+                </Link>
               ),
             })}
           </p>

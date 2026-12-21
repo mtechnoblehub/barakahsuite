@@ -19,6 +19,9 @@ function slugCode(name: string): string {
   return `BRK-${base || 'PART'}-${rand}`;
 }
 
+/** How long a partner's password reset link works. */
+const PARTNER_RESET_MINUTES = 30;
+
 @Injectable()
 export class PartnerAuthService {
   constructor(
@@ -377,7 +380,9 @@ export class PartnerAuthService {
   async login(input: { email: string; password: string }, meta: { ua?: string; ip?: string }) {
     this.ensureDb();
     const email = input.email.trim().toLowerCase();
-    return this.db.tx(async (tx) => {
+    // A wrong password must be counted even though the sign-in fails: the count is saved by letting the transaction
+    // finish, and only then is the failure reported. (Throwing inside it would undo the count, so nothing ever locked.)
+    const out = await this.db.tx(async (tx) => {
       const { rows } = await tx.query<{
         id: string;
         password_hash: string | null;
@@ -414,7 +419,7 @@ export class PartnerAuthService {
             [user.id, attempts, lockedUntil],
           );
         }
-        throw new DomainError('INVALID_CREDENTIALS', 401, 'Invalid email or password.');
+        return { failed: true as const };
       }
       if (user.status === 'suspended' || user.lifecycle_status === 'terminated') {
         throw new DomainError(
@@ -429,8 +434,11 @@ export class PartnerAuthService {
           [user.id],
         );
       }
-      return this.issueSession(tx, user.id, meta);
+      return { session: await this.issueSession(tx, user.id, meta) };
     });
+    if ('failed' in out)
+      throw new DomainError('INVALID_CREDENTIALS', 401, 'Invalid email or password.');
+    return out.session;
   }
 
   async refresh(rawRefresh: string | undefined, meta: { ua?: string; ip?: string }) {
@@ -477,6 +485,113 @@ export class PartnerAuthService {
       }
       await tx.query(`UPDATE partner_sessions SET revoked_at = now() WHERE id = $1`, [sess.id]);
       return this.issueSession(tx, sess.partner_id, meta);
+    });
+  }
+
+  /**
+   * Sends a password reset link. The answer never says whether the address has an account, so the form cannot be
+   * used to find out who is a partner. A new link cancels any earlier one.
+   */
+  async forgotPassword(emailInput: string): Promise<void> {
+    this.ensureDb();
+    const email = emailInput.trim().toLowerCase();
+    const token = randomBytes(32).toString('base64url');
+    const partner = await this.db.tx(async (tx) => {
+      const p = (
+        await tx.query<{
+          id: string;
+          name: string;
+          email: string;
+          status: string;
+          lifecycle_status: string;
+        }>(
+          `SELECT id, name, email, status, lifecycle_status FROM platform_agents WHERE LOWER(email) = $1`,
+          [email],
+        )
+      ).rows[0];
+      if (!p || p.status === 'suspended' || p.lifecycle_status === 'terminated') return null;
+      await tx.query(
+        `UPDATE partner_password_resets SET used_at = now() WHERE partner_id = $1 AND used_at IS NULL`,
+        [p.id],
+      );
+      await tx.query(
+        `INSERT INTO partner_password_resets (partner_id, token_hash, expires_at)
+         VALUES ($1, $2, now() + make_interval(mins => $3))`,
+        [p.id, sha256Hex(token), PARTNER_RESET_MINUTES],
+      );
+      return p;
+    });
+    if (!partner) return;
+    const link = `${this.env.PARTNER_BASE_URL.replace(/\/$/, '')}/reset-password?token=${token}`;
+    try {
+      await this.mail.send({
+        to: partner.email,
+        kind: 'reset_password',
+        token,
+        subject: 'Reset your Barakah Partner Hub password',
+        text: `Hello ${partner.name},\n\nReset your Partner Hub password:\n${link}\n\nThe link works once and expires in ${PARTNER_RESET_MINUTES} minutes. If you did not ask for this, ignore this message: your password stays as it is.`,
+      });
+    } catch (e) {
+      this.log.error({ err: e }, 'could not send partner reset e-mail');
+    }
+  }
+
+  /** Sets a new password from a reset link. Every session is signed out, and the account is unlocked. */
+  async resetPassword(token: string, password: string): Promise<void> {
+    this.ensureDb();
+    const found = await this.db.tx(
+      async (tx) =>
+        (
+          await tx.query<{ id: string; partner_id: string; email: string }>(
+            `SELECT r.id, r.partner_id, a.email
+               FROM partner_password_resets r JOIN platform_agents a ON a.id = r.partner_id
+              WHERE r.token_hash = $1 AND r.used_at IS NULL AND r.expires_at > now()`,
+            [sha256Hex(token)],
+          )
+        ).rows[0],
+    );
+    if (!found)
+      throw new DomainError(
+        'TOKEN_INVALID',
+        400,
+        'This link has expired or was already used. Ask for a new one.',
+      );
+    const issues = checkPasswordPolicy(password, found.email);
+    if (issues.length)
+      throw new DomainError(
+        'WEAK_PASSWORD',
+        422,
+        'Choose a stronger password',
+        issues.map((i) => ({ path: 'password', message: i, code: i })),
+      );
+    const hash = await hashPassword(password);
+    await this.db.tx(async (tx) => {
+      // claimed in the same transaction as the change, so a link raced from two tabs works only once
+      const claimed = await tx.query(
+        `UPDATE partner_password_resets SET used_at = now()
+          WHERE id = $1 AND used_at IS NULL AND expires_at > now() RETURNING id`,
+        [found.id],
+      );
+      if (!claimed.rowCount)
+        throw new DomainError(
+          'TOKEN_INVALID',
+          400,
+          'This link has expired or was already used. Ask for a new one.',
+        );
+      await tx.query(
+        `UPDATE platform_agents
+            SET password_hash = $2, failed_login_attempts = 0, locked_until = NULL, updated_at = now()
+          WHERE id = $1`,
+        [found.partner_id, hash],
+      );
+      await tx.query(
+        `UPDATE partner_password_resets SET used_at = now() WHERE partner_id = $1 AND used_at IS NULL`,
+        [found.partner_id],
+      );
+      await tx.query(
+        `UPDATE partner_sessions SET revoked_at = now() WHERE partner_id = $1 AND revoked_at IS NULL`,
+        [found.partner_id],
+      );
     });
   }
 

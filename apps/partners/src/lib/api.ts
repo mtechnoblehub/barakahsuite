@@ -155,6 +155,7 @@ export async function postPublic<T>(path: string, body: unknown, withCookie = tr
     body: JSON.stringify(body),
   });
   if (!res.ok) throw await fail(res);
+  if (res.status === 204) return undefined as T; // done, nothing to say (e.g. a password reset)
   return (await res.json()) as T;
 }
 

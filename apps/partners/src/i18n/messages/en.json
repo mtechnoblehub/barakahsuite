@@ -90,7 +90,7 @@
     "password": "Password",
     "signIn": "Sign in",
     "newHere": "New to the Partner Programme? <link>Apply to become a partner</link>",
-    "forgot": "Forgotten your password? Write to <mail>support@barakahsuite.com</mail>.",
+    "forgot": "Forgotten your password? <link>Reset it</link>",
     "legal": "© 2026 Barakah Suite"
   },
   "errors": {
@@ -113,7 +113,8 @@
     "PARTNER_HUB_UNAVAILABLE": "Partner Hub is not enabled on this server.",
     "CURRENT_PASSWORD_WRONG": "Your current password is not correct.",
     "SAME_PASSWORD": "Choose a password you are not using now.",
-    "NAME_LOCKED": "Your name is checked against your ID and bank account. Contact support to change it."
+    "NAME_LOCKED": "Your name is checked against your ID and bank account. Contact support to change it.",
+    "TOKEN_INVALID": "This link has expired or was already used. Ask for a new one."
   },
   "apply": {
     "title": "Become a Barakah partner",
@@ -704,5 +705,24 @@
     "passwordChanged": "Password changed",
     "passwordChangedOthers": "Password changed. You were signed out on {count, plural, one {# other device} other {# other devices}}",
     "passwordFailed": "Could not change your password"
+  },
+  "reset": {
+    "forgotTitle": "Forgotten your password?",
+    "forgotSub": "Enter the e-mail address you use for the Partner Hub. We will send you a link to set a new password.",
+    "email": "Email address",
+    "sendLink": "Send me a link",
+    "sent": "If {email} has a partner account, a reset link is on its way. It works once and for 30 minutes. Check your spam folder if it does not arrive.",
+    "backToSignIn": "Back to sign in",
+    "resetTitle": "Set a new password",
+    "resetSub": "Choose a new password for your Partner Hub account. You will be signed out on every device.",
+    "newPassword": "New password",
+    "confirmPassword": "Confirm new password",
+    "passwordHint": "At least 10 characters, with a letter and a number.",
+    "mismatch": "The two passwords do not match",
+    "setPassword": "Set new password",
+    "resetDone": "Your password is changed. Sign in with your new password.",
+    "signIn": "Sign in",
+    "noToken": "This link is not complete. Open the link from your e-mail again, or ask for a new one.",
+    "askAgain": "Ask for a new link"
   }
 }
