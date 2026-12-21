@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Icon } from '@barakah/ui';
+import { getTranslations } from 'next-intl/server';
 import { PageHero } from '@/components/page-hero';
 import { BlogCtaBanner } from '@/components/blog/blog-cta-banner';
 import { BlogNewsletterCard } from '@/components/blog/blog-calculators';
@@ -10,36 +11,40 @@ import { toJsonLd } from '@/lib/json-ld';
 
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = {
-  title: 'Blog & Insights',
-  description:
-    'Practical guides on ethical business finance, MSME bookkeeping, Zakah & Waqf fund accounting, payroll compliance, and growth in Nigeria.',
-  alternates: {
-    canonical: `${SITE_URL}/blog`,
-    types: { 'application/rss+xml': `${SITE_URL}/blog/rss.xml` },
-  },
-  openGraph: {
-    title: 'Barakah Suite Blog & Insights',
-    description:
-      'Practical guides on ethical business finance, MSME bookkeeping, Zakah & Waqf fund accounting, and growth in Nigeria.',
-    url: `${SITE_URL}/blog`,
-    type: 'website',
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getTranslations('blog');
+  return {
+    title: t('metaTitle'),
+    description: t('metaDescription'),
+    alternates: {
+      canonical: `${SITE_URL}/blog`,
+      types: { 'application/rss+xml': `${SITE_URL}/blog/rss.xml` },
+    },
+    openGraph: {
+      title: t('ogTitle'),
+      description: t('metaDescription'),
+      url: `${SITE_URL}/blog`,
+      type: 'website',
+    },
+  };
+}
 
 export default async function BlogIndexPage({
   searchParams,
 }: {
   searchParams: Promise<{ topic?: string; q?: string }>;
 }) {
-  const [{ posts, categories }, sp] = await Promise.all([fetchBlogPosts(), searchParams]);
+  const [{ posts, categories }, sp, t] = await Promise.all([
+    fetchBlogPosts(),
+    searchParams,
+    getTranslations('blog'),
+  ]);
 
   const jsonLd = {
     '@context': 'https://schema.org',
     '@type': 'Blog',
-    name: 'Barakah Suite Blog & Insights',
-    description:
-      'Practical guides on ethical business finance, MSME bookkeeping, Zakah & Waqf fund accounting, and growth in Nigeria.',
+    name: t('ogTitle'),
+    description: t('metaDescription'),
     url: `${SITE_URL}/blog`,
     publisher: {
       '@type': 'Organization',
@@ -59,21 +64,15 @@ export default async function BlogIndexPage({
     <div className="blog-page">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: toJsonLd(jsonLd) }} />
       <PageHero
-        kicker="Barakah Suite Journal"
-        title={
-          <>
-            Insights for ethical businesses <em>&amp; foundations</em>
-          </>
-        }
-        lead="Practical guides, calculators and compliance playbooks for Nigerian MSMEs, accountants and Islamic foundations."
+        kicker={t('kicker')}
+        title={t.rich('heroTitle', { em: (c) => <em>{c}</em> })}
+        lead={t('lead')}
       >
         <div className="blog-hero-meta">
-          <span>
-            {posts.length} {posts.length === 1 ? 'article' : 'articles'}
-          </span>
+          <span>{t('articleCount', { count: posts.length })}</span>
           <a href="/blog/rss.xml" className="blog-hero-link">
             <Icon name="rss" size="sm" />
-            RSS feed
+            {t('rss')}
           </a>
         </div>
       </PageHero>

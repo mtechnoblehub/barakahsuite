@@ -1,6 +1,7 @@
 'use client';
 
 import { Icon, type BlogHeadingRef } from '@barakah/ui';
+import { useLocale, useTranslations } from 'next-intl';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { BlogAvatar } from '@/components/blog/post-card';
 import { formatBlogDate, type PublicBlogComment } from '@/lib/blog';
@@ -87,15 +88,16 @@ function TocList({
 
 /** Sticky outline in the right-hand margin, on wide screens. */
 export function TableOfContents({ headings }: { headings: BlogHeadingRef[] }) {
+  const t = useTranslations('blog.article');
   const active = useActiveHeading(headings);
   if (headings.length < 2) return null;
   return (
-    <nav className="blog-toc" aria-label="On this page">
-      <p className="blog-toc-title">On this page</p>
+    <nav className="blog-toc" aria-label={t('onThisPage')}>
+      <p className="blog-toc-title">{t('onThisPage')}</p>
       <TocList headings={headings} active={active} />
       <a href="#top" className="blog-toc-top">
         <Icon name="arrow-up" size="sm" />
-        Back to top
+        {t('backToTop')}
       </a>
     </nav>
   );
@@ -103,14 +105,15 @@ export function TableOfContents({ headings }: { headings: BlogHeadingRef[] }) {
 
 /** The same outline, folded, at the top of the article on narrow screens. */
 export function MobileTableOfContents({ headings }: { headings: BlogHeadingRef[] }) {
+  const t = useTranslations('blog.article');
   const ref = useRef<HTMLDetailsElement>(null);
   if (headings.length < 2) return null;
   return (
     <details className="blog-toc-mobile" ref={ref}>
       <summary>
         <Icon name="list" size="sm" />
-        On this page
-        <span className="blog-toc-count">{headings.length} sections</span>
+        {t('onThisPage')}
+        <span className="blog-toc-count">{t('sections', { count: headings.length })}</span>
         <Icon name="chevron-down" size="sm" className="blog-toc-chevron" />
       </summary>
       <TocList headings={headings} onPick={() => ref.current?.removeAttribute('open')} />
@@ -118,14 +121,14 @@ export function MobileTableOfContents({ headings }: { headings: BlogHeadingRef[]
   );
 }
 
-function shareTargets(url: string, title: string) {
+function shareTargets(url: string, title: string, emailLabel: string) {
   const u = encodeURIComponent(url);
   const t = encodeURIComponent(title);
   return [
     { label: 'WhatsApp', href: `https://wa.me/?text=${t}%20${u}` },
     { label: 'LinkedIn', href: `https://www.linkedin.com/sharing/share-offsite/?url=${u}` },
     { label: 'X (Twitter)', href: `https://twitter.com/intent/tweet?text=${t}&url=${u}` },
-    { label: 'Email', href: `mailto:?subject=${t}&body=${u}` },
+    { label: emailLabel, href: `mailto:?subject=${t}&body=${u}` },
   ];
 }
 
@@ -152,6 +155,7 @@ export function ArticleActions({
   title: string;
   speechText: string;
 }) {
+  const t = useTranslations('blog.article');
   const [open, setOpen] = useState(false);
   const { copied, copy } = useCopy(url);
   const box = useRef<HTMLDivElement>(null);
@@ -196,11 +200,11 @@ export function ArticleActions({
           onClick={() => void share()}
         >
           <Icon name="share-2" size="sm" />
-          <span>Share</span>
+          <span>{t('share')}</span>
         </button>
         {open && (
           <div className="blog-share-menu" role="menu">
-            {shareTargets(url, title).map((s) => (
+            {shareTargets(url, title, t('email')).map((s) => (
               <a
                 key={s.label}
                 role="menuitem"
@@ -213,7 +217,7 @@ export function ArticleActions({
               </a>
             ))}
             <button type="button" role="menuitem" onClick={copy}>
-              {copied ? 'Link copied' : 'Copy link'}
+              {copied ? t('linkCopied') : t('copyLink')}
             </button>
           </div>
         )}
@@ -222,8 +226,8 @@ export function ArticleActions({
         type="button"
         className="blog-icon-btn blog-icon-btn--square"
         onClick={copy}
-        aria-label={copied ? 'Link copied' : 'Copy link'}
-        title={copied ? 'Link copied' : 'Copy link'}
+        aria-label={copied ? t('linkCopied') : t('copyLink')}
+        title={copied ? t('linkCopied') : t('copyLink')}
       >
         <Icon name={copied ? 'check' : 'link'} size="sm" />
       </button>
@@ -233,6 +237,7 @@ export function ArticleActions({
 
 /** Reads the article aloud with the browser's own speech engine, where there is one. */
 function ListenButton({ text }: { text: string }) {
+  const t = useTranslations('blog.article');
   const [supported, setSupported] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [rate, setRate] = useState(1);
@@ -270,13 +275,13 @@ function ListenButton({ text }: { text: string }) {
         }}
       >
         <Icon name={playing ? 'square' : 'volume-2'} size="sm" />
-        <span>{playing ? 'Stop' : 'Listen'}</span>
+        <span>{playing ? t('stop') : t('listen')}</span>
       </button>
       {playing && (
         <button
           type="button"
           className="blog-icon-btn blog-icon-btn--square"
-          aria-label={`Reading speed ${rate} times. Change speed`}
+          aria-label={t('speed', { rate })}
           onClick={() => {
             const next = rate === 1 ? 1.25 : rate === 1.25 ? 1.5 : 1;
             setRate(next);
@@ -302,6 +307,7 @@ export function ArticleFeedback({
   url: string;
   initialLikes: number;
 }) {
+  const t = useTranslations('blog.article');
   const likeKey = `barakah.blog.liked.${slug}`;
   const [likes, setLikes] = useState(initialLikes);
   const [liked, setLiked] = useState(false);
@@ -342,7 +348,7 @@ export function ArticleFeedback({
   return (
     <div className="blog-feedback">
       <div className="blog-feedback-like">
-        <p>Was this article helpful?</p>
+        <p>{t('helpful')}</p>
         <button
           type="button"
           className={`blog-like${liked ? ' is-liked' : ''}`}
@@ -350,14 +356,14 @@ export function ArticleFeedback({
           aria-pressed={liked}
         >
           <Icon name="heart" size="sm" />
-          {liked ? 'Thanks for the feedback' : 'Yes, it helped'}
+          {liked ? t('thanks') : t('helped')}
           {likes > 0 && <span className="blog-like-count">{likes}</span>}
         </button>
       </div>
       <div className="blog-feedback-share">
-        <p>Share it with someone who needs it</p>
+        <p>{t('passOn')}</p>
         <div className="blog-share-pills">
-          {shareTargets(url, title)
+          {shareTargets(url, title, t('email'))
             .slice(0, 3)
             .map((s) => (
               <a key={s.label} href={s.href} target="_blank" rel="noopener noreferrer">
@@ -366,7 +372,7 @@ export function ArticleFeedback({
             ))}
           <button type="button" onClick={copy}>
             <Icon name={copied ? 'check' : 'link'} size="sm" />
-            {copied ? 'Copied' : 'Copy link'}
+            {copied ? t('copied') : t('copyLink')}
           </button>
         </div>
       </div>
@@ -381,6 +387,8 @@ export function ArticleComments({
   slug: string;
   initialComments: PublicBlogComment[];
 }) {
+  const t = useTranslations('blog.comments');
+  const locale = useLocale();
   const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -405,9 +413,9 @@ export function ArticleComments({
           body: body.trim(),
         }),
       });
-      const json = (await res.json().catch(() => ({}))) as { message?: string; detail?: string };
-      if (!res.ok) throw new Error(json.detail || 'Could not post your comment right now.');
-      setNotice(json.message || 'Thank you. Your comment will appear once it has been reviewed.');
+      // the server's own wording is English, so the reader is answered in their language instead
+      if (!res.ok) throw new Error(t('failed'));
+      setNotice(t('thanks'));
       setName('');
       setEmail('');
       setBody('');
@@ -426,11 +434,11 @@ export function ArticleComments({
       <div className="blog-comments-head">
         <h2 id="comments-heading">
           <Icon name="message-circle" />
-          {count === 0 ? 'Discussion' : `${count} ${count === 1 ? 'comment' : 'comments'}`}
+          {count === 0 ? t('discussion') : t('count', { count })}
         </h2>
         {!formOpen && (
           <button type="button" className="btn btn-secondary" onClick={() => setFormOpen(true)}>
-            Add a comment
+            {t('add')}
           </button>
         )}
       </div>
@@ -450,7 +458,7 @@ export function ArticleComments({
             </div>
           )}
           <label className="blog-field">
-            <span>Comment</span>
+            <span>{t('comment')}</span>
             <textarea
               rows={4}
               value={body}
@@ -458,13 +466,13 @@ export function ArticleComments({
               required
               minLength={3}
               maxLength={1500}
-              placeholder="Share a question or what worked for your business"
+              placeholder={t('placeholder')}
               autoFocus
             />
           </label>
           <div className="blog-field-row">
             <label className="blog-field">
-              <span>Name</span>
+              <span>{t('name')}</span>
               <input
                 type="text"
                 value={name}
@@ -476,9 +484,7 @@ export function ArticleComments({
               />
             </label>
             <label className="blog-field">
-              <span>
-                Email <em>optional, never shown</em>
-              </span>
+              <span>{t.rich('email', { em: (c) => <em>{c}</em> })}</span>
               <input
                 type="email"
                 value={email}
@@ -489,12 +495,12 @@ export function ArticleComments({
             </label>
           </div>
           <div className="blog-form-actions">
-            <p>Comments are reviewed before they appear.</p>
+            <p>{t('reviewed')}</p>
             <button type="button" className="btn btn-ghost" onClick={() => setFormOpen(false)}>
-              Cancel
+              {t('cancel')}
             </button>
             <button type="submit" className="btn btn-accent" disabled={busy}>
-              {busy ? 'Posting…' : 'Post comment'}
+              {busy ? t('posting') : t('post')}
             </button>
           </div>
         </form>
@@ -508,7 +514,7 @@ export function ArticleComments({
               <div>
                 <div className="blog-comment-meta">
                   <strong>{c.authorName}</strong>
-                  <time dateTime={c.createdAt}>{formatBlogDate(c.createdAt, 'short')}</time>
+                  <time dateTime={c.createdAt}>{formatBlogDate(c.createdAt, 'short', locale)}</time>
                 </div>
                 <p>{c.body}</p>
               </div>
@@ -516,8 +522,7 @@ export function ArticleComments({
           ))}
         </ul>
       ) : (
-        !formOpen &&
-        !notice && <p className="blog-comments-empty">No comments yet. Start the conversation.</p>
+        !formOpen && !notice && <p className="blog-comments-empty">{t('empty')}</p>
       )}
     </section>
   );

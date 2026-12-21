@@ -65,7 +65,7 @@ export default async function OpenGraphImage() {
               <span>Build financial credibility.</span>
             </div>
             <div style={{ color: '#414042', fontSize: 23, lineHeight: 1.4 }}>
-              Accounting, stock, staff and zakah for Nigerian small businesses.
+              Accounting, stock, staff and zakah for small businesses.
             </div>
             <div style={{ backgroundColor: '#d4af37', height: 5, marginTop: 4, width: 88 }} />
           </div>

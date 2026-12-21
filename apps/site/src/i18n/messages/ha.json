@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Barakah Suite: gudanar da kasuwancinka, gina amincewa a harkar kuɗi",
-    "description": "Lissafin kuɗi, kaya, ma'aikata da zakka ga ƙananan kasuwancin Najeriya, da bayanan da suka isa a kai wa mai ba da kuɗi.",
+    "description": "Lissafin kuɗi, kaya, ma'aikata da zakka ga ƙananan kasuwanci, da bayanan da suka isa a kai wa mai ba da kuɗi.",
     "skip": "Tsallaka zuwa abin da ke shafin"
   },
   "common": {
@@ -24,7 +24,7 @@
     "contact": "Tuntuɓe mu"
   },
   "footer": {
-    "about": "Injin hada-hadar kuɗi ta gaskiya da tsarin gudanarwa na zamani ga ƙanana da matsakaitan kasuwancin Najeriya. Lissafin kuɗi, kaya, albashi da kuɗin halal a dandali ɗaya amintacce.",
+    "about": "Injin hada-hadar kuɗi ta gaskiya da tsarin gudanarwa na zamani ga ƙanana da matsakaitan kasuwanci. Lissafin kuɗi, kaya, albashi da kuɗin halal a dandali ɗaya amintacce.",
     "product": "Kayan aiki",
     "productLinks": {
       "accounting": "Lissafin kuɗi da takardun kuɗi",
@@ -44,7 +44,7 @@
     "phone": "Waya",
     "office": "Ofis",
     "rights": "© {year} Barakah Suite. Duk haƙƙoƙi sun tabbata.",
-    "builtFor": "An gina shi don ƙanana da matsakaitan kasuwancin Najeriya.",
+    "builtFor": "An gina shi don ƙanana da matsakaitan kasuwanci.",
     "noGuarantee": "Barakah Suite ba ya tabbatar da samun kuɗi."
   },
   "notFound": {
@@ -121,7 +121,7 @@
       "msme": {
         "badge": "Ga ƙananan kasuwanci",
         "title": "Kasuwancin da ke bunƙasa",
-        "text": "Kayan aiki na zamani da aka tsara wa 'yan kasuwar Najeriya, 'yan kwangila da masu ba da sabis.",
+        "text": "Kayan aiki na zamani da aka tsara wa 'yan kasuwa, 'yan kwangila da masu ba da sabis.",
         "points": {
           "a": "Sayarwa cikin sauri (POS) da takardun kuɗi masu tambarinka",
           "b": "Daidaita bayanan banki",
@@ -152,7 +152,7 @@
     "blog": {
       "kicker": "Daga mujallarmu",
       "title": "Jagorori masu amfani don bunƙasa bisa gaskiya",
-      "text": "Ajiyar lissafi, kuɗin halal, Zakka da albashi, an bayyana su don kasuwanci da gidauniyoyi a Najeriya.",
+      "text": "Ajiyar lissafi, kuɗin halal, Zakka da albashi, an bayyana su don kasuwanci da gidauniyoyi.",
       "viewAll": "Duba duk rubuce-rubuce"
     },
     "ctaTitle": "Kana shirye ka kawo wa kasuwancinka damar kuɗi mafi kyau?",
@@ -160,10 +160,10 @@
   },
   "features": {
     "metaTitle": "Abin da yake yi",
-    "metaDescription": "Lissafin kuɗi, kaya, ma'aikata, albashi, abokan ciniki da zakka a tsari ɗaya ga kasuwancin Najeriya.",
+    "metaDescription": "Lissafin kuɗi, kaya, ma'aikata, albashi, abokan ciniki da zakka a tsari ɗaya ga ƙanana da matsakaitan kasuwanci.",
     "kicker": "Komai a wuri ɗaya",
     "title": "Abin da yake yi, <em>daga farko har ƙarshe</em>",
-    "lead": "Lissafin kuɗi, kuɗi da banki, kaya, ma'aikata, abokan ciniki da zakka, a tsari ɗaya da aka gina bisa yadda kasuwancin Najeriya ke aiki.",
+    "lead": "Lissafin kuɗi, kuɗi da banki, kaya, ma'aikata, abokan ciniki da zakka, a tsari ɗaya da aka gina bisa yadda ƙanana da matsakaitan kasuwanci ke aiki.",
     "areas": {
       "accounting": {
         "label": "Lissafin kuɗi",
@@ -486,5 +486,171 @@
     "meta": "Siga {version} · tana aiki daga {date}",
     "earlier": "Wannan sigar da ta gabata ce, an ajiye ta don tarihi. <link>Karanta sharuɗɗan yanzu</link>.",
     "englishOnly": "An wallafa waɗannan sharuɗɗa da Turanci, kuma kalmomin Turancin su ne ke aiki."
+  },
+  "blog": {
+    "metaTitle": "Labarai da Basira",
+    "metaDescription": "Jagorori masu amfani kan harkokin kuɗi na gaskiya, lissafin kuɗi ga ƙanana da matsakaitan kasuwanci, lissafin kuɗin Zakka da Waƙafi, bin dokokin albashi da bunƙasa.",
+    "ogTitle": "Labarai da Basira na Barakah Suite",
+    "kicker": "Mujallar Barakah Suite",
+    "heroTitle": "Basira ga kasuwanci na gaskiya <em>da gidauniyoyi</em>",
+    "lead": "Jagorori, masu ƙididdiga da hanyoyin bin doka ga ƙanana da matsakaitan kasuwanci, akantoci da gidauniyoyin Musulunci.",
+    "articleCount": "{count, plural, one {Labari #} other {Labarai #}}",
+    "rss": "Ciyarwar RSS",
+    "allArticles": "Duk labarai",
+    "emptyTitle": "Labaranmu na farko na kan hanya",
+    "emptyText": "Yi rajista a ƙasa, za mu aiko maka da jagora ta farko da zarar an wallafa ta.",
+    "featured": "Labari na musamman",
+    "topics": "Batutuwa",
+    "all": "Duka",
+    "language": "Harshe",
+    "search": "Nemo labarai",
+    "resultCount": "{count, plural, one {<b>#</b> labari} other {<b>#</b> labarai}}",
+    "inCategory": "a cikin <b>{category}</b>",
+    "matching": "da suka dace da <b>“{query}”</b>",
+    "clearFilters": "Share tacewa",
+    "noMatchTitle": "Babu labarin da ya dace",
+    "noMatchText": "Gwada wata kalma, ko duba dukkan batutuwa.",
+    "showAll": "Nuna duk labarai",
+    "latest": "Sabbin labarai",
+    "loadMore": "Ƙara loda labarai",
+    "showing": "Ana nuna {shown} daga cikin {total}",
+    "minRead": "Karatun minti {count}",
+    "hausa": "Hausa",
+    "category": {
+      "notFound": "Ba a sami batun ba",
+      "metaTitle": "Labarai da jagorori kan {category}",
+      "metaDescription": "Labarai, masu ƙididdiga da matakai-mataki kan {category} ga ƙanana da matsakaitan kasuwanci da gidauniyoyin Musulunci, daga Barakah Suite.",
+      "ogTitle": "{category} — Mujallar Barakah Suite",
+      "ogDescription": "Hanyoyi da kayan aiki kan {category} ga kasuwanci da gidauniyoyi.",
+      "kicker": "Batu",
+      "lead": "Jagorori, jerin abubuwan dubawa da kayan aiki kan {category} ga kasuwanci da gidauniyoyi."
+    },
+    "tag": {
+      "notFound": "Ba a sami alamar ba",
+      "metaTitle": "#{tag} — Mujallar Barakah Suite",
+      "metaDescription": "Duk labaran Barakah Suite masu alamar #{tag}: hanyoyi masu amfani ga kasuwanci da ƙungiyoyi na gaskiya.",
+      "kicker": "Alama",
+      "lead": "Labarai, jagorori da kayan aiki masu alamar {tag}."
+    },
+    "article": {
+      "notFound": "Ba a sami labarin ba",
+      "blog": "Labarai",
+      "updated": "An sabunta {date}",
+      "takeaways": "Muhimman abubuwa",
+      "faq": "Tambayoyin da ake yawan yi",
+      "tags": "Alamomi",
+      "aboutAuthor": "Game da marubuci",
+      "writtenBy": "Wanda ya rubuta",
+      "linkedin": "Haɗu a LinkedIn",
+      "keepReading": "Ci gaba da karatu",
+      "moreIn": "Ƙari a cikin {category}",
+      "onThisPage": "A wannan shafi",
+      "backToTop": "Koma sama",
+      "sections": "{count, plural, one {Sashe #} other {Sassa #}}",
+      "share": "Raba",
+      "email": "Imel",
+      "copyLink": "Kwafi hanyar",
+      "linkCopied": "An kwafi hanyar",
+      "copied": "An kwafa",
+      "listen": "Saurara",
+      "stop": "Tsaya",
+      "speed": "Saurin karatu sau {rate}. Canza sauri",
+      "helpful": "Shin wannan labarin ya taimaka?",
+      "helped": "Eh, ya taimaka",
+      "thanks": "Mun gode da ra'ayinka",
+      "passOn": "Raba shi da wanda yake buƙata"
+    },
+    "comments": {
+      "discussion": "Tattaunawa",
+      "count": "{count, plural, one {Sharhi #} other {Sharhohi #}}",
+      "add": "Ƙara sharhi",
+      "comment": "Sharhi",
+      "placeholder": "Yi tambaya ko faɗi abin da ya yi wa kasuwancinka aiki",
+      "name": "Suna",
+      "email": "Imel <em>ba dole ba, ba za a nuna ba</em>",
+      "reviewed": "Ana duba sharhohi kafin su bayyana.",
+      "cancel": "Soke",
+      "posting": "Ana aikawa…",
+      "post": "Aika sharhi",
+      "empty": "Babu sharhi tukuna. Fara tattaunawar.",
+      "failed": "Ba a iya aika sharhinka yanzu ba.",
+      "thanks": "Mun gode. Sharhinka zai bayyana da zarar an duba shi."
+    },
+    "newsletter": {
+      "title": "Karɓi jagorori a akwatin imel ɗinka",
+      "text": "Imel ɗaya mai amfani a kowane mako kan kuɗin halal, lissafin kuɗi da Zakka ga kasuwanci da gidauniyoyi. Kana iya fita a kowane lokaci.",
+      "emailLabel": "Adireshin imel",
+      "subscribe": "Yi rajista",
+      "subscribing": "Ana rajista…",
+      "done": "Ka yi rajista. Jira jagora ta gaba a akwatin imel ɗinka.",
+      "failed": "Ba a iya yin rajista yanzu ba."
+    },
+    "cta": {
+      "bannerLabel": "Gwada Barakah Suite",
+      "bannerTitle": "Kana shirye ka gina bayanan kasuwanci da masu ba da kuɗi za su amince da su?",
+      "bannerText": "Lissafin kuɗi, banki, kaya, ma'aikata, albashi da kuɗin halal a tsari ɗaya amintacce.",
+      "trial": "Fara gwaji kyauta na kwana 14",
+      "demo": "Nemi nuni",
+      "kicker": "Yi amfani da wannan jagora a aikace",
+      "title": "Gudanar da wannan aiki a Barakah Suite",
+      "text": "Lissafin kuɗi, kaya, albashi, shirin samun kuɗin halal da kuɗin Zakka da Waƙafi a dandali ɗaya na gaskiya.",
+      "trialShort": "Fara gwaji kyauta na kwana 14",
+      "requestDemo": "Nemi nuni na musamman",
+      "business": "Kasuwanci ko gidauniya",
+      "yourName": "Sunanka",
+      "workEmail": "Imel na aiki",
+      "phone": "Waya ko WhatsApp",
+      "help": "Me kake so a taimaka maka da shi? <em>ba dole ba</em>",
+      "needContact": "Ƙara imel ko lambar waya don mu same ka.",
+      "cancel": "Soke",
+      "sending": "Ana aikawa…",
+      "send": "Nemi nuni",
+      "done": "Mun gode. Ƙwararre zai tuntuɓe ka cikin rana ɗaya ta aiki.",
+      "failed": "Ba a iya aika buƙatarka ba."
+    },
+    "calc": {
+      "kicker": "Kayan aiki",
+      "zakah": {
+        "label": "Mai ƙididdigar Zakka",
+        "title": "Mai ƙididdigar Nisabi da Zakkar da za a biya",
+        "standard": "Ma'aunin Nisabi",
+        "silver": "Azurfa (595g)",
+        "gold": "Zinariya (85g)",
+        "cash": "Kuɗi a hannu da banki (₦)",
+        "inventory": "Kayan sayarwa (₦)",
+        "receivables": "Kuɗin da ake bin ka (₦)",
+        "liabilities": "Basussukan da suka zo biya (₦)",
+        "nisab": "Iyakar Nisabi ta yanzu (₦, za a iya canzawa)",
+        "net": "Dukiyar da ake fitar da Zakka a kanta",
+        "status": "Matsayin Nisabi",
+        "above": "Sama da Nisabi (Zakka ta wajaba)",
+        "below": "Ƙasa da Nisabi",
+        "estimate": "Ƙididdigar Zakka (2.5%)",
+        "note": "Ƙididdiga ce ta nuni, da zaton dukiyar ta cika shekara ɗaya ta wata (Hauli). Tabbatar da farashin zinariya da azurfa na yanzu tare da mai ba ka shawara kan Shari'a."
+      },
+      "murabaha": {
+        "label": "Mai ƙididdigar kuɗin Murabaha",
+        "title": "Mai ƙididdigar biyan kuɗin Murabaha",
+        "pill": "Ribar da aka ƙayyade · babu ruwa mai taruwa",
+        "cost": "Kuɗin kaya ko kayan aiki (₦)",
+        "down": "Kuɗin farko da za ka biya ({pct}%)",
+        "markup": "Ribar shekara da aka amince ({pct}%)",
+        "tenor": "Lokacin biya ({count, plural, one {wata #} other {watanni #}})",
+        "financed": "Kuɗin da aka ba da",
+        "markupTotal": "Ribar da aka ƙayyade",
+        "installment": "Kuɗin wata-wata da aka ƙayyade",
+        "note": "Jimillar farashin sayarwa na Murabaha da aka amince: <b>{price}</b> (kuɗin farko {amount} + {count, plural, one {biyan wata-wata # da aka ƙayyade} other {biyan wata-wata # da aka ƙayyade}}). Don nuni kawai; ainihin sharuɗɗa abokin hulɗarka na kuɗi na gaskiya ne zai ƙayyade su."
+      },
+      "payroll": {
+        "label": "Mai ƙididdigar kuɗin albashi",
+        "title": "Mai ƙididdigar albashi da fansho (Najeriya)",
+        "staff": "Yawan ma'aikata",
+        "gross": "Matsakaicin albashin wata na kowane ma'aikaci (₦)",
+        "employerPension": "Fanshon mai ɗaukar aiki na wata (10%)",
+        "net": "Ƙididdigar abin da ma'aikaci zai karɓa kafin PAYE",
+        "budget": "Jimillar kasafin albashi na wata",
+        "note": "Abubuwan da ake cirewa daga ma'aikaci kafin PAYE: fansho (8%) {pension} · NHF (2.5%) {nhf}. Barakah Suite na ƙididdige PAYE, jadawalin fansho da takardun albashi a gare ka."
+      }
+    }
   }
 }

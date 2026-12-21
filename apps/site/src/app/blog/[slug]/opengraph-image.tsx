@@ -20,7 +20,7 @@ export default async function BlogArticleOgImage({
   const category = data?.post.category ?? 'MSME & Ethical Finance';
   const meta = data
     ? `${data.post.authorName} · ${data.post.readingTimeMinutes} min read`
-    : 'Practical guides for Nigerian businesses & foundations';
+    : 'Practical guides for businesses & foundations';
 
   return new ImageResponse(
     (

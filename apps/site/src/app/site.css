@@ -3158,7 +3158,7 @@ body {
   align-items: center;
   gap: var(--s-2) var(--s-5);
   font-size: var(--text-sm);
-  color: rgb(230 239 234 / 80%);
+  color: var(--text-muted);
 }
 .blog-hero-link {
   display: inline-flex;
@@ -3166,14 +3166,26 @@ body {
   gap: 0.4rem;
   padding: 0.4rem 0.85rem;
   border-radius: var(--r-pill);
-  border: 1px solid rgb(255 255 255 / 22%);
-  background: rgb(255 255 255 / 8%);
-  color: #fff;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
   font-weight: 500;
   text-decoration: none;
   transition: background var(--dur-fast) var(--ease);
 }
 .blog-hero-link:hover {
+  background: var(--beige);
+}
+/* the hero is navy in the dark theme: light text and a glassy pill there */
+:root[data-theme='dark'] .blog-hero-meta {
+  color: rgb(230 239 234 / 80%);
+}
+:root[data-theme='dark'] .blog-hero-link {
+  border-color: rgb(255 255 255 / 22%);
+  background: rgb(255 255 255 / 8%);
+  color: #fff;
+}
+:root[data-theme='dark'] .blog-hero-link:hover {
   background: rgb(255 255 255 / 16%);
 }
 .blog-crumbs {

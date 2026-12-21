@@ -1,15 +1,20 @@
 'use client';
 
 import { Icon } from '@barakah/ui';
+import { useLocale, useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { API_URL } from '@/lib/config';
 
-function ngn(amount: number): string {
-  return `₦${Math.round(amount).toLocaleString('en-NG')}`;
+/** Naira in the reader's number style (Arabic shows Arabic-Indic digits, as the rest of the site does). */
+function useNaira() {
+  const locale = useLocale();
+  return (amount: number) => `₦${Math.round(amount).toLocaleString(locale)}`;
 }
 
 /** Interactive Zakah Nisab & Payable Calculator (embeddable via [[calculator:zakah]]). */
 export function ZakahCalculatorWidget() {
+  const t = useTranslations('blog.calc');
+  const ngn = useNaira();
   const [cash, setCash] = useState(2_500_000);
   const [inventory, setInventory] = useState(4_000_000);
   const [receivables, setReceivables] = useState(1_200_000);
@@ -28,33 +33,33 @@ export function ZakahCalculatorWidget() {
   const zakahDue = aboveNisab ? netWealth * 0.025 : 0;
 
   return (
-    <section className="blog-calc" aria-label="Interactive Zakah Calculator">
+    <section className="blog-calc" aria-label={t('zakah.label')}>
       <div className="blog-calc-head">
         <div>
-          <span className="blog-calc-kicker">Interactive Tool</span>
-          <h3>Zakah Nisab &amp; Payable Calculator</h3>
+          <span className="blog-calc-kicker">{t('kicker')}</span>
+          <h3>{t('zakah.title')}</h3>
         </div>
-        <div className="blog-calc-toggle" role="group" aria-label="Nisab standard">
+        <div className="blog-calc-toggle" role="group" aria-label={t('zakah.standard')}>
           <button
             type="button"
             className={standard === 'silver' ? 'is-active' : ''}
             onClick={() => switchStandard('silver')}
           >
-            Silver (595g)
+            {t('zakah.silver')}
           </button>
           <button
             type="button"
             className={standard === 'gold' ? 'is-active' : ''}
             onClick={() => switchStandard('gold')}
           >
-            Gold (85g)
+            {t('zakah.gold')}
           </button>
         </div>
       </div>
 
       <div className="blog-calc-grid">
         <label>
-          <span>Cash &amp; bank balances (₦)</span>
+          <span>{t('zakah.cash')}</span>
           <input
             type="number"
             min={0}
@@ -64,7 +69,7 @@ export function ZakahCalculatorWidget() {
           />
         </label>
         <label>
-          <span>Trade inventory / goods for sale (₦)</span>
+          <span>{t('zakah.inventory')}</span>
           <input
             type="number"
             min={0}
@@ -74,7 +79,7 @@ export function ZakahCalculatorWidget() {
           />
         </label>
         <label>
-          <span>Money owed to you (receivables, ₦)</span>
+          <span>{t('zakah.receivables')}</span>
           <input
             type="number"
             min={0}
@@ -84,7 +89,7 @@ export function ZakahCalculatorWidget() {
           />
         </label>
         <label>
-          <span>Immediate liabilities due (₦)</span>
+          <span>{t('zakah.liabilities')}</span>
           <input
             type="number"
             min={0}
@@ -94,7 +99,7 @@ export function ZakahCalculatorWidget() {
           />
         </label>
         <label>
-          <span>Current Nisab threshold (₦, editable)</span>
+          <span>{t('zakah.nisab')}</span>
           <input
             type="number"
             min={0}
@@ -107,30 +112,29 @@ export function ZakahCalculatorWidget() {
 
       <div className="blog-calc-results">
         <div>
-          <span className="blog-calc-res-label">Net Zakatable Wealth</span>
+          <span className="blog-calc-res-label">{t('zakah.net')}</span>
           <strong>{ngn(netWealth)}</strong>
         </div>
         <div>
-          <span className="blog-calc-res-label">Nisab Status</span>
+          <span className="blog-calc-res-label">{t('zakah.status')}</span>
           <strong className={aboveNisab ? 'is-ok' : 'is-muted'}>
-            {aboveNisab ? 'Above Nisab (Zakah due)' : 'Below Nisab'}
+            {aboveNisab ? t('zakah.above') : t('zakah.below')}
           </strong>
         </div>
         <div className="blog-calc-highlight">
-          <span className="blog-calc-res-label">Estimated Zakah (2.5%)</span>
+          <span className="blog-calc-res-label">{t('zakah.estimate')}</span>
           <strong>{ngn(zakahDue)}</strong>
         </div>
       </div>
-      <p className="blog-calc-note">
-        Indicative calculation assuming wealth has been held for one lunar year (Hawl). Confirm
-        current local gold/silver prices with your Shariah adviser.
-      </p>
+      <p className="blog-calc-note">{t('zakah.note')}</p>
     </section>
   );
 }
 
 /** Interactive Murabahah Cost-Plus Financing Estimator ([[calculator:murabaha]]). */
 export function MurabahaCalculatorWidget() {
+  const t = useTranslations('blog.calc');
+  const ngn = useNaira();
   const [assetCost, setAssetCost] = useState(5_000_000);
   const [downPct, setDownPct] = useState(20);
   const [markupPct, setMarkupPct] = useState(14);
@@ -143,18 +147,18 @@ export function MurabahaCalculatorWidget() {
   const monthlyInstallment = months > 0 ? totalRepayment / months : 0;
 
   return (
-    <section className="blog-calc" aria-label="Interactive Murabahah Financing Calculator">
+    <section className="blog-calc" aria-label={t('murabaha.label')}>
       <div className="blog-calc-head">
         <div>
-          <span className="blog-calc-kicker">Interactive Tool</span>
-          <h3>Murabahah Financing Repayment Estimator</h3>
+          <span className="blog-calc-kicker">{t('kicker')}</span>
+          <h3>{t('murabaha.title')}</h3>
         </div>
-        <span className="blog-calc-pill">Fixed Markup · 0% Compounding Interest</span>
+        <span className="blog-calc-pill">{t('murabaha.pill')}</span>
       </div>
 
       <div className="blog-calc-grid">
         <label>
-          <span>Asset or inventory cost (₦)</span>
+          <span>{t('murabaha.cost')}</span>
           <input
             type="number"
             min={100000}
@@ -164,7 +168,7 @@ export function MurabahaCalculatorWidget() {
           />
         </label>
         <label>
-          <span>Equity contribution / down payment ({downPct}%)</span>
+          <span>{t('murabaha.down', { pct: downPct })}</span>
           <input
             type="range"
             min={0}
@@ -175,7 +179,7 @@ export function MurabahaCalculatorWidget() {
           />
         </label>
         <label>
-          <span>Agreed annual markup ({markupPct}%)</span>
+          <span>{t('murabaha.markup', { pct: markupPct })}</span>
           <input
             type="range"
             min={5}
@@ -186,7 +190,7 @@ export function MurabahaCalculatorWidget() {
           />
         </label>
         <label>
-          <span>Repayment tenor ({months} months)</span>
+          <span>{t('murabaha.tenor', { count: months })}</span>
           <input
             type="range"
             min={3}
@@ -200,22 +204,25 @@ export function MurabahaCalculatorWidget() {
 
       <div className="blog-calc-results">
         <div>
-          <span className="blog-calc-res-label">Financed Amount</span>
+          <span className="blog-calc-res-label">{t('murabaha.financed')}</span>
           <strong>{ngn(financedPrincipal)}</strong>
         </div>
         <div>
-          <span className="blog-calc-res-label">Agreed Fixed Markup</span>
+          <span className="blog-calc-res-label">{t('murabaha.markupTotal')}</span>
           <strong>{ngn(totalMarkup)}</strong>
         </div>
         <div className="blog-calc-highlight">
-          <span className="blog-calc-res-label">Fixed Monthly Installment</span>
+          <span className="blog-calc-res-label">{t('murabaha.installment')}</span>
           <strong>{ngn(monthlyInstallment)}</strong>
         </div>
       </div>
       <p className="blog-calc-note">
-        Total agreed Murabahah sale price: <strong>{ngn(totalRepayment + downPayment)}</strong>{' '}
-        (down payment {ngn(downPayment)} + {months} fixed monthly payments). For illustration only;
-        actual terms are set by your ethical financing partner.
+        {t.rich('murabaha.note', {
+          price: ngn(totalRepayment + downPayment),
+          amount: ngn(downPayment),
+          count: months,
+          b: (c) => <strong>{c}</strong>,
+        })}
       </p>
     </section>
   );
@@ -223,6 +230,8 @@ export function MurabahaCalculatorWidget() {
 
 /** Interactive Nigerian MSME Payroll Cost Estimator ([[calculator:payroll]]). */
 export function PayrollCalculatorWidget() {
+  const t = useTranslations('blog.calc');
+  const ngn = useNaira();
   const [staffCount, setStaffCount] = useState(8);
   const [avgGross, setAvgGross] = useState(180_000);
 
@@ -234,18 +243,18 @@ export function PayrollCalculatorWidget() {
   const estTakeHomePerStaff = Math.max(0, avgGross - avgGross * 0.08 - avgGross * 0.025);
 
   return (
-    <section className="blog-calc" aria-label="Interactive MSME Payroll Cost Estimator">
+    <section className="blog-calc" aria-label={t('payroll.label')}>
       <div className="blog-calc-head">
         <div>
-          <span className="blog-calc-kicker">Interactive Tool</span>
-          <h3>Nigerian MSME Payroll &amp; Pension Estimator</h3>
+          <span className="blog-calc-kicker">{t('kicker')}</span>
+          <h3>{t('payroll.title')}</h3>
         </div>
         <span className="blog-calc-pill">PENCOM 10% / 8% + NHF 2.5%</span>
       </div>
 
       <div className="blog-calc-grid">
         <label>
-          <span>Number of employees</span>
+          <span>{t('payroll.staff')}</span>
           <input
             type="number"
             min={1}
@@ -255,7 +264,7 @@ export function PayrollCalculatorWidget() {
           />
         </label>
         <label>
-          <span>Average monthly gross salary per staff (₦)</span>
+          <span>{t('payroll.gross')}</span>
           <input
             type="number"
             min={30000}
@@ -268,21 +277,20 @@ export function PayrollCalculatorWidget() {
 
       <div className="blog-calc-results">
         <div>
-          <span className="blog-calc-res-label">Monthly Employer Pension (10%)</span>
+          <span className="blog-calc-res-label">{t('payroll.employerPension')}</span>
           <strong>{ngn(employerPension)}</strong>
         </div>
         <div>
-          <span className="blog-calc-res-label">Est. Pre-PAYE Net / Staff</span>
+          <span className="blog-calc-res-label">{t('payroll.net')}</span>
           <strong>{ngn(estTakeHomePerStaff)}</strong>
         </div>
         <div className="blog-calc-highlight">
-          <span className="blog-calc-res-label">Total Monthly Payroll Budget</span>
+          <span className="blog-calc-res-label">{t('payroll.budget')}</span>
           <strong>{ngn(totalEmployerCost)}</strong>
         </div>
       </div>
       <p className="blog-calc-note">
-        Employee deductions before PAYE: Pension (8%) {ngn(employeePension)} · NHF (2.5%) {ngn(nhf)}
-        . Barakah Suite automates PAYE, pension schedules, and payslips in one click.
+        {t('payroll.note', { pension: ngn(employeePension), nhf: ngn(nhf) })}
       </p>
     </section>
   );
@@ -296,6 +304,7 @@ export function BlogNewsletterCard({
   sourceSlug?: string;
   locale?: 'en' | 'ha';
 }) {
+  const t = useTranslations('blog.newsletter');
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
@@ -312,9 +321,9 @@ export function BlogNewsletterCard({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), locale, sourceSlug }),
       });
-      const json = (await res.json().catch(() => ({}))) as { message?: string };
-      if (!res.ok) throw new Error(json.message || 'Could not subscribe right now.');
-      setDone(json.message || 'You are subscribed. Look out for the next guide in your inbox.');
+      // answered in the reader's language rather than with the server's English wording
+      if (!res.ok) throw new Error(t('failed'));
+      setDone(t('done'));
       setEmail('');
     } catch (ex) {
       setErr((ex as Error).message);
@@ -329,11 +338,8 @@ export function BlogNewsletterCard({
         <Icon name="mail" />
       </span>
       <div className="blog-newsletter-copy">
-        <h2 id="newsletter-heading">Get the guides in your inbox</h2>
-        <p>
-          One practical email a week on halal finance, bookkeeping and Zakah for Nigerian businesses
-          and foundations. Unsubscribe any time.
-        </p>
+        <h2 id="newsletter-heading">{t('title')}</h2>
+        <p>{t('text')}</p>
       </div>
       {done ? (
         <div className="blog-notice blog-notice--ok" role="status">
@@ -343,7 +349,7 @@ export function BlogNewsletterCard({
       ) : (
         <form onSubmit={(e) => void onSubmit(e)} className="blog-newsletter-form">
           <label className="visually-hidden" htmlFor={`nl-${sourceSlug ?? 'index'}`}>
-            Email address
+            {t('emailLabel')}
           </label>
           <input
             id={`nl-${sourceSlug ?? 'index'}`}
@@ -355,7 +361,7 @@ export function BlogNewsletterCard({
             onChange={(e) => setEmail(e.target.value)}
           />
           <button type="submit" className="btn btn-accent" disabled={busy}>
-            {busy ? 'Subscribing…' : 'Subscribe'}
+            {busy ? t('subscribing') : t('subscribe')}
           </button>
           {err && (
             <div className="blog-notice blog-notice--err" role="alert">
@@ -381,6 +387,7 @@ export function BlogCtaCard({
   category: string;
   trialHref: string;
 }) {
+  const t = useTranslations('blog.cta');
   const [open, setOpen] = useState(false);
   const [businessName, setBusinessName] = useState('');
   const [contactName, setContactName] = useState('');
@@ -395,7 +402,7 @@ export function BlogCtaCard({
     e.preventDefault();
     if (!businessName.trim() || !contactName.trim()) return;
     if (!contactEmail.trim() && !contactPhone.trim()) {
-      setErr('Add an email or a phone number so we can reach you.');
+      setErr(t('needContact'));
       return;
     }
     setBusy(true);
@@ -413,9 +420,8 @@ export function BlogCtaCard({
           painPoint: painPoint.trim() || undefined,
         }),
       });
-      const json = (await res.json().catch(() => ({}))) as { message?: string };
-      if (!res.ok) throw new Error(json.message || 'Could not send your request.');
-      setDone(json.message || 'Thank you. A specialist will be in touch within one working day.');
+      if (!res.ok) throw new Error(t('failed'));
+      setDone(t('done'));
     } catch (ex) {
       setErr((ex as Error).message);
     } finally {
@@ -426,12 +432,9 @@ export function BlogCtaCard({
   return (
     <section className="blog-cta-card" aria-labelledby="cta-card-heading">
       <div className="blog-cta-card-head">
-        <span className="blog-kicker">Put this guide into practice</span>
-        <h2 id="cta-card-heading">Run this workflow in Barakah Suite</h2>
-        <p>
-          Accounting, inventory, payroll, halal finance readiness and Zakah &amp; Waqf funds in one
-          ethical platform.
-        </p>
+        <span className="blog-kicker">{t('kicker')}</span>
+        <h2 id="cta-card-heading">{t('title')}</h2>
+        <p>{t('text')}</p>
       </div>
       {done ? (
         <div className="blog-notice blog-notice--ok" role="status">
@@ -441,18 +444,18 @@ export function BlogCtaCard({
       ) : !open ? (
         <div className="blog-cta-card-actions">
           <TrackedCtaLink slug={slug} href={trialHref} className="btn btn-accent">
-            Start 14-day free trial
+            {t('trialShort')}
             <Icon name="arrow-right" size="sm" />
           </TrackedCtaLink>
           <button type="button" className="btn btn-light" onClick={() => setOpen(true)}>
-            Request a tailored demo
+            {t('requestDemo')}
           </button>
         </div>
       ) : (
         <form onSubmit={(e) => void onSubmit(e)} className="blog-lead-form">
           <div className="blog-field-row">
             <label className="blog-field">
-              <span>Business or foundation</span>
+              <span>{t('business')}</span>
               <input
                 type="text"
                 required
@@ -463,7 +466,7 @@ export function BlogCtaCard({
               />
             </label>
             <label className="blog-field">
-              <span>Your name</span>
+              <span>{t('yourName')}</span>
               <input
                 type="text"
                 required
@@ -473,7 +476,7 @@ export function BlogCtaCard({
               />
             </label>
             <label className="blog-field">
-              <span>Work email</span>
+              <span>{t('workEmail')}</span>
               <input
                 type="email"
                 autoComplete="email"
@@ -482,7 +485,7 @@ export function BlogCtaCard({
               />
             </label>
             <label className="blog-field">
-              <span>Phone or WhatsApp</span>
+              <span>{t('phone')}</span>
               <input
                 type="tel"
                 autoComplete="tel"
@@ -492,9 +495,7 @@ export function BlogCtaCard({
             </label>
           </div>
           <label className="blog-field">
-            <span>
-              What would you like help with? <em>optional</em>
-            </span>
+            <span>{t.rich('help', { em: (c) => <em>{c}</em> })}</span>
             <input type="text" value={painPoint} onChange={(e) => setPainPoint(e.target.value)} />
           </label>
           {err && (
@@ -504,10 +505,10 @@ export function BlogCtaCard({
           )}
           <div className="blog-form-actions">
             <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>
-              Cancel
+              {t('cancel')}
             </button>
             <button type="submit" className="btn btn-accent" disabled={busy}>
-              {busy ? 'Sending…' : 'Request demo'}
+              {busy ? t('sending') : t('send')}
             </button>
           </div>
         </form>

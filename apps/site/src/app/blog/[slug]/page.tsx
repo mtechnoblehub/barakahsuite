@@ -1,5 +1,6 @@
 import { blogOutline, BlogProse, Icon, type BlogProseRender, parseBlogMarkdown } from '@barakah/ui';
 import type { Metadata } from 'next';
+import { getLocale, getTranslations } from 'next-intl/server';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import {
@@ -38,7 +39,8 @@ export async function generateMetadata({
   const { slug } = await params;
   const data = await fetchBlogPost(slug);
   if (!data) {
-    return { title: 'Article not found', robots: { index: false, follow: false } };
+    const t = await getTranslations('blog.article');
+    return { title: t('notFound'), robots: { index: false, follow: false } };
   }
   const { post } = data;
   const title = post.seoTitle || post.title;
@@ -114,6 +116,7 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
   if (!data) notFound();
 
   const { post, comments, related } = data;
+  const [t, locale] = await Promise.all([getTranslations('blog'), getLocale()]);
   const blocks = parseBlogMarkdown(post.contentMd);
   const headings = blogOutline(blocks);
   const articleUrl = post.canonicalUrl || `${SITE_URL}/blog/${post.slug}`;
@@ -154,7 +157,7 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
     '@type': 'BreadcrumbList',
     itemListElement: [
       { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
-      { '@type': 'ListItem', position: 2, name: 'Blog', item: `${SITE_URL}/blog` },
+      { '@type': 'ListItem', position: 2, name: t('article.blog'), item: `${SITE_URL}/blog` },
       {
         '@type': 'ListItem',
         position: 3,
@@ -202,8 +205,8 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
 
       <article className="blog-article" lang={post.locale === 'ha' ? 'ha' : undefined}>
         <header className="blog-article-header">
-          <nav className="blog-crumbs" aria-label="Breadcrumb">
-            <Link href="/blog">Blog</Link>
+          <nav className="blog-crumbs" aria-label={t('article.blog')}>
+            <Link href="/blog">{t('article.blog')}</Link>
             <Icon name="chevron-right" size="sm" />
             <Link href={`/blog/category/${categorySlug}`}>{post.category}</Link>
           </nav>
@@ -217,15 +220,15 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
               <div>
                 <strong>{post.authorName}</strong>
                 <div className="blog-byline-meta">
-                  <time dateTime={published}>{formatBlogDate(published)}</time>
+                  <time dateTime={published}>{formatBlogDate(published, 'long', locale)}</time>
                   <span aria-hidden="true">·</span>
-                  <span>{post.readingTimeMinutes} min read</span>
+                  <span>{t('minRead', { count: post.readingTimeMinutes })}</span>
                   {edited && (
                     <>
                       <span aria-hidden="true">·</span>
-                      <span>
-                        Updated <time dateTime={edited}>{formatBlogDate(edited, 'short')}</time>
-                      </span>
+                      <time dateTime={edited}>
+                        {t('article.updated', { date: formatBlogDate(edited, 'short', locale) })}
+                      </time>
                     </>
                   )}
                 </div>
@@ -265,7 +268,7 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
               <aside className="blog-takeaways" aria-labelledby="takeaways-heading">
                 <h2 id="takeaways-heading">
                   <Icon name="sparkles" size="sm" />
-                  Key takeaways
+                  {t('article.takeaways')}
                 </h2>
                 <ul>
                   {post.keyTakeaways.map((point, idx) => (
@@ -282,7 +285,7 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
 
             {post.faqs.length > 0 && (
               <section className="blog-faq" aria-labelledby="faq-heading">
-                <h2 id="faq-heading">Frequently asked questions</h2>
+                <h2 id="faq-heading">{t('article.faq')}</h2>
                 {post.faqs.map((faq, idx) => (
                   <details key={idx} className="blog-faq-item">
                     <summary>
@@ -296,7 +299,7 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
             )}
 
             {post.tags.length > 0 && (
-              <ul className="blog-tag-list" aria-label="Tags">
+              <ul className="blog-tag-list" aria-label={t('article.tags')}>
                 {post.tags.map((t) => (
                   <li key={t}>
                     <Link href={`/blog/tag/${slugifyBlogTerm(t)}`}>{t}</Link>
@@ -312,16 +315,16 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
               initialLikes={post.likesCount}
             />
 
-            <aside className="blog-author" aria-label="About the author">
+            <aside className="blog-author" aria-label={t('article.aboutAuthor')}>
               <BlogAvatar name={post.authorName} url={post.authorAvatarUrl} size="lg" />
               <div>
-                <span className="blog-kicker">Written by</span>
+                <span className="blog-kicker">{t('article.writtenBy')}</span>
                 <h2>{post.authorName}</h2>
                 {post.authorRole && <p className="blog-author-role">{post.authorRole}</p>}
                 {post.authorBio && <p>{post.authorBio}</p>}
                 {post.authorLinkedinUrl && (
                   <a href={post.authorLinkedinUrl} target="_blank" rel="noopener noreferrer">
-                    Connect on LinkedIn
+                    {t('article.linkedin')}
                     <Icon name="arrow-up-right" size="sm" />
                   </a>
                 )}
@@ -343,9 +346,9 @@ export default async function BlogArticlePage({ params }: { params: Promise<{ sl
         <section className="blog-related" aria-labelledby="related-heading">
           <div className="wrap">
             <div className="blog-section-head">
-              <h2 id="related-heading">Keep reading</h2>
+              <h2 id="related-heading">{t('article.keepReading')}</h2>
               <Link href={`/blog/category/${categorySlug}`} className="blog-text-link">
-                More in {post.category}
+                {t('article.moreIn', { category: post.category })}
                 <Icon name="arrow-right" size="sm" />
               </Link>
             </div>

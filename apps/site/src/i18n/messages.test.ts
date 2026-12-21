@@ -35,6 +35,16 @@ describe('site messages', () => {
       base: '/v1',
       version: 'v1',
       date: '1 Jan',
+      category: 'Ethical Finance',
+      query: 'zakah',
+      shown: 9,
+      total: 12,
+      tag: 'payroll',
+      rate: 1.25,
+      pct: 20,
+      price: '₦5,000,000',
+      pension: '₦115,200',
+      nhf: '₦36,000',
     };
     const tags = Object.fromEntries(
       ['em', 'b', 'code', 'link', 'mail', 'small'].map((n) => [n, (c: unknown) => c]),

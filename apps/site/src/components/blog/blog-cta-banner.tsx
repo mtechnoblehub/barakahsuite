@@ -1,20 +1,22 @@
 import { buttonClass } from '@barakah/ui';
+import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { AppLink } from '@/components/app-link';
 
 export function BlogCtaBanner() {
+  const t = useTranslations('blog.cta');
   return (
-    <section className="blog-cta-banner" aria-label="Try Barakah Suite">
+    <section className="blog-cta-banner" aria-label={t('bannerLabel')}>
       <div>
-        <h2>Ready to build finance-ready business records?</h2>
-        <p>Accounting, banking, inventory, HR, payroll and halal finance in one trusted system.</p>
+        <h2>{t('bannerTitle')}</h2>
+        <p>{t('bannerText')}</p>
       </div>
       <div className="blog-cta-banner-actions">
         <AppLink className={buttonClass('accent')} path="/signup">
-          Start your 14-day free trial
+          {t('trial')}
         </AppLink>
         <Link className={buttonClass('light')} href="/contact">
-          Book a demo
+          {t('demo')}
         </Link>
       </div>
     </section>

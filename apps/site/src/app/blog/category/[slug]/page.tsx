@@ -1,5 +1,6 @@
 import { Icon } from '@barakah/ui';
 import type { Metadata } from 'next';
+import { getTranslations } from 'next-intl/server';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { BlogNewsletterCard } from '@/components/blog/blog-calculators';
@@ -19,18 +20,19 @@ export async function generateMetadata({
   const { slug } = await params;
   const data = await fetchBlogPosts({ categorySlug: slug });
   const name = data.resolvedCategory;
+  const t = await getTranslations('blog.category');
   if (!name) {
-    return { title: 'Category not found', robots: { index: false, follow: false } };
+    return { title: t('notFound'), robots: { index: false, follow: false } };
   }
   const canonical = `${SITE_URL}/blog/category/${slug}`;
   return {
-    title: `${name} Articles & Guides`,
-    description: `Explore practical ${name} articles, calculators, and step-by-step playbooks for Nigerian MSMEs and Islamic foundations from Barakah Suite.`,
+    title: t('metaTitle', { category: name }),
+    description: t('metaDescription', { category: name }),
     alternates: { canonical },
     openGraph: {
       type: 'website',
-      title: `${name} — Barakah Suite Journal`,
-      description: `Practical ${name} playbooks and tools for Nigerian businesses and foundations.`,
+      title: t('ogTitle', { category: name }),
+      description: t('ogDescription', { category: name }),
       url: canonical,
     },
   };
@@ -40,6 +42,7 @@ export default async function BlogCategoryPage({ params }: { params: Promise<{ s
   const { slug } = await params;
   const data = await fetchBlogPosts({ categorySlug: slug });
   if (!data.resolvedCategory) notFound();
+  const t = await getTranslations('blog');
 
   const categoryName = data.resolvedCategory;
   const breadcrumbLd = {
@@ -47,7 +50,7 @@ export default async function BlogCategoryPage({ params }: { params: Promise<{ s
     '@type': 'BreadcrumbList',
     itemListElement: [
       { '@type': 'ListItem', position: 1, name: 'Home', item: SITE_URL },
-      { '@type': 'ListItem', position: 2, name: 'Blog', item: `${SITE_URL}/blog` },
+      { '@type': 'ListItem', position: 2, name: t('article.blog'), item: `${SITE_URL}/blog` },
       {
         '@type': 'ListItem',
         position: 3,
@@ -64,26 +67,24 @@ export default async function BlogCategoryPage({ params }: { params: Promise<{ s
         dangerouslySetInnerHTML={{ __html: toJsonLd(breadcrumbLd) }}
       />
       <PageHero
-        kicker="Topic"
+        kicker={t('category.kicker')}
         title={categoryName}
-        lead={`Guides, checklists and interactive tools on ${categoryName.toLowerCase()} for Nigerian MSMEs and foundations.`}
+        lead={t('category.lead', { category: categoryName })}
       >
         <div className="blog-hero-meta">
           <Link href="/blog" className="blog-hero-link">
             <Icon name="arrow-left" size="sm" />
-            All articles
+            {t('allArticles')}
           </Link>
-          <span>
-            {data.posts.length} {data.posts.length === 1 ? 'article' : 'articles'}
-          </span>
+          <span>{t('articleCount', { count: data.posts.length })}</span>
         </div>
       </PageHero>
 
       <div className="blog-filterbar">
         <div className="wrap blog-filterbar-inner">
-          <nav className="blog-topics" aria-label="Topics">
+          <nav className="blog-topics" aria-label={t('topics')}>
             <Link href="/blog" className="blog-topic">
-              All
+              {t('all')}
             </Link>
             {data.categories.map((c) => (
               <Link

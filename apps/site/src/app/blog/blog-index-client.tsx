@@ -1,6 +1,7 @@
 'use client';
 
 import { Icon } from '@barakah/ui';
+import { useTranslations } from 'next-intl';
 import { useEffect, useMemo, useState } from 'react';
 import { BlogPostCard } from '@/components/blog/post-card';
 import type { PublicBlogPost } from '@/lib/blog';
@@ -20,6 +21,7 @@ export function BlogIndexClient({
   initialTopic?: string;
   initialQuery?: string;
 }) {
+  const t = useTranslations('blog');
   const [topic, setTopic] = useState(
     categories.some((c) => c.slug === initialTopic) ? initialTopic : '',
   );
@@ -76,8 +78,8 @@ export function BlogIndexClient({
         <span className="blog-empty-icon">
           <Icon name="book-open-text" />
         </span>
-        <h2>Our first articles are on the way</h2>
-        <p>Subscribe below and we will send you the first guide as soon as it is published.</p>
+        <h2>{t('emptyTitle')}</h2>
+        <p>{t('emptyText')}</p>
       </div>
     );
   }
@@ -85,21 +87,21 @@ export function BlogIndexClient({
   return (
     <>
       {featured && (
-        <section className="wrap blog-featured-wrap" aria-label="Featured article">
+        <section className="wrap blog-featured-wrap" aria-label={t('featured')}>
           <BlogPostCard post={featured} variant="featured" headingLevel={2} eager />
         </section>
       )}
 
       <div className="blog-filterbar">
         <div className="wrap blog-filterbar-inner">
-          <nav className="blog-topics" aria-label="Topics">
+          <nav className="blog-topics" aria-label={t('topics')}>
             <button
               type="button"
               className="blog-topic"
               aria-pressed={!topic}
               onClick={() => setTopic('')}
             >
-              All
+              {t('all')}
             </button>
             {categories.map((c) => (
               <button
@@ -115,10 +117,10 @@ export function BlogIndexClient({
           </nav>
           <div className="blog-filterbar-tools">
             {hasHausa && (
-              <div className="blog-segmented" role="group" aria-label="Language">
+              <div className="blog-segmented" role="group" aria-label={t('language')}>
                 {(
                   [
-                    ['all', 'All'],
+                    ['all', t('all')],
                     ['en', 'EN'],
                     ['ha', 'HA'],
                   ] as const
@@ -140,8 +142,8 @@ export function BlogIndexClient({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search articles"
-                aria-label="Search articles"
+                placeholder={t('search')}
+                aria-label={t('search')}
               />
             </label>
           </div>
@@ -152,22 +154,25 @@ export function BlogIndexClient({
         {filtering && (
           <div className="blog-list-head">
             <p>
-              <strong>{filtered.length}</strong> {filtered.length === 1 ? 'article' : 'articles'}
+              {t.rich('resultCount', {
+                count: filtered.length,
+                b: (c) => <strong>{c}</strong>,
+              })}
               {activeCategory && (
                 <>
                   {' '}
-                  in <strong>{activeCategory}</strong>
+                  {t.rich('inCategory', {
+                    category: activeCategory,
+                    b: (c) => <strong>{c}</strong>,
+                  })}
                 </>
               )}
               {q && (
-                <>
-                  {' '}
-                  matching <strong>“{query.trim()}”</strong>
-                </>
+                <> {t.rich('matching', { query: query.trim(), b: (c) => <strong>{c}</strong> })}</>
               )}
             </p>
             <button type="button" className="blog-text-btn" onClick={reset}>
-              Clear filters
+              {t('clearFilters')}
             </button>
           </div>
         )}
@@ -177,15 +182,15 @@ export function BlogIndexClient({
             <span className="blog-empty-icon">
               <Icon name="search" />
             </span>
-            <h2>No articles match</h2>
-            <p>Try a different word, or look through every topic.</p>
+            <h2>{t('noMatchTitle')}</h2>
+            <p>{t('noMatchText')}</p>
             <button type="button" className="btn btn-secondary" onClick={reset}>
-              Show all articles
+              {t('showAll')}
             </button>
           </div>
         ) : (
           <>
-            {!filtering && rest.length > 0 && <h2 className="blog-list-title">Latest articles</h2>}
+            {!filtering && rest.length > 0 && <h2 className="blog-list-title">{t('latest')}</h2>}
             <div className="blog-card-grid">
               {visible.map((p) => (
                 <BlogPostCard key={p.id} post={p} />
@@ -198,11 +203,9 @@ export function BlogIndexClient({
                   className="btn btn-secondary"
                   onClick={() => setShown((n) => n + PAGE)}
                 >
-                  Load more articles
+                  {t('loadMore')}
                 </button>
-                <span>
-                  Showing {visible.length} of {rest.length}
-                </span>
+                <span>{t('showing', { shown: visible.length, total: rest.length })}</span>
               </div>
             )}
           </>

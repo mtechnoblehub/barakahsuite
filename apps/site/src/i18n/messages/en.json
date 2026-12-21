@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Barakah Suite: run your business, build financial credibility",
-    "description": "Accounting, stock, staff and zakah for Nigerian small businesses, with records good enough to take to a finance provider.",
+    "description": "Accounting, stock, staff and zakah for small businesses, with records good enough to take to a finance provider.",
     "skip": "Skip to content"
   },
   "common": {
@@ -24,7 +24,7 @@
     "contact": "Contact"
   },
   "footer": {
-    "about": "The ethical finance engine and modern management ecosystem for Nigerian MSMEs. Bookkeeping, inventory, payroll, and halal financing in one trusted platform.",
+    "about": "The ethical finance engine and modern management ecosystem for small and medium businesses. Bookkeeping, inventory, payroll, and halal financing in one trusted platform.",
     "product": "Product",
     "productLinks": {
       "accounting": "Accounting & Invoices",
@@ -44,7 +44,7 @@
     "phone": "Phone",
     "office": "Office",
     "rights": "© {year} Barakah Suite. All rights reserved.",
-    "builtFor": "Built for Nigerian small and medium businesses.",
+    "builtFor": "Built for small and medium businesses.",
     "noGuarantee": "Barakah Suite does not guarantee financing."
   },
   "notFound": {
@@ -121,7 +121,7 @@
       "msme": {
         "badge": "For MSMEs",
         "title": "Growing Businesses",
-        "text": "Modern operational tools tailored for Nigerian merchants, contractors, and service providers.",
+        "text": "Modern operational tools tailored for merchants, contractors, and service providers.",
         "points": {
           "a": "POS quick sales & branded invoices",
           "b": "Bank statement reconciliation",
@@ -152,7 +152,7 @@
     "blog": {
       "kicker": "From the journal",
       "title": "Practical guides for growing ethically",
-      "text": "Bookkeeping, halal finance, Zakah and payroll, explained for Nigerian businesses and foundations.",
+      "text": "Bookkeeping, halal finance, Zakah and payroll, explained for businesses and foundations.",
       "viewAll": "View all articles"
     },
     "ctaTitle": "Ready to bring better financial opportunities to your business?",
@@ -160,10 +160,10 @@
   },
   "features": {
     "metaTitle": "What it does",
-    "metaDescription": "Accounting, stock, staff, payroll, customers and zakah in one system for Nigerian businesses.",
+    "metaDescription": "Accounting, stock, staff, payroll, customers and zakah in one system for small and medium businesses.",
     "kicker": "Everything in one place",
     "title": "What it does, <em>end to end</em>",
-    "lead": "Accounting, cash and bank, stock, staff, customers and zakah, in one system built for how Nigerian businesses work.",
+    "lead": "Accounting, cash and bank, stock, staff, customers and zakah, in one system built for how small and medium businesses work.",
     "areas": {
       "accounting": {
         "label": "Accounting",
@@ -486,5 +486,171 @@
     "meta": "Version {version} · in force from {date}",
     "earlier": "This is an earlier version, kept for the record. <link>Read the current terms</link>.",
     "englishOnly": "These terms are published in English, and the English wording is the one that applies."
+  },
+  "blog": {
+    "metaTitle": "Blog & Insights",
+    "metaDescription": "Practical guides on ethical business finance, bookkeeping for small and medium businesses, Zakah & Waqf fund accounting, payroll compliance and growth.",
+    "ogTitle": "Barakah Suite Blog & Insights",
+    "kicker": "Barakah Suite Journal",
+    "heroTitle": "Insights for ethical businesses <em>& foundations</em>",
+    "lead": "Practical guides, calculators and compliance playbooks for small and medium businesses, accountants and Islamic foundations.",
+    "articleCount": "{count, plural, one {# article} other {# articles}}",
+    "rss": "RSS feed",
+    "allArticles": "All articles",
+    "emptyTitle": "Our first articles are on the way",
+    "emptyText": "Subscribe below and we will send you the first guide as soon as it is published.",
+    "featured": "Featured article",
+    "topics": "Topics",
+    "all": "All",
+    "language": "Language",
+    "search": "Search articles",
+    "resultCount": "{count, plural, one {<b>#</b> article} other {<b>#</b> articles}}",
+    "inCategory": "in <b>{category}</b>",
+    "matching": "matching <b>“{query}”</b>",
+    "clearFilters": "Clear filters",
+    "noMatchTitle": "No articles match",
+    "noMatchText": "Try a different word, or look through every topic.",
+    "showAll": "Show all articles",
+    "latest": "Latest articles",
+    "loadMore": "Load more articles",
+    "showing": "Showing {shown} of {total}",
+    "minRead": "{count} min read",
+    "hausa": "Hausa",
+    "category": {
+      "notFound": "Topic not found",
+      "metaTitle": "{category} articles & guides",
+      "metaDescription": "Practical {category} articles, calculators and step-by-step playbooks for small and medium businesses and Islamic foundations, from Barakah Suite.",
+      "ogTitle": "{category} — Barakah Suite Journal",
+      "ogDescription": "Practical {category} playbooks and tools for businesses and foundations.",
+      "kicker": "Topic",
+      "lead": "Guides, checklists and interactive tools on {category} for businesses and foundations."
+    },
+    "tag": {
+      "notFound": "Tag not found",
+      "metaTitle": "#{tag} — Barakah Suite Journal",
+      "metaDescription": "All Barakah Suite articles tagged #{tag}: practical playbooks for businesses and ethical organisations.",
+      "kicker": "Tag",
+      "lead": "Articles, guides and tools tagged {tag}."
+    },
+    "article": {
+      "notFound": "Article not found",
+      "blog": "Blog",
+      "updated": "Updated {date}",
+      "takeaways": "Key takeaways",
+      "faq": "Frequently asked questions",
+      "tags": "Tags",
+      "aboutAuthor": "About the author",
+      "writtenBy": "Written by",
+      "linkedin": "Connect on LinkedIn",
+      "keepReading": "Keep reading",
+      "moreIn": "More in {category}",
+      "onThisPage": "On this page",
+      "backToTop": "Back to top",
+      "sections": "{count, plural, one {# section} other {# sections}}",
+      "share": "Share",
+      "email": "Email",
+      "copyLink": "Copy link",
+      "linkCopied": "Link copied",
+      "copied": "Copied",
+      "listen": "Listen",
+      "stop": "Stop",
+      "speed": "Reading speed {rate} times. Change speed",
+      "helpful": "Was this article helpful?",
+      "helped": "Yes, it helped",
+      "thanks": "Thanks for the feedback",
+      "passOn": "Share it with someone who needs it"
+    },
+    "comments": {
+      "discussion": "Discussion",
+      "count": "{count, plural, one {# comment} other {# comments}}",
+      "add": "Add a comment",
+      "comment": "Comment",
+      "placeholder": "Share a question or what worked for your business",
+      "name": "Name",
+      "email": "Email <em>optional, never shown</em>",
+      "reviewed": "Comments are reviewed before they appear.",
+      "cancel": "Cancel",
+      "posting": "Posting…",
+      "post": "Post comment",
+      "empty": "No comments yet. Start the conversation.",
+      "failed": "Could not post your comment right now.",
+      "thanks": "Thank you. Your comment will appear once it has been reviewed."
+    },
+    "newsletter": {
+      "title": "Get the guides in your inbox",
+      "text": "One practical email a week on halal finance, bookkeeping and Zakah for businesses and foundations. Unsubscribe any time.",
+      "emailLabel": "Email address",
+      "subscribe": "Subscribe",
+      "subscribing": "Subscribing…",
+      "done": "You are subscribed. Look out for the next guide in your inbox.",
+      "failed": "Could not subscribe right now."
+    },
+    "cta": {
+      "bannerLabel": "Try Barakah Suite",
+      "bannerTitle": "Ready to build finance-ready business records?",
+      "bannerText": "Accounting, banking, inventory, HR, payroll and halal finance in one trusted system.",
+      "trial": "Start your 14-day free trial",
+      "demo": "Book a demo",
+      "kicker": "Put this guide into practice",
+      "title": "Run this workflow in Barakah Suite",
+      "text": "Accounting, inventory, payroll, halal finance readiness and Zakah & Waqf funds in one ethical platform.",
+      "trialShort": "Start 14-day free trial",
+      "requestDemo": "Request a tailored demo",
+      "business": "Business or foundation",
+      "yourName": "Your name",
+      "workEmail": "Work email",
+      "phone": "Phone or WhatsApp",
+      "help": "What would you like help with? <em>optional</em>",
+      "needContact": "Add an email or a phone number so we can reach you.",
+      "cancel": "Cancel",
+      "sending": "Sending…",
+      "send": "Request demo",
+      "done": "Thank you. A specialist will be in touch within one working day.",
+      "failed": "Could not send your request."
+    },
+    "calc": {
+      "kicker": "Interactive tool",
+      "zakah": {
+        "label": "Interactive Zakah calculator",
+        "title": "Zakah Nisab & Payable Calculator",
+        "standard": "Nisab standard",
+        "silver": "Silver (595g)",
+        "gold": "Gold (85g)",
+        "cash": "Cash & bank balances (₦)",
+        "inventory": "Trade inventory / goods for sale (₦)",
+        "receivables": "Money owed to you (receivables, ₦)",
+        "liabilities": "Immediate liabilities due (₦)",
+        "nisab": "Current Nisab threshold (₦, editable)",
+        "net": "Net zakatable wealth",
+        "status": "Nisab status",
+        "above": "Above Nisab (Zakah due)",
+        "below": "Below Nisab",
+        "estimate": "Estimated Zakah (2.5%)",
+        "note": "Indicative calculation assuming the wealth has been held for one lunar year (Hawl). Confirm current local gold and silver prices with your Shariah adviser."
+      },
+      "murabaha": {
+        "label": "Interactive Murabahah financing calculator",
+        "title": "Murabahah Financing Repayment Estimator",
+        "pill": "Fixed markup · no compounding interest",
+        "cost": "Asset or inventory cost (₦)",
+        "down": "Equity contribution / down payment ({pct}%)",
+        "markup": "Agreed annual markup ({pct}%)",
+        "tenor": "Repayment tenor ({count, plural, one {# month} other {# months}})",
+        "financed": "Financed amount",
+        "markupTotal": "Agreed fixed markup",
+        "installment": "Fixed monthly instalment",
+        "note": "Total agreed Murabahah sale price: <b>{price}</b> (down payment {amount} + {count, plural, one {# fixed monthly payment} other {# fixed monthly payments}}). For illustration only; actual terms are set by your ethical financing partner."
+      },
+      "payroll": {
+        "label": "Interactive payroll cost estimator",
+        "title": "Payroll & Pension Estimator (Nigeria)",
+        "staff": "Number of employees",
+        "gross": "Average monthly gross salary per staff member (₦)",
+        "employerPension": "Monthly employer pension (10%)",
+        "net": "Est. pre-PAYE net per staff member",
+        "budget": "Total monthly payroll budget",
+        "note": "Employee deductions before PAYE: pension (8%) {pension} · NHF (2.5%) {nhf}. Barakah Suite works out PAYE, pension schedules and payslips for you."
+      }
+    }
   }
 }
