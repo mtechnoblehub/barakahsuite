@@ -19,6 +19,7 @@ const NAV = [
   { key: 'network', icon: 'trending-up' },
   { key: 'commissions', icon: 'banknote' },
   { key: 'support', icon: 'life-buoy' },
+  { key: 'profile', icon: 'user' },
 ] as const;
 
 export default function PartnerHubLayout({ children }: { children: ReactNode }) {

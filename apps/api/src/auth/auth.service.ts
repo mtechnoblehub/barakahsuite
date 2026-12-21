@@ -1311,6 +1311,85 @@ export class AuthService {
     };
   }
 
+  /**
+   * Changes the password of someone signed in. The current password is checked first; every other session is
+   * signed out (this one stays), and an e-mail tells the owner, so a change they did not make is noticed.
+   */
+  async changePassword(
+    userId: string,
+    currentSessionId: string,
+    input: { currentPassword: string; newPassword: string },
+  ): Promise<{ otherSessionsEnded: number }> {
+    const u = await this.db.forUser(
+      userId,
+      async (tx) => (await tx.query<UserRow>('SELECT * FROM users WHERE id=$1', [userId])).rows[0],
+    );
+    if (!u) throw fail('UNAUTHENTICATED', 401, 'Sign in to continue');
+    if (!u.password_hash)
+      throw fail(
+        'NO_PASSWORD',
+        409,
+        'You sign in with Google, so there is no password to change. Use "Send me a link" to set one',
+      );
+    if (!(await verifyPassword(u.password_hash, input.currentPassword)))
+      throw new DomainError('CURRENT_PASSWORD_WRONG', 422, 'Your current password is not correct', [
+        {
+          path: 'currentPassword',
+          message: 'Your current password is not correct',
+          code: 'INVALID',
+        },
+      ]);
+    if (input.currentPassword === input.newPassword)
+      throw new DomainError('SAME_PASSWORD', 422, 'Choose a password you are not using now', [
+        { path: 'newPassword', message: 'Choose a password you are not using now', code: 'SAME' },
+      ]);
+    const issues = checkPasswordPolicy(input.newPassword, u.email);
+    if (issues.length)
+      throw new DomainError(
+        'WEAK_PASSWORD',
+        422,
+        'Choose a stronger password',
+        issues.map((i) => ({ path: 'newPassword', message: i, code: i })),
+      );
+    const hash = await hashPassword(input.newPassword);
+    const now = this.clock.now().toISOString();
+    const ended = await this.db.forUser(userId, async (tx) => {
+      await tx.query(`UPDATE users SET password_hash=$2 WHERE id=$1`, [userId, hash]);
+      // any reset link still open would otherwise undo this change
+      await tx.query(
+        `UPDATE email_tokens SET used_at=$2 WHERE user_id=$1 AND purpose='reset_password' AND used_at IS NULL`,
+        [userId, now],
+      );
+      const r = await tx.query(
+        `UPDATE refresh_tokens SET revoked_at=$3
+          WHERE user_id=$1 AND family_id <> $2 AND revoked_at IS NULL RETURNING family_id`,
+        [userId, currentSessionId, now],
+      );
+      await this.audits.record(tx, {
+        tenantId: null,
+        actorType: 'tenant_user',
+        actorId: userId,
+        module: 'auth',
+        action: 'password_changed',
+        category: 'security',
+        summary: 'Password changed from the profile; other sessions ended',
+      });
+      return new Set(r.rows.map((x) => x.family_id)).size;
+    });
+    try {
+      await this.mail.send({
+        to: u.email,
+        kind: 'notification',
+        token: '',
+        subject: 'Your Barakah Suite password was changed',
+        text: `Hello ${u.name},\n\nThe password for your Barakah Suite account was just changed, and you were signed out everywhere else.\n\nIf this was not you, reset it now: ${this.env.APP_BASE_URL}/forgot-password`,
+      });
+    } catch (e) {
+      this.log.error({ err: e }, 'could not send password-changed e-mail');
+    }
+    return { otherSessionsEnded: ended };
+  }
+
   async updateProfile(userId: string, patch: { name?: string; phone?: string; locale?: Locale }) {
     await this.db.forUser(userId, (tx) =>
       tx.query(

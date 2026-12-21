@@ -3,6 +3,9 @@ import { randomBytes } from 'node:crypto';
 import { sha256Hex } from '../auth/crypto.js';
 import { checkPasswordPolicy, DUMMY_HASH, hashPassword, verifyPassword } from '../auth/password.js';
 import { DomainError } from '../common/domain-error.js';
+import { type Env, ENV } from '../config/env.js';
+import { Logger } from '../logger/logger.js';
+import { MailService } from '../notifications/email.service.js';
 import { PlatformDbService, type PTx } from '../platform/admin/platform-db.service.js';
 import type { PartnerPrincipal } from './partner.guard.js';
 import { PARTNER_REFRESH_TTL_SECONDS, PartnerTokenService } from './partner-token.service.js';
@@ -21,7 +24,129 @@ export class PartnerAuthService {
   constructor(
     @Inject(PlatformDbService) private readonly db: PlatformDbService,
     @Inject(PartnerTokenService) private readonly tokens: PartnerTokenService,
+    @Inject(MailService) private readonly mail: MailService,
+    @Inject(ENV) private readonly env: Env,
+    @Inject(Logger) private readonly log: Logger,
   ) {}
+
+  /** The partner's own details. Name changes stop once identity checks are approved (it must match the bank). */
+  async updateProfile(
+    partnerId: string,
+    patch: {
+      name?: string;
+      phone?: string;
+      organizationName?: string | null;
+      locationState?: string | null;
+      locationCity?: string | null;
+    },
+  ): Promise<PartnerPrincipal> {
+    this.ensureDb();
+    return this.db.tx(async (tx) => {
+      const cur = (
+        await tx.query<{ name: string; kyc_status: string }>(
+          `SELECT name, kyc_status FROM platform_agents WHERE id = $1 FOR UPDATE`,
+          [partnerId],
+        )
+      ).rows[0];
+      if (!cur) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in to continue');
+      const nameChanges = patch.name !== undefined && patch.name.trim() !== cur.name;
+      if (nameChanges && ['submitted', 'approved'].includes(cur.kyc_status))
+        throw new DomainError(
+          'NAME_LOCKED',
+          422,
+          'Your name is checked against your ID and bank account, so it cannot be changed here. Contact support',
+          [{ path: 'name', message: 'Contact support to change your name', code: 'LOCKED' }],
+        );
+      const keep = (v: string | null | undefined) => (v === undefined ? null : v?.trim() || '');
+      await tx.query(
+        `UPDATE platform_agents
+            SET name = COALESCE($2, name),
+                phone = COALESCE($3, phone),
+                organization_name = CASE WHEN $4::text IS NULL THEN organization_name ELSE NULLIF($4, '') END,
+                location_state = CASE WHEN $5::text IS NULL THEN location_state ELSE NULLIF($5, '') END,
+                location_city = CASE WHEN $6::text IS NULL THEN location_city ELSE NULLIF($6, '') END,
+                updated_at = now()
+          WHERE id = $1`,
+        [
+          partnerId,
+          patch.name?.trim() ?? null,
+          patch.phone?.trim() ?? null,
+          keep(patch.organizationName),
+          keep(patch.locationState),
+          keep(patch.locationCity),
+        ],
+      );
+      return this.loadProfile(tx, partnerId);
+    });
+  }
+
+  /**
+   * Changes a signed-in partner's password: the current one is checked, every other session is signed out (the
+   * one making the change stays), and an e-mail tells the partner.
+   */
+  async changePassword(
+    partnerId: string,
+    currentRefresh: string | undefined,
+    input: { currentPassword: string; newPassword: string },
+  ): Promise<{ otherSessionsEnded: number }> {
+    this.ensureDb();
+    const row = await this.db.tx(
+      async (tx) =>
+        (
+          await tx.query<{ email: string; name: string; password_hash: string | null }>(
+            `SELECT email, name, password_hash FROM platform_agents WHERE id = $1`,
+            [partnerId],
+          )
+        ).rows[0],
+    );
+    if (!row) throw new DomainError('UNAUTHENTICATED', 401, 'Sign in to continue');
+    if (!row.password_hash || !(await verifyPassword(row.password_hash, input.currentPassword)))
+      throw new DomainError('CURRENT_PASSWORD_WRONG', 422, 'Your current password is not correct', [
+        {
+          path: 'currentPassword',
+          message: 'Your current password is not correct',
+          code: 'INVALID',
+        },
+      ]);
+    if (input.currentPassword === input.newPassword)
+      throw new DomainError('SAME_PASSWORD', 422, 'Choose a password you are not using now', [
+        { path: 'newPassword', message: 'Choose a password you are not using now', code: 'SAME' },
+      ]);
+    const issues = checkPasswordPolicy(input.newPassword, row.email);
+    if (issues.length)
+      throw new DomainError(
+        'WEAK_PASSWORD',
+        422,
+        'Choose a stronger password',
+        issues.map((i) => ({ path: 'newPassword', message: i, code: i })),
+      );
+    const hash = await hashPassword(input.newPassword);
+    const ended = await this.db.tx(async (tx) => {
+      await tx.query(
+        `UPDATE platform_agents SET password_hash = $2, failed_login_attempts = 0, locked_until = NULL, updated_at = now()
+          WHERE id = $1`,
+        [partnerId, hash],
+      );
+      const r = await tx.query(
+        `UPDATE partner_sessions SET revoked_at = now()
+          WHERE partner_id = $1 AND revoked_at IS NULL AND refresh_hash IS DISTINCT FROM $2`,
+        [partnerId, currentRefresh ? sha256Hex(currentRefresh) : null],
+      );
+      return r.rowCount ?? 0;
+    });
+    try {
+      await this.mail.send({
+        to: row.email,
+        kind: 'notification',
+        token: '',
+        subject: 'Your Barakah Partner Hub password was changed',
+        text: `Hello ${row.name},\n\nThe password for your Barakah Partner Hub account was just changed, and you were signed out everywhere else.\n\nIf this was not you, contact Barakah Suite support straight away.\n${this.env.PARTNER_BASE_URL}`,
+      });
+    } catch (e) {
+      this.log.error({ err: e }, 'could not send partner password-changed e-mail');
+    }
+    return { otherSessionsEnded: ended };
+  }
 
   private ensureDb() {
     if (!this.db.enabled) {

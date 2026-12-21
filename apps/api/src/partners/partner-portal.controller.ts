@@ -14,6 +14,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { changePasswordSchema, partnerProfileSchema } from '@barakah/contracts';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { Public } from '../common/public.decorator.js';
@@ -217,6 +218,29 @@ export class PartnerPortalController {
   @Get('me')
   me(@Req() req: PartnerRequest) {
     return { partner: req.partner };
+  }
+
+  @UseGuards(PartnerGuard)
+  @Patch('me')
+  async updateMe(@Req() req: PartnerRequest) {
+    return {
+      partner: await this.auth.updateProfile(
+        req.partner!.id,
+        parse(partnerProfileSchema, req.body),
+      ),
+    };
+  }
+
+  @UseGuards(PartnerGuard)
+  @RateLimit({ name: 'partner-change-password', limit: 10, windowSeconds: 3600, by: 'ip' })
+  @Post('me/password')
+  @HttpCode(200)
+  changePassword(@Req() req: PartnerRequest) {
+    return this.auth.changePassword(
+      req.partner!.id,
+      readCookie(req, PARTNER_REFRESH_COOKIE),
+      parse(changePasswordSchema, req.body),
+    );
   }
 
   @UseGuards(PartnerGuard)

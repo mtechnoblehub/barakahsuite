@@ -18,6 +18,7 @@ import {
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import {
+  changePasswordSchema,
   mfaConfirmSchema,
   mfaDisableSchema,
   profileSchema,
@@ -115,6 +116,19 @@ export class MeController {
     @Body(new ZodValidationPipe(mfaDisableSchema)) body: { code: string; password?: string },
   ) {
     await this.auth.disableTotp(who().userId, body.password ?? '', body.code);
+  }
+
+  @RateLimit({ name: 'change-password', limit: 10, windowSeconds: 3600, by: 'ip' })
+  @Post('password')
+  @HttpCode(200)
+  async changePassword(
+    @Body(new ZodValidationPipe(changePasswordSchema)) body: z.infer<typeof changePasswordSchema>,
+  ) {
+    // staff helping through a support session must never change the owner's password
+    if (currentContext()?.support)
+      throw new DomainError('FORBIDDEN', 403, 'A support session cannot change the password');
+    const w = who();
+    return this.auth.changePassword(w.userId, w.sessionId, body);
   }
 
   @RateLimit({ name: 'avatar', limit: 30, windowSeconds: 3600, by: 'ip' })

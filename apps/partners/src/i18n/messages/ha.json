@@ -29,7 +29,8 @@
       "referrals": "Kasuwancin da ka turo",
       "network": "Abokan hulɗar da ka turo",
       "commissions": "Kwamishan da biyan kuɗi",
-      "support": "Saƙonni da taimako"
+      "support": "Saƙonni da taimako",
+      "profile": "Bayanan kaina"
     },
     "categoryTier": "{category} · Matakin {tier}",
     "closeMenu": "Rufe menu",
@@ -109,7 +110,10 @@
     "BANK_REQUIRED": "Ƙara bayanan asusun bankinka na karɓar kuɗi a KYC da Bayanai kafin ka nemi cire kuɗi.",
     "INSUFFICIENT_BALANCE": "Adadin cire kuɗin ya fi ragowar kwamishan ɗinka da aka amince da shi.",
     "INVALID_AMOUNT": "Shigar da adadi daidai.",
-    "PARTNER_HUB_UNAVAILABLE": "Ba a kunna Cibiyar Abokan Hulɗa a wannan sabar ba."
+    "PARTNER_HUB_UNAVAILABLE": "Ba a kunna Cibiyar Abokan Hulɗa a wannan sabar ba.",
+    "CURRENT_PASSWORD_WRONG": "Kalmar sirrinka ta yanzu ba daidai ba ce.",
+    "SAME_PASSWORD": "Zaɓi kalmar sirri da ba ka amfani da ita yanzu.",
+    "NAME_LOCKED": "Ana duba sunanka da katin shaidarka da asusun bankinka. Tuntuɓi tallafi don canza shi."
   },
   "apply": {
     "title": "Zama abokin hulɗa na Barakah",
@@ -674,5 +678,31 @@
       "dark": "Duhu",
       "device": "Na'ura"
     }
+  },
+  "profile": {
+    "title": "Bayanan kaina",
+    "sub": "Bayanan tuntuɓarka da kalmar sirri.",
+    "details": "Bayananka",
+    "name": "Cikakken suna",
+    "nameLocked": "Ana duba sunanka da katin shaidarka da asusun bankinka. Tuntuɓi tallafi don canza shi.",
+    "email": "Imel na shiga",
+    "emailHint": "Don canza shi, tuntuɓi tallafi.",
+    "phone": "Waya",
+    "organization": "Ƙungiya (ba dole ba)",
+    "state": "Jiha",
+    "city": "Birni ko gari",
+    "save": "Ajiye",
+    "saved": "An ajiye bayananka",
+    "saveFailed": "Ba a iya ajiye bayananka ba",
+    "changePassword": "Canza kalmar sirri",
+    "currentPassword": "Kalmar sirri ta yanzu",
+    "newPassword": "Sabuwar kalmar sirri",
+    "confirmPassword": "Tabbatar da sabuwar kalmar sirri",
+    "passwordHint": "Aƙalla haruffa 10, tare da harafi da lamba.",
+    "mismatch": "Sabbin kalmomin sirri biyu ba su yi daidai ba",
+    "othersSignedOut": "Za ka ci gaba da kasancewa a nan. Za a fitar da kai daga sauran na'urori.",
+    "passwordChanged": "An canza kalmar sirri",
+    "passwordChangedOthers": "An canza kalmar sirri. An fitar da kai daga {count, plural, one {wata na'ura #} other {wasu na'urori #}}",
+    "passwordFailed": "Ba a iya canza kalmar sirrinka ba"
   }
 }

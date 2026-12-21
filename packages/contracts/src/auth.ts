@@ -88,6 +88,25 @@ export const profileSchema = z.object({
   locale: z.enum(LOCALES).optional(),
 });
 
+/** Changing a password while signed in: the current one is always asked for. */
+export const changePasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Enter your current password').max(200),
+    newPassword: z.string().min(1).max(200),
+  })
+  .strict();
+
+/** A partner updating their own details. The name can change only until identity checks are approved. */
+export const partnerProfileSchema = z
+  .object({
+    name: name.optional(),
+    phone: phone.optional(),
+    organizationName: z.string().trim().max(160).nullable().optional(),
+    locationState: z.string().trim().max(80).nullable().optional(),
+    locationCity: z.string().trim().max(80).nullable().optional(),
+  })
+  .strict();
+
 export interface SessionTenant {
   id: string;
   name: string;

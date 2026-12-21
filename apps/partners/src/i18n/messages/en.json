@@ -29,7 +29,8 @@
       "referrals": "Referred Businesses",
       "network": "Referred Partners",
       "commissions": "Commissions & payouts",
-      "support": "Messages & help"
+      "support": "Messages & help",
+      "profile": "My profile"
     },
     "categoryTier": "{category} · {tier} tier",
     "closeMenu": "Close menu",
@@ -109,7 +110,10 @@
     "BANK_REQUIRED": "Add your payout bank account details in KYC & Profile before requesting a withdrawal.",
     "INSUFFICIENT_BALANCE": "Withdrawal amount exceeds your available approved commission balance.",
     "INVALID_AMOUNT": "Enter a valid amount.",
-    "PARTNER_HUB_UNAVAILABLE": "Partner Hub is not enabled on this server."
+    "PARTNER_HUB_UNAVAILABLE": "Partner Hub is not enabled on this server.",
+    "CURRENT_PASSWORD_WRONG": "Your current password is not correct.",
+    "SAME_PASSWORD": "Choose a password you are not using now.",
+    "NAME_LOCKED": "Your name is checked against your ID and bank account. Contact support to change it."
   },
   "apply": {
     "title": "Become a Barakah partner",
@@ -674,5 +678,31 @@
       "dark": "Dark",
       "device": "Device"
     }
+  },
+  "profile": {
+    "title": "My profile",
+    "sub": "Your contact details and password.",
+    "details": "Your details",
+    "name": "Full name",
+    "nameLocked": "Your name is checked against your ID and bank account. Contact support to change it.",
+    "email": "Sign-in e-mail",
+    "emailHint": "To change it, contact support.",
+    "phone": "Phone",
+    "organization": "Organisation (optional)",
+    "state": "State",
+    "city": "City or town",
+    "save": "Save",
+    "saved": "Your details are saved",
+    "saveFailed": "Could not save your details",
+    "changePassword": "Change password",
+    "currentPassword": "Current password",
+    "newPassword": "New password",
+    "confirmPassword": "Confirm new password",
+    "passwordHint": "At least 10 characters, with a letter and a number.",
+    "mismatch": "The two new passwords do not match",
+    "othersSignedOut": "You stay signed in here. Every other device is signed out.",
+    "passwordChanged": "Password changed",
+    "passwordChangedOthers": "Password changed. You were signed out on {count, plural, one {# other device} other {# other devices}}",
+    "passwordFailed": "Could not change your password"
   }
 }

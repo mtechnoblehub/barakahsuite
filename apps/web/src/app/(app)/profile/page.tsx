@@ -15,6 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import QRCode from 'qrcode';
 import { type FormEvent, useEffect, useState } from 'react';
 import { AvatarCard } from '@/components/avatar-card';
+import { ChangePasswordCard } from '@/components/change-password-card';
 import { LanguageCard } from '@/components/language-card';
 import { MyAvatar } from '@/components/avatar';
 import { YourDataCard } from '@/components/your-data-card';
@@ -178,6 +179,13 @@ export default function ProfilePage() {
                   onChange={(e) => setPhone(e.target.value)}
                   autoComplete="tel"
                 />
+                <TextField
+                  label="Sign-in e-mail"
+                  type="email"
+                  value={me.email}
+                  readOnly
+                  hint="To change it, contact support."
+                />
               </div>
               <div className="modal-actions">
                 <Button
@@ -232,6 +240,8 @@ export default function ProfilePage() {
       )}
       {tab === 'security' && (
         <>
+          <ChangePasswordCard email={me.email} hasPassword={me.localLogin} />
+
           <Card title="Two-step check" id="two-step">
             <div className="mfa-status">
               <span className={`mfa-icon${me.twoFactorEnabled ? ' on' : ''}`} aria-hidden="true">
