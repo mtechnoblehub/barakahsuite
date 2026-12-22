@@ -43,6 +43,7 @@ export interface CreateEnquiryInput {
   referredBy?: string;
   message?: string;
   demoCompleted?: boolean;
+  completedByStaffId?: string;
 }
 
 @Injectable()
@@ -57,7 +58,12 @@ export class PlatformDirectoryService {
     search?: string;
     limit: number;
     offset: number;
-  }): Promise<{ enquiries: EnquiryRow[]; more: boolean; waiting: number }> {
+  }): Promise<{
+    enquiries: EnquiryRow[];
+    more: boolean;
+    waiting: number;
+    staff: Array<{ id: string; name: string }>;
+  }> {
     const like = likePattern(q.search);
     return this.db.tx(async (tx) => {
       const r = await tx.query(
@@ -78,6 +84,11 @@ export class PlatformDirectoryService {
         (await tx.query(`SELECT count(*)::int AS n FROM enquiries WHERE handled_at IS NULL`))
           .rows[0].n,
       );
+      const staffRows = (
+        await tx.query<{ id: string; name: string }>(
+          `SELECT id, name FROM platform_users WHERE status = 'active' ORDER BY name ASC`,
+        )
+      ).rows;
       return {
         enquiries: r.rows.slice(0, q.limit).map((x) => ({
           id: x.id,
@@ -98,6 +109,7 @@ export class PlatformDirectoryService {
         })),
         more: r.rows.length > q.limit,
         waiting,
+        staff: staffRows,
       };
     });
   }
@@ -118,6 +130,22 @@ export class PlatformDirectoryService {
     const message = input.message?.trim() || null;
 
     await this.db.tx(async (tx) => {
+      let completedById = staff.id;
+      let completedByName = staff.name;
+      if (done && input.completedByStaffId && input.completedByStaffId !== staff.id) {
+        const target = (
+          await tx.query<{ id: string; name: string }>(
+            `SELECT id, name FROM platform_users WHERE id = $1 AND status = 'active'`,
+            [input.completedByStaffId],
+          )
+        ).rows[0];
+        if (!target) {
+          throw new DomainError('INVALID_STAFF', 422, 'Selected staff member was not found');
+        }
+        completedById = target.id;
+        completedByName = target.name;
+      }
+
       await tx.query(
         `INSERT INTO enquiries (
            id, kind, source, name, email, phone, business, referred_by, message,
@@ -140,14 +168,14 @@ export class PlatformDirectoryService {
           done ? nowIso : null,
           done ? staff.id : null,
           done ? nowIso : null,
-          done ? staff.id : null,
+          done ? completedById : null,
         ],
       );
       await this.audit.record(tx, staff, {
         action: done ? 'demo_completed' : 'enquiry_logged',
         entityType: 'enquiry',
         entityId: id,
-        summary: `Logged ${kind} (${input.source}) for ${input.name.trim()}${business ? ` · ${business}` : ''}${done ? ' (completed)' : ''}`,
+        summary: `Logged ${kind} (${input.source}) for ${input.name.trim()}${business ? ` · ${business}` : ''}${done ? ` (completed by ${completedByName})` : ''}`,
         ip,
       });
     });
@@ -158,7 +186,7 @@ export class PlatformDirectoryService {
   async setHandled(
     staff: StaffProfile,
     id: string,
-    input: { handled?: boolean; demoCompleted?: boolean },
+    input: { handled?: boolean; demoCompleted?: boolean; completedByStaffId?: string },
     ip?: string,
   ): Promise<void> {
     await this.db.tx(async (tx) => {
@@ -178,20 +206,35 @@ export class PlatformDirectoryService {
       if (input.demoCompleted !== undefined) {
         const done = input.demoCompleted;
         const nowIso = new Date().toISOString();
+        let completedById = staff.id;
+        let completedByName = staff.name;
+        if (done && input.completedByStaffId && input.completedByStaffId !== staff.id) {
+          const target = (
+            await tx.query<{ id: string; name: string }>(
+              `SELECT id, name FROM platform_users WHERE id = $1 AND status = 'active'`,
+              [input.completedByStaffId],
+            )
+          ).rows[0];
+          if (!target) {
+            throw new DomainError('INVALID_STAFF', 422, 'Selected staff member was not found');
+          }
+          completedById = target.id;
+          completedByName = target.name;
+        }
         await tx.query(
           `UPDATE enquiries
               SET demo_completed_at = $2,
                   demo_completed_by = $3,
                   handled_at = CASE WHEN $4::boolean THEN COALESCE(handled_at, $2) ELSE handled_at END,
-                  handled_by = CASE WHEN $4::boolean THEN COALESCE(handled_by, $3) ELSE handled_by END
+                  handled_by = CASE WHEN $4::boolean THEN COALESCE(handled_by, $5) ELSE handled_by END
             WHERE id = $1`,
-          [id, done ? nowIso : null, done ? staff.id : null, done],
+          [id, done ? nowIso : null, done ? completedById : null, done, staff.id],
         );
         await this.audit.record(tx, staff, {
           action: done ? 'demo_completed' : 'demo_unmarked',
           entityType: 'enquiry',
           entityId: id,
-          summary: `${done ? 'Marked demo completed' : 'Cleared demo completion'} for request from ${e.name}`,
+          summary: `${done ? `Marked demo completed (credited to ${completedByName})` : 'Cleared demo completion'} for request from ${e.name}`,
           ip,
         });
         return;

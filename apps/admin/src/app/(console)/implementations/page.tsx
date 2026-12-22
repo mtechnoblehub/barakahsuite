@@ -41,6 +41,7 @@ interface MyImplResponse {
     commissionBps: number;
   };
   demosCompleted: number;
+  teamDemosCompleted?: number;
   implementations: MyImplRow[];
 }
 
@@ -170,10 +171,12 @@ export default function MyImplementationsPage() {
               <div className="stat-hint">{activeCount} in progress / pending</div>
             </div>
             <div className="stat">
-              <div className="stat-label">Demos Completed</div>
+              <div className="stat-label">My Demos Completed</div>
               <div className="stat-value">{data.demosCompleted}</div>
               <div className="stat-hint">
-                Logged from{' '}
+                {typeof data.teamDemosCompleted === 'number'
+                  ? `Team total: ${data.teamDemosCompleted} · `
+                  : 'Logged from '}
                 <Link className="link" href="/requests">
                   Demo requests
                 </Link>

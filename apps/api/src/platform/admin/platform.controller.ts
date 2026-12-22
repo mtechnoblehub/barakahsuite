@@ -74,6 +74,7 @@ const createEnquiryBody = z
     referredBy: z.string().trim().max(120).optional().or(z.literal('')),
     message: z.string().trim().max(2000).optional().or(z.literal('')),
     demoCompleted: z.boolean().optional(),
+    completedByStaffId: z.string().uuid().optional(),
   })
   .strict()
   .refine((v) => Boolean(v.email?.trim()) || Boolean(v.phone?.trim()), {
@@ -83,6 +84,7 @@ const handledBody = z
   .object({
     handled: z.boolean().optional(),
     demoCompleted: z.boolean().optional(),
+    completedByStaffId: z.string().uuid().optional(),
   })
   .strict()
   .refine((v) => v.handled !== undefined || v.demoCompleted !== undefined, {

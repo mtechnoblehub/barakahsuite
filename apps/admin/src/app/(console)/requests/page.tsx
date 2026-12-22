@@ -79,9 +79,12 @@ export default function RequestsPage() {
   const [search, setSearch] = useState('');
   const term = useDebounced(search.trim());
   const [offset, setOffset] = useState(0);
-  const [data, setData] = useState<{ enquiries: Enquiry[]; more: boolean; waiting: number } | null>(
-    null,
-  );
+  const [data, setData] = useState<{
+    enquiries: Enquiry[];
+    more: boolean;
+    waiting: number;
+    staff?: Array<{ id: string; name: string }>;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -95,14 +98,18 @@ export default function RequestsPage() {
   const [referredBy, setReferredBy] = useState('');
   const [message, setMessage] = useState('');
   const [logCompleted, setLogCompleted] = useState(true);
+  const [completedByStaffId, setCompletedByStaffId] = useState('');
   const [saving, setSaving] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
-      get<{ enquiries: Enquiry[]; more: boolean; waiting: number }>(
-        `/admin/enquiries${qs({ status, search: term, limit: PAGE, offset })}`,
-      )
+      get<{
+        enquiries: Enquiry[];
+        more: boolean;
+        waiting: number;
+        staff?: Array<{ id: string; name: string }>;
+      }>(`/admin/enquiries${qs({ status, search: term, limit: PAGE, offset })}`)
         .then((d) => {
           setData(d);
           setError(null);
@@ -125,6 +132,7 @@ export default function RequestsPage() {
     setReferredBy('');
     setMessage('');
     setLogCompleted(true);
+    setCompletedByStaffId('');
     setFormErr(null);
   };
 
@@ -156,6 +164,7 @@ export default function RequestsPage() {
         referredBy: referredBy.trim() || undefined,
         message: message.trim() || undefined,
         demoCompleted: logCompleted,
+        completedByStaffId: logCompleted && completedByStaffId ? completedByStaffId : undefined,
       });
       setLogOpen(false);
       toast(
@@ -452,8 +461,22 @@ export default function RequestsPage() {
               checked={logCompleted}
               onChange={(e) => setLogCompleted(e.target.checked)}
             />
-            <span>Demo already completed (mark dealt with &amp; count toward my KPIs)</span>
+            <span>Demo already completed (mark dealt with &amp; count toward KPIs)</span>
           </label>
+          {logCompleted && data?.staff && data.staff.length > 0 && (
+            <SelectField
+              label="Completed by (staff member)"
+              value={completedByStaffId}
+              onChange={(e) => setCompletedByStaffId(e.target.value)}
+            >
+              <option value="">Me (current signed-in staff)</option>
+              {data.staff.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </SelectField>
+          )}
           <div className="actions" style={{ justifyContent: 'flex-end' }}>
             <Button type="button" variant="secondary" onClick={() => setLogOpen(false)}>
               Cancel

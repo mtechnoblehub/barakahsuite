@@ -1048,6 +1048,13 @@ export class PlatformStaffPerformanceService {
           )
         ).rows[0]?.n ?? 0,
       );
+      const teamDemosCompleted = Number(
+        (
+          await tx.query<{ n: number }>(
+            `SELECT COUNT(*)::int AS n FROM enquiries WHERE kind = 'demo' AND demo_completed_at IS NOT NULL`,
+          )
+        ).rows[0]?.n ?? 0,
+      );
 
       return {
         profile: {
@@ -1056,6 +1063,7 @@ export class PlatformStaffPerformanceService {
           commissionBps: me?.commission_bps ?? 0,
         },
         demosCompleted,
+        teamDemosCompleted,
         implementations,
       };
     });
