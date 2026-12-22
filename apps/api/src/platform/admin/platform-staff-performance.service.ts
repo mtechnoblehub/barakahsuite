@@ -1056,6 +1056,54 @@ export class PlatformStaffPerformanceService {
         ).rows[0]?.n ?? 0,
       );
 
+      const referredRows = (
+        await tx.query<{
+          id: string;
+          name: string;
+          owner_email: string | null;
+          owner_phone: string | null;
+          created_at: Date;
+          plan_name: string | null;
+          sub_status: string | null;
+          total_paid_kobo: string;
+          payment_count: number;
+        }>(
+          `SELECT t.id,
+                  t.name,
+                  o.email AS owner_email,
+                  o.phone AS owner_phone,
+                  t.created_at,
+                  p.name AS plan_name,
+                  s.status AS sub_status,
+                  COALESCE(pay.total_paid, 0)::text AS total_paid_kobo,
+                  COALESCE(pay.payment_count, 0)::int AS payment_count
+             FROM tenants t
+             LEFT JOIN subscriptions s ON s.tenant_id = t.id
+             LEFT JOIN plan_versions pv ON pv.id = s.plan_version_id
+             LEFT JOIN plans p ON p.id = pv.plan_id
+             LEFT JOIN LATERAL (
+               SELECT u.email, u.phone
+                 FROM tenant_users tu
+                 JOIN users u ON u.id = tu.user_id
+                 JOIN roles ro ON ro.id = tu.role_id
+                WHERE tu.tenant_id = t.id AND ro.key = 'owner'
+                ORDER BY tu.created_at ASC
+                LIMIT 1
+             ) o ON true
+             LEFT JOIN LATERAL (
+               SELECT SUM(st.amount_paid) AS total_paid,
+                      COUNT(*)::int AS payment_count
+                 FROM settlements st
+                WHERE st.tenant_id = t.id AND st.amount_paid > 0
+             ) pay ON true
+            WHERE t.sales_staff_id = $1
+               OR ($2::text IS NOT NULL AND UPPER(COALESCE(t.referral_code, '')) = UPPER($2))
+            ORDER BY t.created_at DESC
+            LIMIT 100`,
+          [staff.id, me?.sales_code ?? null],
+        )
+      ).rows;
+
       return {
         profile: {
           department: me?.department ?? 'operations',
@@ -1065,6 +1113,18 @@ export class PlatformStaffPerformanceService {
         demosCompleted,
         teamDemosCompleted,
         implementations,
+        referredCustomers: referredRows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          ownerEmail: r.owner_email,
+          ownerPhone: r.owner_phone,
+          createdAt: r.created_at.toISOString(),
+          planName: r.plan_name,
+          subscriptionStatus: r.sub_status ?? 'none',
+          totalPaidKobo: r.total_paid_kobo,
+          paymentCount: r.payment_count,
+          isPaying: BigInt(r.total_paid_kobo) > 0n,
+        })),
       };
     });
   }

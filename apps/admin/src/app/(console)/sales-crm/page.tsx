@@ -521,13 +521,13 @@ export default function SalesCrmPage() {
             onChange={(e) => setFSearch(e.target.value)}
             placeholder="Business, contact, email, phone"
           />
-          {data?.isSuperAdmin && (
+          {data && data.staffList.length > 0 && (
             <SelectField
-              label="Sales Representative"
+              label="Lead Owner (Staff)"
               value={fStaff}
               onChange={(e) => setFStaff(e.target.value)}
             >
-              <option value="">All representatives</option>
+              <option value="">All staff</option>
               {data.staffList.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name}
@@ -600,7 +600,7 @@ export default function SalesCrmPage() {
                     <th>Business &amp; Category</th>
                     <th>Contact</th>
                     <th>Stage</th>
-                    {data.isSuperAdmin && <th>Sales Rep</th>}
+                    <th>Lead Owner</th>
                     <th>Next Follow-up</th>
                     <th className="num-col">Est. Value</th>
                     <th className="num-col">Actions</th>
@@ -663,11 +663,9 @@ export default function SalesCrmPage() {
                             </div>
                           </div>
                         </td>
-                        {data.isSuperAdmin && (
-                          <td data-label="Sales Rep" className="small">
-                            {l.assignedStaffName}
-                          </td>
-                        )}
+                        <td data-label="Lead Owner" className="small">
+                          {l.assignedStaffName}
+                        </td>
                         <td data-label="Next Follow-up" className="small">
                           <div>
                             {l.nextAction && (
@@ -884,13 +882,13 @@ export default function SalesCrmPage() {
               value={lEstNaira}
               onChange={(e) => setLEstNaira(e.target.value)}
             />
-            {data?.isSuperAdmin && !editLead && (
+            {!editLead && data && data.staffList.length > 0 && (
               <SelectField
-                label="Assign to sales rep"
+                label="Lead owner (staff)"
                 value={lAssignee}
                 onChange={(e) => setLAssignee(e.target.value)}
               >
-                <option value="">Assign to myself</option>
+                <option value="">Myself (current signed-in staff)</option>
                 {data.staffList.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}

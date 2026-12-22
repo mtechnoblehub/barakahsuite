@@ -56,7 +56,7 @@ export class PlatformSalesCrmService {
 
   async listLeads(staff: StaffProfile, filters: SalesLeadFilters) {
     const superAdmin = isSuperAdmin(staff);
-    const scopedStaffId = superAdmin ? filters.staffId || null : staff.id;
+    const scopedStaffId = filters.staffId || null;
     const like = filters.search?.trim()
       ? `%${filters.search.trim().replace(/[\\%_]/g, (c) => '\\' + c)}%`
       : null;
@@ -133,16 +133,14 @@ export class PlatformSalesCrmService {
         )
       ).rows;
 
-      const staffList = superAdmin
-        ? (
-            await tx.query<{ id: string; name: string; email: string; department: string }>(
-              `SELECT id, name, email, performance_department AS department
-                 FROM platform_users
-                WHERE status = 'active'
-                ORDER BY name ASC`,
-            )
-          ).rows
-        : [];
+      const staffList = (
+        await tx.query<{ id: string; name: string; email: string; department: string }>(
+          `SELECT id, name, email, performance_department AS department
+             FROM platform_users
+            WHERE status = 'active'
+            ORDER BY name ASC`,
+        )
+      ).rows;
 
       const nowMs = Date.now();
       const leads = rows.map((r) => ({
@@ -357,11 +355,19 @@ export class PlatformSalesCrmService {
     },
     ip?: string,
   ) {
-    const superAdmin = isSuperAdmin(staff);
-    const assignedId = superAdmin && input.assignedStaffId ? input.assignedStaffId : staff.id;
+    const assignedId = input.assignedStaffId || staff.id;
     const stage: SalesLeadStage = input.stage ?? 'new_lead';
 
     return this.db.tx(async (tx) => {
+      if (assignedId !== staff.id) {
+        const exists = await tx.query(
+          `SELECT 1 FROM platform_users WHERE id = $1 AND status = 'active'`,
+          [assignedId],
+        );
+        if (!exists.rowCount) {
+          throw new DomainError('INVALID_STAFF', 422, 'Selected lead owner was not found');
+        }
+      }
       const id = randomUUID();
       await tx.query(
         `INSERT INTO admin_sales_leads (

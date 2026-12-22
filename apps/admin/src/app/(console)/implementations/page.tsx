@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   EmptyState,
+  formatNaira,
   Modal,
   PageHead,
   SelectField,
@@ -34,6 +35,19 @@ interface MyImplRow {
   updated_at: string;
 }
 
+interface ReferredCustomerRow {
+  id: string;
+  name: string;
+  ownerEmail: string | null;
+  ownerPhone: string | null;
+  createdAt: string;
+  planName: string | null;
+  subscriptionStatus: string;
+  totalPaidKobo: string;
+  paymentCount: number;
+  isPaying: boolean;
+}
+
 interface MyImplResponse {
   profile: {
     department: string;
@@ -43,6 +57,7 @@ interface MyImplResponse {
   demosCompleted: number;
   teamDemosCompleted?: number;
   implementations: MyImplRow[];
+  referredCustomers?: ReferredCustomerRow[];
 }
 
 const APP_BASE = (process.env.NEXT_PUBLIC_APP_URL ?? 'https://app.barakahsuite.com').replace(
@@ -205,6 +220,68 @@ export default function MyImplementationsPage() {
               </div>
             )}
           </div>
+
+          {(data.profile.salesCode ||
+            (data.referredCustomers && data.referredCustomers.length > 0)) && (
+            <div style={{ marginBottom: 16 }}>
+              <Card title={`My Referred Customers (${data.referredCustomers?.length ?? 0})`}>
+                <p className="small muted" style={{ marginTop: 0 }}>
+                  Businesses that registered using your sales referral link or code.
+                </p>
+                {!data.referredCustomers || data.referredCustomers.length === 0 ? (
+                  <EmptyState icon="users" title="No customers signed up with your link yet">
+                    Share your sign-up referral link above — anyone who registers through it will
+                    appear here automatically.
+                  </EmptyState>
+                ) : (
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Company</th>
+                          <th>Signed up</th>
+                          <th>Plan &amp; Status</th>
+                          <th>Payment</th>
+                          <th className="num">Total Paid</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.referredCustomers.map((c) => (
+                          <tr key={c.id}>
+                            <td>
+                              <Link className="link" href={`/companies/${c.id}`}>
+                                <strong>{c.name}</strong>
+                              </Link>
+                              <div className="small muted">
+                                {c.ownerEmail ?? c.ownerPhone ?? '—'}
+                              </div>
+                            </td>
+                            <td className="small muted">
+                              {new Date(c.createdAt).toLocaleDateString('en-NG', {
+                                dateStyle: 'medium',
+                              })}
+                            </td>
+                            <td>
+                              <div>{c.planName ?? 'No plan'}</div>
+                              <StatusBadge status={c.subscriptionStatus} />
+                            </td>
+                            <td>
+                              <Badge tone={c.isPaying ? 'success' : 'warning'}>
+                                {c.isPaying ? `Paid (${c.paymentCount})` : 'Not paid yet'}
+                              </Badge>
+                            </td>
+                            <td className="num">
+                              <strong>{formatNaira(c.totalPaidKobo)}</strong>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
 
           <Card title="Assigned & Logged Implementations">
             {data.implementations.length === 0 ? (
