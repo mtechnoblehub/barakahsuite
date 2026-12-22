@@ -204,6 +204,18 @@ export function readInventoryCsv(text: string): {
       taxRateBp = Math.round(num * 100);
     }
 
+    // Same limits as an item group made by hand (item_groups_name_check: 2–120 characters).
+    const groupName = get('group');
+    if (groupName && (groupName.length < 2 || groupName.length > 120)) {
+      return {
+        line,
+        name,
+        sku,
+        status: 'invalid',
+        reason: `Group "${groupName.length > 40 ? `${groupName.slice(0, 40)}…` : groupName}" must be 2 to 120 characters`,
+      };
+    }
+
     const nameKey = name.toLowerCase();
     const skuKey = sku?.toLowerCase();
     let dup: string | undefined;
@@ -217,7 +229,7 @@ export function readInventoryCsv(text: string): {
       name,
       sku,
       itemType,
-      groupName: get('group') || undefined,
+      groupName: groupName || undefined,
       unit: get('unit') || undefined,
       unitPrice,
       costPrice,
