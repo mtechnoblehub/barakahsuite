@@ -430,6 +430,20 @@ function CompaniesList() {
           ))}
         </SelectField>
         <SelectField
+          label="Salesperson"
+          value={filters.salesStaffId ?? ''}
+          onChange={(e) => set('salesStaffId', e.target.value)}
+        >
+          <option value="">Anyone</option>
+          {facets?.staff
+            .filter((s) => s.salesCode)
+            .map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name} ({s.salesCode})
+              </option>
+            ))}
+        </SelectField>
+        <SelectField
           label="Sort by"
           value={filters.sort ?? 'newest'}
           onChange={(e) => set('sort', e.target.value === 'newest' ? '' : e.target.value)}
@@ -660,23 +674,38 @@ function CompaniesList() {
             onChange={(e) => setPlanKey(e.target.value)}
           />
           <SelectField
-            label="Partner (optional)"
+            label="Partner or Salesperson (optional)"
             value={partnerCode}
             onChange={(e) => setPartnerCode(e.target.value)}
             disabled={!partnerOpts}
           >
-            <option value="">{partnerOpts ? 'No partner' : 'Loading partners…'}</option>
-            {partnerOpts?.map((o) => (
-              <option key={o.id} value={o.referralCode}>
-                {o.name}
-                {o.organizationName ? ` · ${o.organizationName}` : ''} ({o.referralCode})
-              </option>
-            ))}
+            <option value="">{partnerOpts ? 'None' : 'Loading…'}</option>
+            {facets?.staff.some((s) => s.salesCode) && (
+              <optgroup label="Salespeople">
+                {facets.staff
+                  .filter((s) => s.salesCode)
+                  .map((s) => (
+                    <option key={s.id} value={s.salesCode!}>
+                      {s.name} ({s.salesCode})
+                    </option>
+                  ))}
+              </optgroup>
+            )}
+            {partnerOpts && partnerOpts.length > 0 && (
+              <optgroup label="Partners">
+                {partnerOpts.map((o) => (
+                  <option key={o.id} value={o.referralCode}>
+                    {o.name}
+                    {o.organizationName ? ` · ${o.organizationName}` : ''} ({o.referralCode})
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </SelectField>
           <p className="small muted" style={{ margin: '-6px 0 0' }}>
             {pickedPartner && !pickedPartner.activated
               ? `${pickedPartner.name} is still onboarding: this business is credited to them now, and commission starts once they are activated.`
-              : 'The partner who brought this business in. They earn commission on its subscription payments.'}
+              : 'The partner or salesperson who brought this business in. They earn commission on its subscription payments.'}
           </p>
           <div className="actions" style={{ justifyContent: 'flex-end' }}>
             <Button type="button" variant="secondary" onClick={() => setAddOpen(false)}>

@@ -30,6 +30,7 @@ export interface CompanyRow {
   lastActiveAt: string | null;
   invoices: number;
   referralCode: string | null;
+  salesperson?: { id: string; name: string; salesCode: string | null } | null;
   tags: string[];
   assignee: { id: string; name: string } | null;
   signals: {
@@ -55,7 +56,7 @@ export interface Facets {
   plans: Array<{ key: string; name: string }>;
   states: string[];
   tags: Array<{ tag: string; count: number }>;
-  staff: Array<{ id: string; name: string; role: string }>;
+  staff: Array<{ id: string; name: string; role: string; salesCode?: string | null }>;
 }
 
 export interface Alerts {
@@ -79,6 +80,7 @@ export const FILTER_KEYS = [
   'attention',
   'tag',
   'assignee',
+  'salesStaffId',
   'referral',
   'sort',
 ] as const;

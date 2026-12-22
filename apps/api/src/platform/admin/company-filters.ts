@@ -47,6 +47,7 @@ export const companyFilters = z
       .regex(/^(me|none|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)
       .optional(),
     referral: z.string().trim().max(60).optional(),
+    salesStaffId: z.string().uuid().optional(),
     sort: z.enum(SORTS).default('newest'),
   })
   .strict();
@@ -56,7 +57,7 @@ export const EFFECTIVE_SQL = `CASE
     WHEN s.id IS NULL THEN 'none'
     WHEN s.status = 'trialing' THEN CASE WHEN s.trial_ends_at IS NULL OR now() > s.trial_ends_at THEN 'expired' ELSE 'trialing' END
     WHEN s.status IN ('active', 'past_due') THEN
-      CASE WHEN s.status = 'active' AND p.tier = 'free' THEN 'active'
+      CASE WHEN s.status = 'active' AND p.tier IN ('free', 'demo') THEN 'active'
            WHEN s.current_period_end IS NULL THEN 'expired'
            WHEN now() <= s.current_period_end THEN 'active'
            WHEN s.cancel_at_period_end THEN 'cancelled'
@@ -76,7 +77,8 @@ export const BASE_CTE = `WITH base AS (
          (SELECT count(*)::int FROM sales_invoices si WHERE si.tenant_id = t.id AND si.status = 'issued') AS invoices,
          o.email AS owner_email, o.phone AS owner_phone, o.verified AS owner_verified,
          COALESCE((SELECT array_agg(ct.tag ORDER BY ct.tag) FROM company_tags ct WHERE ct.company_id = t.id), '{}') AS tags,
-         ca.staff_id AS assignee_id, pu.name AS assignee_name
+         ca.staff_id AS assignee_id, pu.name AS assignee_name,
+         sp.id AS sales_staff_id, sp.name AS sales_staff_name, sp.sales_code AS sales_staff_code
     FROM tenants t
     LEFT JOIN subscriptions s ON s.tenant_id = t.id
     LEFT JOIN plan_versions pv ON pv.id = s.plan_version_id
@@ -88,6 +90,14 @@ export const BASE_CTE = `WITH base AS (
     ) o ON true
     LEFT JOIN company_assignments ca ON ca.company_id = t.id
     LEFT JOIN platform_users pu ON pu.id = ca.staff_id
+    LEFT JOIN LATERAL (
+      SELECT u.id, u.name, u.sales_code
+        FROM platform_users u
+       WHERE u.id = t.sales_staff_id
+          OR (u.sales_code IS NOT NULL AND UPPER(COALESCE(t.referral_code, '')) = UPPER(u.sales_code))
+       ORDER BY (u.id = t.sales_staff_id) DESC
+       LIMIT 1
+    ) sp ON true
 )`;
 
 const ATTENTION_SQL: Record<(typeof ATTENTION)[number], string> = {
@@ -132,6 +142,7 @@ export function filterSql(
   if (f.state) w.push(`lower(state) = lower(${p(f.state)})`);
   if (f.tag) w.push(`${p(f.tag)} = ANY(tags)`);
   if (f.referral) w.push(`referral_code = ${p(f.referral)}`);
+  if (f.salesStaffId) w.push(`sales_staff_id = ${p(f.salesStaffId)}::uuid`);
   if (f.assignee === 'none') w.push('assignee_id IS NULL');
   else if (f.assignee) w.push(`assignee_id = ${p(f.assignee)}::uuid`);
   if (f.attention) w.push(`(${ATTENTION_SQL[f.attention]})`);

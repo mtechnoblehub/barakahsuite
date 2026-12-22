@@ -327,6 +327,69 @@ export default function StaffPerformancePage() {
   const [payTarget, setPayTarget] = useState<SalesHistoryRow | null>(null);
   const [payRef, setPayRef] = useState('');
 
+  // Salesperson customer drill-down modal
+  const [custModal, setCustModal] = useState<{
+    staffId: string;
+    staffName: string;
+    salesCode: string | null;
+    loading: boolean;
+    error: string | null;
+    customers: Array<{
+      id: string;
+      name: string;
+      ownerEmail: string | null;
+      ownerPhone: string | null;
+      createdAt: string;
+      planName: string | null;
+      subscriptionStatus: string;
+      totalPaidKobo: string;
+      paymentCount: number;
+      lastPaymentAt: string | null;
+      isPaying: boolean;
+    }>;
+  } | null>(null);
+
+  const openSalesCustomers = useCallback(
+    async (staffId: string, staffName: string, salesCode: string | null) => {
+      setCustModal({ staffId, staffName, salesCode, loading: true, error: null, customers: [] });
+      try {
+        const res = await get<{
+          customers: Array<{
+            id: string;
+            name: string;
+            ownerEmail: string | null;
+            ownerPhone: string | null;
+            createdAt: string;
+            planName: string | null;
+            subscriptionStatus: string;
+            totalPaidKobo: string;
+            paymentCount: number;
+            lastPaymentAt: string | null;
+            isPaying: boolean;
+          }>;
+        }>(`/admin/staff-performance/sales/${staffId}/customers`);
+        setCustModal({
+          staffId,
+          staffName,
+          salesCode,
+          loading: false,
+          error: null,
+          customers: res.customers,
+        });
+      } catch (err) {
+        setCustModal({
+          staffId,
+          staffName,
+          salesCode,
+          loading: false,
+          error: (err as ApiError).message,
+          customers: [],
+        });
+      }
+    },
+    [],
+  );
+
   // Custom / Position KPI modal (create or edit)
   const [ckOpen, setCkOpen] = useState(false);
   const [ckEditId, setCkEditId] = useState<string | null>(null);
@@ -797,6 +860,7 @@ export default function StaffPerformancePage() {
                           <th className="num-col">Policy Bonus</th>
                           <th className="num-col">Comm. Earned</th>
                           <th className="num-col">Paid / Outstanding</th>
+                          <th>Customers</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -858,6 +922,17 @@ export default function StaffPerformancePage() {
                                 <div className="small muted">
                                   Due: {formatNaira(r.commissionOutstandingKobo)}
                                 </div>
+                              </td>
+                              <td>
+                                <Button
+                                  small
+                                  variant="secondary"
+                                  onClick={() =>
+                                    void openSalesCustomers(r.staffId, r.name, r.salesCode)
+                                  }
+                                >
+                                  View customers
+                                </Button>
                               </td>
                             </tr>
                           ))}
@@ -1611,6 +1686,101 @@ export default function StaffPerformancePage() {
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Salesperson Customers Drill-Down Modal */}
+      <Modal
+        open={Boolean(custModal)}
+        title={`Customers · ${custModal?.staffName ?? ''}`}
+        onClose={() => setCustModal(null)}
+      >
+        {custModal && (
+          <div className="stack">
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <span className="small muted">
+                {custModal.salesCode ? (
+                  <>
+                    Code: <code>{custModal.salesCode}</code>
+                  </>
+                ) : (
+                  'Direct attribution'
+                )}{' '}
+                · {custModal.customers.length} total (
+                {custModal.customers.filter((c) => c.isPaying).length} paying)
+              </span>
+              <Link
+                className="link small"
+                href={`/companies?salesStaffId=${encodeURIComponent(custModal.staffId)}`}
+                onClick={() => setCustModal(null)}
+              >
+                Open in Companies →
+              </Link>
+            </div>
+            {custModal.loading ? (
+              <Skeleton lines={4} />
+            ) : custModal.error ? (
+              <Alert tone="danger">{custModal.error}</Alert>
+            ) : custModal.customers.length === 0 ? (
+              <EmptyState icon="building-2" title="No customers attributed yet">
+                Businesses that sign up with this salesperson&apos;s link or code appear here.
+              </EmptyState>
+            ) : (
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Company</th>
+                      <th>Plan &amp; Status</th>
+                      <th>Payment</th>
+                      <th className="num-col">Total Paid</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {custModal.customers.map((c) => (
+                      <tr key={c.id}>
+                        <td>
+                          <Link
+                            className="link"
+                            href={`/companies/${c.id}`}
+                            onClick={() => setCustModal(null)}
+                          >
+                            <strong>{c.name}</strong>
+                          </Link>
+                          <div className="small muted">
+                            {c.ownerEmail ?? c.ownerPhone ?? '—'} ·{' '}
+                            {new Date(c.createdAt).toLocaleDateString('en-NG', {
+                              dateStyle: 'medium',
+                            })}
+                          </div>
+                        </td>
+                        <td>
+                          <div>{c.planName ?? 'No plan'}</div>
+                          <StatusBadge status={c.subscriptionStatus} />
+                        </td>
+                        <td>
+                          <Badge tone={c.isPaying ? 'success' : 'warning'}>
+                            {c.isPaying ? `Paid (${c.paymentCount})` : 'Not paid yet'}
+                          </Badge>
+                        </td>
+                        <td className="num num-col">
+                          <strong>{formatNaira(c.totalPaidKobo)}</strong>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </Modal>
 
       {/* Mark Commission Paid Modal */}

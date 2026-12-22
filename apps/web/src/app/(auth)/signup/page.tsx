@@ -24,7 +24,7 @@ const legalLink = (path: string) => (c: ReactNode) => (
 function SignupForm() {
   const router = useRouter();
   const t = useTranslations('auth');
-  const ref = useSearchParams().get('ref') ?? undefined;
+  const refParam = useSearchParams().get('ref') ?? '';
   const [f, setF] = useState({
     businessName: '',
     ownerName: '',
@@ -32,6 +32,7 @@ function SignupForm() {
     phone: '',
     password: '',
   });
+  const [referralCode, setReferralCode] = useState(refParam);
   const banks = usePartnerBanks();
   const [bank, setBank] = useState('');
   const key = useRef(newIdempotencyKey()); // a double tap sends the same key, so one company is made, not two
@@ -53,7 +54,7 @@ function SignupForm() {
           ownerName: f.ownerName.trim(),
           email: f.email.trim(),
           phone: f.phone.trim(),
-          ...(ref ? { referralCode: ref } : {}),
+          ...(referralCode.trim() ? { referralCode: referralCode.trim().toUpperCase() } : {}),
           ...(bank ? { virtualAccountBank: bank } : {}),
         },
       });
@@ -134,6 +135,15 @@ function SignupForm() {
           value={bank}
           onChange={setBank}
           error={field('virtualAccountBank')}
+        />
+        <TextField
+          label="Referral or sales code (optional)"
+          name="referralCode"
+          value={referralCode}
+          onChange={(e) => setReferralCode(e.target.value)}
+          placeholder="e.g. SLS-AMINA-4K9P"
+          autoComplete="off"
+          error={field('referralCode')}
         />
         <Button type="submit" loading={s.pending} disabled={!hydrated}>
           {t('createAccount')}

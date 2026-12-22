@@ -59,6 +59,7 @@ export interface CompanyListRow {
   lastActiveAt: string | null;
   invoices: number;
   referralCode: string | null;
+  salesperson: { id: string; name: string; salesCode: string | null } | null;
   tags: string[];
   assignee: { id: string; name: string } | null;
   signals: {
@@ -99,6 +100,13 @@ const toRow = (x: Record<string, unknown>): CompanyListRow => ({
   lastActiveAt: iso(x.last_active),
   invoices: x.invoices as number,
   referralCode: (x.referral_code as string | null) ?? null,
+  salesperson: x.sales_staff_id
+    ? {
+        id: x.sales_staff_id as string,
+        name: (x.sales_staff_name as string) ?? '',
+        salesCode: (x.sales_staff_code as string | null) ?? null,
+      }
+    : null,
   tags: (x.tags as string[]) ?? [],
   assignee: x.assignee_id
     ? { id: x.assignee_id as string, name: (x.assignee_name as string) ?? '' }
@@ -176,7 +184,9 @@ export class PlatformCompaniesService {
           `SELECT DISTINCT state FROM tenants WHERE state IS NOT NULL AND state <> '' ORDER BY state`,
         ),
         tx.query(`SELECT tag, count(*)::int AS n FROM company_tags GROUP BY tag ORDER BY tag`),
-        tx.query(`SELECT id, name, role FROM platform_users WHERE status = 'active' ORDER BY name`),
+        tx.query(
+          `SELECT id, name, role, sales_code FROM platform_users WHERE status = 'active' ORDER BY name`,
+        ),
       ]);
       return {
         plans: plans.rows.map((x) => ({ key: x.key as string, name: x.name as string })),
@@ -186,6 +196,7 @@ export class PlatformCompaniesService {
           id: x.id as string,
           name: x.name as string,
           role: x.role as string,
+          salesCode: (x.sales_code as string | null) ?? null,
         })),
       };
     });

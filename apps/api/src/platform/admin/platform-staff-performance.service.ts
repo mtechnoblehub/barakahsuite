@@ -1069,6 +1069,114 @@ export class PlatformStaffPerformanceService {
     });
   }
 
+  async listSalesCustomers(staffId: string, opts: { from?: string; to?: string } = {}) {
+    return this.db.tx(async (tx) => {
+      const sp = (
+        await tx.query<{
+          id: string;
+          name: string;
+          email: string;
+          sales_code: string | null;
+          commission_bps: number;
+        }>(
+          `SELECT id, name, email, sales_code, COALESCE(commission_bps, 0)::int AS commission_bps
+             FROM platform_users
+            WHERE id = $1`,
+          [staffId],
+        )
+      ).rows[0];
+      if (!sp) throw new DomainError('NOT_FOUND', 404, 'Staff member not found');
+
+      const params: unknown[] = [sp.id, sp.sales_code];
+      let dateClause = '';
+      if (opts.from && opts.to) {
+        params.push(opts.from, opts.to);
+        dateClause = `AND (t.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $3::date AND $4::date`;
+      }
+
+      const rows = (
+        await tx.query<{
+          id: string;
+          name: string;
+          owner_email: string | null;
+          owner_phone: string | null;
+          created_at: Date;
+          referral_code: string | null;
+          plan_name: string | null;
+          plan_tier: string | null;
+          sub_status: string | null;
+          total_paid_kobo: string;
+          payment_count: number;
+          last_payment_at: Date | null;
+        }>(
+          `SELECT t.id,
+                  t.name,
+                  o.email AS owner_email,
+                  o.phone AS owner_phone,
+                  t.created_at,
+                  t.referral_code,
+                  p.name AS plan_name,
+                  p.tier AS plan_tier,
+                  s.status AS sub_status,
+                  COALESCE(pay.total_paid, 0)::text AS total_paid_kobo,
+                  COALESCE(pay.payment_count, 0)::int AS payment_count,
+                  pay.last_payment_at
+             FROM tenants t
+             LEFT JOIN subscriptions s ON s.tenant_id = t.id
+             LEFT JOIN plan_versions pv ON pv.id = s.plan_version_id
+             LEFT JOIN plans p ON p.id = pv.plan_id
+             LEFT JOIN LATERAL (
+               SELECT u.email, u.phone
+                 FROM tenant_users tu
+                 JOIN users u ON u.id = tu.user_id
+                 JOIN roles ro ON ro.id = tu.role_id
+                WHERE tu.tenant_id = t.id AND ro.key = 'owner'
+                ORDER BY tu.created_at ASC
+                LIMIT 1
+             ) o ON true
+             LEFT JOIN LATERAL (
+               SELECT SUM(st.amount_paid) AS total_paid,
+                      COUNT(*)::int AS payment_count,
+                      MAX(st.created_at) AS last_payment_at
+                 FROM settlements st
+                WHERE st.tenant_id = t.id AND st.amount_paid > 0
+             ) pay ON true
+            WHERE (t.sales_staff_id = $1
+                   OR ($2::text IS NOT NULL AND UPPER(COALESCE(t.referral_code, '')) = UPPER($2)))
+              ${dateClause}
+            ORDER BY t.created_at DESC
+            LIMIT 200`,
+          params,
+        )
+      ).rows;
+
+      return {
+        staff: {
+          id: sp.id,
+          name: sp.name,
+          email: sp.email,
+          salesCode: sp.sales_code,
+          commissionBps: sp.commission_bps,
+        },
+        customers: rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          ownerEmail: r.owner_email,
+          ownerPhone: r.owner_phone,
+          createdAt: r.created_at.toISOString(),
+          referralCode: r.referral_code,
+          planName: r.plan_name,
+          planTier: r.plan_tier,
+          subscriptionStatus: r.sub_status ?? 'none',
+          totalPaidKobo: r.total_paid_kobo,
+          paymentCount: r.payment_count,
+          lastPaymentAt: r.last_payment_at ? r.last_payment_at.toISOString() : null,
+          isPaying: BigInt(r.total_paid_kobo) > 0n,
+        })),
+      };
+    });
+  }
+
   async createCustomKpi(
     staff: StaffProfile,
     input: {

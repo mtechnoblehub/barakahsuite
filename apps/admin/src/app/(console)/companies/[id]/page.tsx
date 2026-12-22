@@ -229,6 +229,27 @@ function CompanyPage() {
                 <dd>
                   {day(c.createdAt)} ({relative(c.createdAt)})
                 </dd>
+                <dt>Salesperson</dt>
+                <dd>
+                  {c.salesperson ? (
+                    <>
+                      <Link
+                        className="link"
+                        href={`/companies?salesStaffId=${encodeURIComponent(c.salesperson.id)}`}
+                      >
+                        {c.salesperson.name}
+                      </Link>
+                      {c.salesperson.salesCode && (
+                        <>
+                          {' '}
+                          <span className="muted small">({c.salesperson.salesCode})</span>
+                        </>
+                      )}
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </dd>
                 <dt>Referred by code</dt>
                 <dd>{c.referralCode ?? '—'}</dd>
               </dl>

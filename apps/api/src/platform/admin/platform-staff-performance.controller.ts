@@ -144,6 +144,17 @@ export class PlatformStaffPerformanceController {
     return this.svc.getAnalytics({ staffId, department, from, to });
   }
 
+  @Get('sales/:staffId/customers')
+  salesCustomers(
+    @Req() req: StaffRequest,
+    @Param('staffId', uuid) staffId: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    need(req.staff!, 'staff_kpi:manage');
+    return this.svc.listSalesCustomers(staffId, { from, to });
+  }
+
   @Get('my-implementations')
   myImplementations(@Req() req: StaffRequest) {
     need(req.staff!, 'companies:read');
