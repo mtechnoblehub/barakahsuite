@@ -1,7 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
+import { EntitlementsService } from '../access/entitlements.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { BillingService, type SettleOutcome } from '../billing/billing.service.js';
+import { FREE_PLAN_KEY } from '../billing/plans.js';
 import { GatewayError, PaymentGateway, type Bank } from '../billing/payment-gateway.js';
 import { Clock } from '../common/clock.js';
 import { DomainError } from '../common/domain-error.js';
@@ -34,6 +36,7 @@ export class InvoicePaymentsService implements OnModuleInit {
 
   constructor(
     @Inject(DbService) private readonly db: DbService,
+    @Inject(EntitlementsService) private readonly entitlements: EntitlementsService,
     @Inject(PaymentGateway) private readonly gateway: PaymentGateway,
     @Inject(BillingService) private readonly billing: BillingService,
     @Inject(SalesService) private readonly sales: SalesService,
@@ -47,9 +50,25 @@ export class InvoicePaymentsService implements OnModuleInit {
     this.billing.registerSettler(PREFIX, (ref) => this.settle(ref));
   }
 
+  private async isPaidPlan(tenantId: string): Promise<boolean> {
+    const e = await this.entitlements.snapshot(tenantId);
+    return e.planKey !== FREE_PLAN_KEY;
+  }
+
+  private async assertPaidPlan(tenantId: string): Promise<void> {
+    if (!(await this.isPaidPlan(tenantId))) {
+      throw fail(
+        'PLAN_UPGRADE_REQUIRED',
+        402,
+        'Online invoice payments are available on paid plans (Starter and above). Upgrade your plan to connect a bank account.',
+      );
+    }
+  }
+
   // ------------------------------------------------------------ the business's side
 
   async status(tenantId: string) {
+    const planAllowed = await this.isPaidPlan(tenantId);
     return this.db.forTenant(tenantId, async (tx) => {
       const r = (
         await tx.query(
@@ -58,13 +77,15 @@ export class InvoicePaymentsService implements OnModuleInit {
       ).rows[0];
       return r
         ? {
+            planAllowed,
             connected: true,
-            enabled: r.is_enabled as boolean,
+            enabled: planAllowed && (r.is_enabled as boolean),
             bankName: r.bank_name as string,
             accountLast4: r.account_last4 as string,
             accountName: r.account_name as string,
           }
         : {
+            planAllowed,
             connected: false,
             enabled: false,
             bankName: null,
@@ -87,7 +108,8 @@ export class InvoicePaymentsService implements OnModuleInit {
     }
   }
 
-  async lookup(bankCode: string, accountNumber: string) {
+  async lookup(bankCode: string, accountNumber: string, tenantId?: string) {
+    if (tenantId) await this.assertPaidPlan(tenantId);
     const r = await this.gateway.resolveAccount(bankCode, accountNumber).catch((e) => {
       if (e instanceof GatewayError) throw gatewayDown();
       throw e;
@@ -105,6 +127,7 @@ export class InvoicePaymentsService implements OnModuleInit {
     a: { tenantId: string; userId: string },
     i: { bankCode: string; accountNumber: string },
   ) {
+    await this.assertPaidPlan(a.tenantId);
     const bank = (await this.banks()).find((b) => b.code === i.bankCode);
     if (!bank) throw fail('UNKNOWN_BANK', 422, 'Choose a bank from the list');
     const { accountName } = await this.lookup(i.bankCode, i.accountNumber);
@@ -166,6 +189,7 @@ export class InvoicePaymentsService implements OnModuleInit {
   }
 
   async setEnabled(a: { tenantId: string }, enabled: boolean) {
+    if (enabled) await this.assertPaidPlan(a.tenantId);
     await this.db.forTenant(a.tenantId, async (tx) => {
       const r = await tx.query(
         `UPDATE payment_accounts SET is_enabled=$1, updated_at=now() WHERE is_enabled <> $1`,
@@ -188,6 +212,12 @@ export class InvoicePaymentsService implements OnModuleInit {
 
   async start(token: string, email: string) {
     const { tenantId, invoiceId } = await this.docs.resolve(token, false);
+    if (!(await this.isPaidPlan(tenantId)))
+      throw fail(
+        'ONLINE_PAYMENT_OFF',
+        409,
+        'This business does not take payment online. Use the bank details on the invoice',
+      );
     const inv = await this.sales.get(tenantId, invoiceId);
     const owing = BigInt(inv.outstanding);
     if (!OPEN.includes(inv.status) || owing <= 0n)

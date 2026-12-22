@@ -37,7 +37,7 @@ export class InvoicePaymentsController {
   @RequirePermission('org:settings:edit')
   @RateLimit({ name: 'payout-lookup', limit: 30, windowSeconds: 3600, by: 'ip' })
   lookup(@Body(new ZodValidationPipe(account)) b: z.infer<typeof account>) {
-    return this.pay.lookup(b.bankCode, b.accountNumber);
+    return this.pay.lookup(b.bankCode, b.accountNumber, actor().tenantId);
   }
   @Put()
   @RequirePermission('org:settings:edit')

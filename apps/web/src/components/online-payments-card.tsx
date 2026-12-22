@@ -1,12 +1,23 @@
 'use client';
-import { Alert, Badge, Button, Card, SelectField, TextField, useToast } from '@barakah/ui';
+import {
+  Alert,
+  Badge,
+  Button,
+  buttonClass,
+  Card,
+  SelectField,
+  TextField,
+  useToast,
+} from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { type FormEvent, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSubmit } from '@/lib/use-submit';
 
 interface Status {
+  planAllowed?: boolean;
   connected: boolean;
   enabled: boolean;
   bankName: string | null;
@@ -18,12 +29,13 @@ export function OnlinePaymentsCard({ canEdit }: { canEdit: boolean }) {
   const toast = useToast();
   const qc = useQueryClient();
   const status = useApi<Status>('/accounting/online-payments');
+  const planAllowed = status.data?.planAllowed !== false;
   const [changing, setChanging] = useState(false);
   const banks = useApi<{ banks: Array<{ name: string; code: string }> }>(
     '/accounting/online-payments/banks',
     undefined,
     {
-      enabled: canEdit && (changing || status.data?.connected === false),
+      enabled: canEdit && planAllowed && (changing || status.data?.connected === false),
     },
   );
   const [bankCode, setBankCode] = useState('');
@@ -84,6 +96,26 @@ export function OnlinePaymentsCard({ canEdit }: { canEdit: boolean }) {
       </p>
       {status.isPending ? null : status.isError ? (
         <Alert tone="danger">{status.error.message}</Alert>
+      ) : !planAllowed ? (
+        <Alert tone="info">
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+            }}
+          >
+            <span>
+              Online invoice payments are available on paid plans (Starter and above). Upgrade your
+              plan to connect a payout bank account and accept online card payments.
+            </span>
+            <Link className={buttonClass('primary')} href="/billing">
+              Upgrade plan
+            </Link>
+          </div>
+        </Alert>
       ) : (
         <>
           {s?.connected && !changing && (
