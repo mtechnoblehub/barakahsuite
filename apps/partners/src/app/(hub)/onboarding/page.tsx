@@ -143,7 +143,10 @@ export default function PartnerOnboardingPage() {
     editingIdentity ||
     partner.kycStatus === 'pending' ||
     partner.kycStatus === 'correction_requested';
-  const idOk = idNumber.trim().length >= 4;
+  // Influencers / strategic community partners do not need to submit NIN or other ID numbers.
+  const isInfluencer =
+    partner.category === 'strategic' || partner.category.toLowerCase().includes('influencer');
+  const idOk = isInfluencer || idNumber.trim().length >= 4;
   const accountOk = /^\d{10}$/.test(bankAccountNo.trim());
   const orgOk = orgName.trim().length >= 2;
   const kycMissing = !orgOk || !idOk || !bankName.trim() || !accountOk || !bankAccountName.trim();
@@ -167,9 +170,13 @@ export default function PartnerOnboardingPage() {
         phone: phone.trim() || undefined,
         locationState: stateName.trim() || undefined,
         locationCity: city.trim() || undefined,
-        kycIdType: idType,
-        kycIdNumber: idNumber.trim(),
-        kycCacNumber: cacNumber.trim() || undefined,
+        ...(isInfluencer
+          ? {}
+          : {
+              kycIdType: idType,
+              kycIdNumber: idNumber.trim(),
+              kycCacNumber: cacNumber.trim() || undefined,
+            }),
         bankName: bankName.trim(),
         bankAccountNo: bankAccountNo.trim(),
         bankAccountName: bankAccountName.trim(),
@@ -442,36 +449,38 @@ export default function PartnerOnboardingPage() {
                   />
                 </div>
               </fieldset>
-              <fieldset className="ph-fieldset">
-                <legend>{t('identity.proof')}</legend>
-                <div className="form-grid">
-                  <SelectField
-                    label={t('fields.idType')}
-                    value={idType}
-                    onChange={(e) => setIdType(e.target.value)}
-                  >
-                    {ID_TYPES.map((v) => (
-                      <option key={v} value={v}>
-                        {t(`idTypes.${v}`)}
-                      </option>
-                    ))}
-                  </SelectField>
-                  <TextField
-                    label={t('fields.idNumber')}
-                    value={idNumber}
-                    onChange={(e) => setIdNumber(e.target.value)}
-                    required
-                    autoComplete="off"
-                    error={tried && !idOk ? t('errors.id') : undefined}
-                  />
-                  <TextField
-                    label={t('fields.cac')}
-                    value={cacNumber}
-                    onChange={(e) => setCacNumber(e.target.value)}
-                    hint={t('fields.cacHint')}
-                  />
-                </div>
-              </fieldset>
+              {!isInfluencer && (
+                <fieldset className="ph-fieldset">
+                  <legend>{t('identity.proof')}</legend>
+                  <div className="form-grid">
+                    <SelectField
+                      label={t('fields.idType')}
+                      value={idType}
+                      onChange={(e) => setIdType(e.target.value)}
+                    >
+                      {ID_TYPES.map((v) => (
+                        <option key={v} value={v}>
+                          {t(`idTypes.${v}`)}
+                        </option>
+                      ))}
+                    </SelectField>
+                    <TextField
+                      label={t('fields.idNumber')}
+                      value={idNumber}
+                      onChange={(e) => setIdNumber(e.target.value)}
+                      required
+                      autoComplete="off"
+                      error={tried && !idOk ? t('errors.id') : undefined}
+                    />
+                    <TextField
+                      label={t('fields.cac')}
+                      value={cacNumber}
+                      onChange={(e) => setCacNumber(e.target.value)}
+                      hint={t('fields.cacHint')}
+                    />
+                  </div>
+                </fieldset>
+              )}
               <fieldset className="ph-fieldset">
                 <legend>{t('identity.payTo')}</legend>
                 <div className="form-grid">

@@ -154,8 +154,8 @@ export class PartnerPortalService {
       phone?: string;
       locationState?: string;
       locationCity?: string;
-      kycIdType: string;
-      kycIdNumber: string;
+      kycIdType?: string;
+      kycIdNumber?: string;
       kycCacNumber?: string;
       bankName: string;
       bankAccountNo: string;
@@ -163,6 +163,18 @@ export class PartnerPortalService {
       payoutAccountType: 'bank' | 'virtual';
     },
   ) {
+    const isInfluencer =
+      partner.category === 'strategic' || partner.category.toLowerCase().includes('influencer');
+    const idType = isInfluencer ? null : input.kycIdType?.trim() || null;
+    const idNumber = isInfluencer ? null : input.kycIdNumber?.trim() || null;
+    if (!isInfluencer && (!idType || !idNumber)) {
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        400,
+        'Proof of identity (ID type and ID number) is required.',
+      );
+    }
+
     return this.db.tx(async (tx) => {
       const nextStage = partner.onboardingStage === 'active' ? 'active' : 'kyc_review';
       await tx.query(
@@ -188,9 +200,9 @@ export class PartnerPortalService {
           input.phone?.trim() || null,
           input.locationState?.trim() || null,
           input.locationCity?.trim() || null,
-          input.kycIdType.trim(),
-          input.kycIdNumber.trim(),
-          input.kycCacNumber?.trim() || null,
+          idType,
+          idNumber,
+          isInfluencer ? null : input.kycCacNumber?.trim() || null,
           input.bankName.trim(),
           input.bankAccountNo.trim(),
           input.bankAccountName.trim(),
