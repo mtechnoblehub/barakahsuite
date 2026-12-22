@@ -63,6 +63,8 @@ export interface CompanyDetail {
     category: string | null;
     country: string | null;
     statusChangedAt: string | null;
+    /** while deleted: the last moment it can be restored */
+    restoreUntil: string | null;
     statusChangedBy: string | null;
     ownerVerified: boolean;
   };

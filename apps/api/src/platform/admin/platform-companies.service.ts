@@ -77,6 +77,7 @@ export interface CompanyCounts {
   overdue: number;
   expired: number;
   suspended: number;
+  deleted: number;
 }
 
 const toRow = (x: Record<string, unknown>): CompanyListRow => ({
@@ -151,7 +152,8 @@ export class PlatformCompaniesService {
            count(*) FILTER (WHERE lifecycle = 'active' AND current_period_end <= now() + interval '7 days')::int AS plan_ending,
            count(*) FILTER (WHERE lifecycle = 'past_due')::int AS overdue,
            count(*) FILTER (WHERE lifecycle = 'expired')::int AS expired,
-           count(*) FILTER (WHERE lifecycle = 'suspended')::int AS suspended
+           count(*) FILTER (WHERE lifecycle = 'suspended')::int AS suspended,
+           count(*) FILTER (WHERE lifecycle = 'deleted')::int AS deleted
          FROM base`,
       )
     ).rows[0];
@@ -162,6 +164,7 @@ export class PlatformCompaniesService {
       overdue: r.overdue,
       expired: r.expired,
       suspended: r.suspended,
+      deleted: r.deleted,
     };
   }
 
@@ -309,7 +312,7 @@ export class PlatformCompaniesService {
       if (!head) throw new DomainError('NOT_FOUND', 404, 'That business was not found');
       const t = (
         await tx.query(
-          `SELECT t.address, t.phone, t.email, t.category, t.country, t.plan_key, t.status_changed_at,
+          `SELECT t.address, t.phone, t.email, t.category, t.country, t.plan_key, t.status_changed_at, t.restore_until,
                   su.name AS status_changed_by
              FROM tenants t LEFT JOIN platform_users su ON su.id = t.status_changed_by WHERE t.id = $1`,
           [id],
@@ -338,6 +341,7 @@ export class PlatformCompaniesService {
         category: (t?.category as string | null) ?? null,
         country: (t?.country as string | null) ?? null,
         statusChangedAt: iso(t?.status_changed_at),
+        restoreUntil: iso(t?.restore_until),
         statusChangedBy: (t?.status_changed_by as string | null) ?? null,
         ownerVerified: head.owner_verified === true,
       };

@@ -13,12 +13,12 @@ import { PlatformDbService, type PTx } from './platform-db.service.js';
 import { csvCell } from '../../common/csv.js';
 import { paged, pageSql, type Page } from './paging.js';
 
-/** Who a broadcast reaches: every business not closed, narrowed by status and plan. Sending and the preview count share it. */
+/** Who a broadcast reaches: every business not closed or deleted, narrowed by status and plan. Sending and the preview count share it. */
 const BROADCAST_AUDIENCE = `FROM tenants t
            LEFT JOIN subscriptions s ON s.tenant_id = t.id
            LEFT JOIN plan_versions pv ON pv.id = s.plan_version_id
            LEFT JOIN plans p ON p.id = pv.plan_id
-          WHERE t.status <> 'closed'
+          WHERE t.status NOT IN ('closed', 'deleted')
             AND ($1::text IS NULL OR t.status = $1 OR s.status = $1)
             AND ($2::text IS NULL OR p.key = $2)`;
 

@@ -345,7 +345,7 @@ export class PlatformParityService {
              (SELECT count(*)::int FROM bank_accounts b WHERE NOT b.is_active AND ($1::uuid IS NULL OR b.tenant_id = $1)) AS revoked_accounts,
              (SELECT count(*)::int FROM bank_accounts b WHERE b.verified_at IS NOT NULL AND ($1::uuid IS NULL OR b.tenant_id = $1)) AS verified_accounts,
              (SELECT count(DISTINCT b.tenant_id)::int FROM bank_accounts b WHERE b.is_active AND ($1::uuid IS NULL OR b.tenant_id = $1)) AS businesses_with_accounts,
-             (SELECT count(*)::int FROM tenants t WHERE t.status <> 'closed' AND ($1::uuid IS NULL OR t.id = $1)) AS total_businesses,
+             (SELECT count(*)::int FROM tenants t WHERE t.status NOT IN ('closed', 'deleted') AND ($1::uuid IS NULL OR t.id = $1)) AS total_businesses,
              COALESCE((
                SELECT SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END)
                  FROM bank_statement_lines l

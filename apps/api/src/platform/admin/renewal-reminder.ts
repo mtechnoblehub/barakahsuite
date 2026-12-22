@@ -63,6 +63,8 @@ export function renewalReminder(f: ReminderFacts, now: Date): Reminder {
       return { skip: 'the owner cancelled the plan' };
     case 'suspended':
       return { skip: 'the business is suspended' };
+    case 'deleted':
+      return { skip: 'the business is deleted' };
     case 'closed':
       return { skip: 'the business is closed' };
     default:

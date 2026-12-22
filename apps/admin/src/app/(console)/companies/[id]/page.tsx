@@ -87,7 +87,16 @@ function CompanyPage() {
         actions={<Badge tone={life.tone}>{life.label}</Badge>}
       />
 
-      {c.lifecycle === 'suspended' || c.lifecycle === 'closed' ? (
+      {c.lifecycle === 'deleted' ? (
+        <Alert tone="danger">
+          Deleted
+          {c.statusChangedAt && ` on ${day(c.statusChangedAt)}`}
+          {c.statusChangedBy && ` by ${c.statusChangedBy}`}.
+          {c.statusReason && <> Reason given: {c.statusReason}</>} Nobody in this business can use
+          the app. It can be restored until {day(c.restoreUntil)} ({relative(c.restoreUntil)});
+          after that it is closed for good.
+        </Alert>
+      ) : c.lifecycle === 'suspended' || c.lifecycle === 'closed' ? (
         <Alert tone="danger">
           {c.lifecycle === 'suspended' ? 'Suspended' : 'Closed'}
           {c.statusChangedAt && ` on ${day(c.statusChangedAt)}`}

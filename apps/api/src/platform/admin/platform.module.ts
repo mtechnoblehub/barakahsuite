@@ -8,6 +8,7 @@ import { BillingService } from '../../billing/billing.service.js';
 import { FundingModule } from '../../funding/funding.module.js';
 import { NotificationsModule } from '../../notifications/notifications.module.js';
 import { OrgModule } from '../../org/org.module.js';
+import { CompanyDeletionJobs } from './company-deletion.jobs.js';
 import { CompanyOperations } from './company-operations.js';
 import {
   PlatformActionsController,
@@ -96,6 +97,7 @@ import { PlatformBlogService } from './platform-blog.service.js';
     PlatformDirectoryService,
     PlatformCompaniesService,
     CompanyOperations,
+    CompanyDeletionJobs,
     PlatformActionsService,
     PlatformApprovalsService,
     PlatformBulkService,

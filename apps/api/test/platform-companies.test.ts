@@ -118,6 +118,7 @@ describe('filters, sorting and counts', () => {
     expect(r.total).toBe(3);
     expect(Object.keys(r.counts).sort()).toEqual([
       'all',
+      'deleted',
       'expired',
       'overdue',
       'planEnding',

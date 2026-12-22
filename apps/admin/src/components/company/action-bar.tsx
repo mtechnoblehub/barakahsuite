@@ -10,7 +10,8 @@ type Key =
   | 'period'
   | 'suspend'
   | 'reinstate'
-  | 'close'
+  | 'delete'
+  | 'restore'
   | 'trial'
   | 'free'
   | 'plan'
@@ -26,7 +27,8 @@ export function ActionBar({ detail: d, reload }: { detail: CompanyDetail; reload
   const c = d.company;
   const base = `/admin/companies/${c.id}`;
   const close = () => setOpen(null);
-  const closed = c.status === 'closed';
+  // a deleted business is only restored; nothing else is changed until then
+  const closed = c.status === 'closed' || c.status === 'deleted';
   const sub = d.subscription;
 
   const buttons: Array<{ key: Key; label: string; icon: string; show: boolean; danger?: boolean }> =
@@ -54,11 +56,17 @@ export function ActionBar({ detail: d, reload }: { detail: CompanyDetail; reload
         show: can(d, 'companies:status') && c.status === 'suspended',
       },
       {
-        key: 'close',
-        label: 'Close for good',
-        icon: 'x',
+        key: 'delete',
+        label: 'Delete',
+        icon: 'trash-2',
         show: can(d, 'companies:close') && !closed,
         danger: true,
+      },
+      {
+        key: 'restore',
+        label: 'Restore',
+        icon: 'history',
+        show: can(d, 'companies:close') && c.status === 'deleted',
       },
       {
         key: 'trial',
@@ -168,17 +176,29 @@ export function ActionBar({ detail: d, reload }: { detail: CompanyDetail; reload
           run={(reason) => act('POST', `${base}/status`, { to: 'active', reason })}
         />
       )}
-      {open === 'close' && (
+      {open === 'delete' && (
         <ActionForm
-          title={`Ask to close ${c.name}`}
-          sub="Closing is permanent. A second super admin must approve it first."
-          consequence="Nothing changes until it is approved. If you are the only super admin it happens at once."
-          submit="Ask to close"
+          title={`Delete ${c.name}`}
+          sub="Nobody in this business will be able to use the app. You can restore it, as it was, for 30 days."
+          consequence="The owner is told by e-mail. After 30 days it is closed for good and can no longer be restored. Its records are kept."
+          submit="Delete"
           danger
-          done="Request sent for approval"
+          done="Business deleted"
           onClose={close}
           onDone={reload}
-          run={(reason) => act('POST', `${base}/close-request`, { reason })}
+          run={(reason) => act('POST', `${base}/delete`, { reason })}
+        />
+      )}
+      {open === 'restore' && (
+        <ActionForm
+          title={`Restore ${c.name}`}
+          sub="Puts the business back as it was before it was deleted, with all its records."
+          consequence="Everyone can sign in again and the owner is told by e-mail. A business that was suspended when it was deleted stays suspended."
+          submit="Restore"
+          done="Business restored"
+          onClose={close}
+          onDone={reload}
+          run={(reason) => act('POST', `${base}/restore`, { reason })}
         />
       )}
       {open === 'trial' && <TrialForm base={base} name={c.name} onClose={close} onDone={reload} />}

@@ -5,6 +5,7 @@ import {
   ROLE_PERMISSIONS,
   staffCan,
 } from '../src/platform/admin/staff-permissions.js';
+import { CompanyDeletionJobs } from '../src/platform/admin/company-deletion.jobs.js';
 import { migratorPool } from './helpers.js';
 import { bootPlatform, type Platform, PASSWORD } from './platform-helpers.js';
 
@@ -46,6 +47,21 @@ const audits = async (action: string, since: Date, has = '') =>
       [action, since],
     )
   ).rows.filter((r) => String(r.summary).includes(has));
+
+/** a confirmed business whose owner has turned on two-step sign-in, so a reset can be asked for */
+async function withTwoStep(name: string) {
+  const b = await P.business(name, { confirm: true });
+  const owner = await ownerLogin(b);
+  const setup = (await P.http.post('/me/2fa/enable').set(owner).expect(200)).body;
+  await P.http
+    .post('/me/2fa/confirm')
+    .set(owner)
+    .send({ code: totp(base32Decode(setup.secret), Date.now() / 1000) })
+    .expect(200);
+  return b;
+}
+const askReset = (token: string, b: { id: string; userId: string }, reason: string) =>
+  P.post(token, `/admin/companies/${b.id}/people/${b.userId}/reset-two-step`, { reason });
 
 describe('who may do what', () => {
   it('gives each role exactly the permissions written in the table', () => {
@@ -117,7 +133,8 @@ describe('who may do what', () => {
       ['/status', 'post', { to: 'suspended', reason: 'because' }, finance],
       [`/people/${who}/unlock`, 'post', {}, finance],
       [`/people/${who}/reset-two-step`, 'post', { reason: 'because' }, finance],
-      ['/close-request', 'post', { reason: 'because' }, finance],
+      ['/delete', 'post', { reason: 'because' }, finance],
+      ['/restore', 'post', { reason: 'because' }, finance],
       ['/notes', 'post', { body: 'hello' }, { token: 'bad' } as never],
     ];
     for (const [path, , body, s] of attempts) {
@@ -140,7 +157,7 @@ describe('who may do what', () => {
     // and kyc reviewers can write notes but not unlock people
     expect((await P.post(kyc.token, `${p}/notes`, { body: 'seen' })).status).toBe(200 | 201);
     expect((await P.post(kyc.token, `${p}/people/${who}/unlock`)).status).toBe(403);
-    for (const route of ['/status', '/notes', '/close-request'])
+    for (const route of ['/status', '/notes', '/delete', '/restore'])
       expect((await P.http.post(`${p}${route}`).send({})).status, route).toBe(401);
   });
 });
@@ -857,109 +874,149 @@ describe('notes, tags, follow-ups and who looks after a business', () => {
   });
 });
 
-describe('approvals: a second person for the sensitive things', () => {
-  it('needs a different super admin to close a business, and only then does it close', async () => {
-    const b = await P.business(`Close ${P.stamp}`, { confirm: true });
-    const support = await P.staff('support', 'Sam Support');
-    const second = await P.staff('super_admin', 'Sid Second');
+describe('delete and restore', () => {
+  const del = (id: string, reason = 'Owner asked us to delete it') =>
+    P.post(su.token, `/admin/companies/${id}/delete`, { reason });
+  const restore = (id: string, reason = 'Owner changed their mind') =>
+    P.post(su.token, `/admin/companies/${id}/restore`, { reason });
+
+  it('deletes with a reason, locks everyone out, tells the owner, and restores it as it was', async () => {
+    const b = await P.business(`Del ${P.stamp}`, { confirm: true });
+    const owner = await ownerLogin(b);
+    await P.http.get('/org/branches').set(owner).expect(200);
     const t0 = new Date(Date.now() - 1000);
-    expect(
-      (await P.post(support.token, `/admin/companies/${b.id}/close-request`, { reason: 'x' }))
-        .status,
-    ).toBe(422);
-    const req = (
-      await P.post(support.token, `/admin/companies/${b.id}/close-request`, {
-        reason: 'Owner asked in writing to close',
-      }).expect(201)
-    ).body;
-    expect(req.done).toBe(false);
-    expect((await detail(b.id)).company.status).toBe('active'); // asking changes nothing
-    expect((await detail(b.id)).approvals).toHaveLength(1);
-    // the same request cannot be asked twice
-    expect(
-      code(
-        await P.post(su.token, `/admin/companies/${b.id}/close-request`, {
-          reason: 'Owner asked in writing to close',
-        }),
-      ),
-    ).toBe('ALREADY_REQUESTED');
-    // the person who asked cannot decide it, and neither can a role without the right
-    expect((await P.post(support.token, `/admin/approvals/${req.id}/approve`, {})).status).toBe(
-      403,
-    );
-    // a second super admin can; the first super admin is "someone else" for this request
-    await P.post(second.token, `/admin/approvals/${req.id}/approve`, {
-      note: 'Checked the email',
-    }).expect(204);
-    expect((await detail(b.id)).company).toMatchObject({ lifecycle: 'closed', status: 'closed' });
-    expect(lastMail(b.email)!.subject).toMatch(/closed/);
-    const row = (
-      await P.get(su.token, '/admin/approvals?status=all&limit=100')
-    ).body.approvals.find((a: { id: string }) => a.id === req.id);
-    expect(row).toMatchObject({
-      status: 'approved',
-      decidedBy: 'Sid Second',
-      note: 'Checked the email',
-      requestedBy: 'Sam Support',
+
+    expect((await del(b.id, 'x')).status).toBe(422); // a reason is needed
+    await del(b.id).expect(204);
+
+    const refused = await P.http.get('/org/branches').set(owner);
+    expect(refused.status).toBe(403);
+    expect(code(refused)).toBe('TENANT_SUSPENDED');
+    const d = await detail(b.id);
+    expect(d.company).toMatchObject({
+      lifecycle: 'deleted',
+      status: 'deleted',
+      statusReason: 'Owner asked us to delete it',
+      statusChangedBy: 'Sue Super',
     });
-    expect((await audits('approval_granted', t0))[0]!.summary).toMatch(
-      /Approved: Close a business/,
+    const left = Date.parse(d.company.restoreUntil) - Date.now();
+    expect(left).toBeGreaterThan(30 * DAY - 60_000);
+    expect(left).toBeLessThanOrEqual(30 * DAY);
+    const listed = (await P.get(su.token, `/admin/companies?search=${b.name}&status=deleted`)).body;
+    expect(listed.total).toBe(1);
+    expect(listed.counts.deleted).toBeGreaterThanOrEqual(1);
+    expect((await audits('company_deleted', t0, b.name))[0]!.summary).toMatch(
+      /can be restored until .*Reason: Owner asked us to delete it/,
     );
-    // it cannot be decided twice, and a closed business is closed for good
-    expect(code(await P.post(second.token, `/admin/approvals/${req.id}/approve`, {}))).toBe(
-      'ALREADY_DECIDED',
-    );
+    const mail = lastMail(b.email)!;
+    expect(mail.subject).toMatch(/deleted/);
+    expect(mail.text).toMatch(/restored until/);
+
+    // nothing else is done to a deleted business
+    expect(code(await del(b.id))).toBe('ALREADY_DELETED');
     expect(
       code(
-        await P.post(su.token, `/admin/companies/${b.id}/status`, {
-          to: 'active',
-          reason: 'reopen it',
-        }),
+        await P.post(su.token, `/admin/companies/${b.id}/status`, { to: 'active', reason: 'undo' }),
       ),
-    ).toBe('ALREADY_CLOSED');
-    expect(
-      code(
-        await P.post(su.token, `/admin/companies/${b.id}/close-request`, {
-          reason: 'Closing again',
-        }),
-      ),
-    ).toBe('ALREADY_CLOSED');
+    ).toBe('DELETED');
+
+    expect((await restore(b.id, 'x')).status).toBe(422);
+    await restore(b.id).expect(204);
+    await P.http.get('/org/branches').set(owner).expect(200);
+    expect((await detail(b.id)).company).toMatchObject({
+      lifecycle: 'trialing',
+      status: 'active',
+      statusReason: null,
+      restoreUntil: null,
+    });
+    expect(lastMail(b.email)!.subject).toMatch(/restored/);
+    expect((await audits('company_restored', t0, b.name))[0]!.summary).toMatch(
+      /Reason: Owner changed their mind/,
+    );
+    expect(code(await restore(b.id))).toBe('NOT_DELETED');
   });
 
+  it('brings back a business that was suspended when it was deleted still suspended', async () => {
+    const b = await P.business(`DelSusp ${P.stamp}`, { confirm: true });
+    await P.post(su.token, `/admin/companies/${b.id}/status`, {
+      to: 'suspended',
+      reason: 'Unpaid for months',
+    }).expect(204);
+    await del(b.id).expect(204);
+    await restore(b.id).expect(204);
+    const c = (await detail(b.id)).company;
+    expect(c).toMatchObject({ status: 'suspended', lifecycle: 'suspended', restoreUntil: null });
+    expect(c.statusReason).toMatch(/stays suspended.*Owner changed their mind/);
+    expect(lastMail(b.email)!.subject).toMatch(/deleted/); // nobody told it is back while still locked out
+  });
+
+  it('cannot be restored after 30 days: the job closes it for good and keeps its records', async () => {
+    const b = await P.business(`DelOld ${P.stamp}`, { confirm: true });
+    const kept = await P.business(`DelNew ${P.stamp}`, { confirm: true });
+    await del(b.id).expect(204);
+    await del(kept.id).expect(204);
+    const mig = migratorPool();
+    await mig.query(
+      `UPDATE tenants SET restore_until = now() - interval '1 minute' WHERE id = $1`,
+      [b.id],
+    );
+    await mig.end();
+    expect(code(await restore(b.id))).toBe('RESTORE_EXPIRED');
+
+    const t0 = new Date(Date.now() - 1000);
+    const r = await P.app.get(CompanyDeletionJobs).tick();
+    expect(r).toMatchObject({ closed: expect.any(Number) });
+    expect((await detail(b.id)).company).toMatchObject({
+      status: 'closed',
+      lifecycle: 'closed',
+      restoreUntil: null,
+      statusReason: 'Owner asked us to delete it',
+    });
+    const audit = await P.pool.query(
+      `SELECT staff_name, summary FROM platform_audit WHERE action = 'company_closed' AND entity_id = $1 AND at >= $2`,
+      [b.id, t0],
+    );
+    expect(audit.rows[0]).toMatchObject({ staff_name: 'System' });
+    expect(audit.rows[0].summary).toMatch(/deleted 30 days ago and not restored/);
+    // its people and records are still there
+    expect(
+      (
+        await P.pool.query(`SELECT count(*)::int AS n FROM tenant_users WHERE tenant_id = $1`, [
+          b.id,
+        ])
+      ).rows[0].n,
+    ).toBeGreaterThan(0);
+    expect(code(await restore(b.id))).toBe('NOT_DELETED');
+    expect(code(await del(b.id))).toBe('ALREADY_CLOSED');
+    // one still within its 30 days is left alone
+    expect((await detail(kept.id)).company.status).toBe('deleted');
+  });
+});
+
+describe('approvals: a second person for the sensitive things', () => {
   it('can be refused, with a reason, or withdrawn, and a lapsed request cannot be approved', async () => {
     const support = await P.staff('support', 'Rae Support');
-    const b = await P.business(`Refuse ${P.stamp}`);
-    const r1 = (
-      await P.post(support.token, `/admin/companies/${b.id}/close-request`, {
-        reason: 'Maybe they want to close',
-      }).expect(201)
-    ).body;
+    const b = await withTwoStep(`Refuse ${P.stamp}`);
+    const twoStep = async () => (await detail(b.id)).people.members[0].twoStep as boolean;
+    const r1 = (await askReset(support.token, b, 'Maybe they lost the phone').expect(201)).body;
     expect((await P.post(su.token, `/admin/approvals/${r1.id}/reject`, {})).status).toBe(422); // a refusal says why
     await P.post(su.token, `/admin/approvals/${r1.id}/reject`, {
       note: 'Owner has not confirmed',
     }).expect(204);
-    expect((await detail(b.id)).company.status).toBe('active');
+    expect(await twoStep()).toBe(true);
     expect(
       (await P.get(su.token, '/admin/approvals?status=all&limit=100')).body.approvals.find(
         (a: { id: string }) => a.id === r1.id,
       ).status,
     ).toBe('rejected');
     // a refused request can be asked again
-    const r2 = (
-      await P.post(support.token, `/admin/companies/${b.id}/close-request`, {
-        reason: 'Owner confirmed by phone',
-      }).expect(201)
-    ).body;
+    const r2 = (await askReset(support.token, b, 'Owner confirmed by phone').expect(201)).body;
     await P.post(support.token, `/admin/approvals/${r2.id}/cancel`).expect(204);
     expect(code(await P.post(su.token, `/admin/approvals/${r2.id}/approve`, {}))).toBe(
       'ALREADY_DECIDED',
     );
     // one that waited too long
-    const r3 = (
-      await P.post(support.token, `/admin/companies/${b.id}/close-request`, {
-        reason: 'Third time lucky',
-      }).expect(201)
-    ).body;
+    const r3 = (await askReset(support.token, b, 'Third time lucky').expect(201)).body;
     const mig = migratorPool();
     await mig.query(
       `UPDATE platform_approvals SET expires_at = now() - interval '1 hour' WHERE id = $1`,
@@ -967,7 +1024,7 @@ describe('approvals: a second person for the sensitive things', () => {
     );
     await mig.end();
     expect(code(await P.post(su.token, `/admin/approvals/${r3.id}/approve`, {}))).toBe('EXPIRED');
-    expect((await detail(b.id)).company.status).toBe('active');
+    expect(await twoStep()).toBe(true);
     const listed = (
       await P.get(su.token, '/admin/approvals?status=all&limit=100')
     ).body.approvals.find((a: { id: string }) => a.id === r3.id);
@@ -982,14 +1039,10 @@ describe('approvals: a second person for the sensitive things', () => {
   it('shows a person who can only ask their own requests, and a super admin all of them', async () => {
     const a = await P.staff('support', 'Ann Support');
     const c = await P.staff('support', 'Cy Support');
-    const b1 = await P.business(`Scope1 ${P.stamp}`);
-    const b2 = await P.business(`Scope2 ${P.stamp}`);
-    await P.post(a.token, `/admin/companies/${b1.id}/close-request`, { reason: 'Ann asks' }).expect(
-      201,
-    );
-    await P.post(c.token, `/admin/companies/${b2.id}/close-request`, { reason: 'Cy asks' }).expect(
-      201,
-    );
+    const b1 = await withTwoStep(`Scope1 ${P.stamp}`);
+    const b2 = await withTwoStep(`Scope2 ${P.stamp}`);
+    await askReset(a.token, b1, 'Ann asks').expect(201);
+    await askReset(c.token, b2, 'Cy asks').expect(201);
     const mine = (await P.get(a.token, '/admin/approvals?status=pending').expect(200)).body
       .approvals as Array<{ requestedBy: string; canDecide: boolean }>;
     expect(mine.every((x) => x.requestedBy === 'Ann Support')).toBe(true);
@@ -1058,7 +1111,7 @@ describe('approvals: a second person for the sensitive things', () => {
   it('is done at once when the person asking is the only super admin, and the record says so', async () => {
     // every other super admin made by earlier tests is switched off for a moment, then switched back on
     const lone = await P.staff('super_admin', 'Lone Admin');
-    const b = await P.business(`Alone ${P.stamp}`, { confirm: true });
+    const b = await withTwoStep(`Alone ${P.stamp}`);
     const others = (
       await P.pool.query(
         `SELECT id FROM platform_users WHERE role='super_admin' AND status='active' AND id <> $1`,
@@ -1070,13 +1123,10 @@ describe('approvals: a second person for the sensitive things', () => {
       await P.pool.query(`UPDATE platform_users SET status='disabled' WHERE id = ANY($1::uuid[])`, [
         others,
       ]);
-      const r = (
-        await P.post(lone.token, `/admin/companies/${b.id}/close-request`, {
-          reason: 'Test of the only-super-admin rule',
-        }).expect(201)
-      ).body;
+      const r = (await askReset(lone.token, b, 'Test of the only-super-admin rule').expect(201))
+        .body;
       expect(r.done).toBe(true);
-      expect((await detail(b.id, lone.token)).company.status).toBe('closed');
+      expect((await detail(b.id, lone.token)).people.members[0].twoStep).toBe(false);
       const row = (
         await P.get(lone.token, '/admin/approvals?status=all&limit=100')
       ).body.approvals.find((a: { id: string }) => a.id === r.id);

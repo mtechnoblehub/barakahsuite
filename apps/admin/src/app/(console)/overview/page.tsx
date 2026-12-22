@@ -398,7 +398,13 @@ export default function OverviewPage() {
                     </span>
                   </span>
                   {t.status !== 'active' ? (
-                    <Badge tone="danger">{t.status === 'suspended' ? 'Suspended' : 'Closed'}</Badge>
+                    <Badge tone="danger">
+                      {t.status === 'suspended'
+                        ? 'Suspended'
+                        : t.status === 'deleted'
+                          ? 'Deleted'
+                          : 'Closed'}
+                    </Badge>
                   ) : t.subscription ? (
                     <Badge tone={SUB_BADGE[t.subscription] ?? 'neutral'}>
                       {STATUS.find((s) => s.key === t.subscription)?.label ?? t.subscription}

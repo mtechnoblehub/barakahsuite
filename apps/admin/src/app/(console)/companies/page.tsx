@@ -61,12 +61,14 @@ const TABS: Array<{ key: string; label: string; count: keyof Counts; set: Filter
   { key: 'overdue', label: 'Payment overdue', count: 'overdue', set: { status: 'past_due' } },
   { key: 'expired', label: 'Expired', count: 'expired', set: { status: 'expired' } },
   { key: 'suspended', label: 'Suspended', count: 'suspended', set: { status: 'suspended' } },
+  { key: 'deleted', label: 'Deleted', count: 'deleted', set: { status: 'deleted' } },
 ];
 
 function activeTab(f: Filters): string {
   if (f.status === 'past_due') return 'overdue';
   if (f.status === 'expired') return 'expired';
   if (f.status === 'suspended') return 'suspended';
+  if (f.status === 'deleted') return 'deleted';
   if (f.attention === 'trial_ending' && !f.status) return 'trial';
   if (f.attention === 'plan_ending' && !f.status) return 'plan';
   return !f.status && !f.attention ? 'all' : '';
@@ -356,6 +358,7 @@ function CompaniesList() {
               'cancelled',
               'none',
               'suspended',
+              'deleted',
               'closed',
             ] as const
           ).map((s) => (

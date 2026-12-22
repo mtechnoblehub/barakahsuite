@@ -99,6 +99,18 @@ export class PlatformActionsService {
     await this.send(n);
   }
 
+  // ------------------------------------------------------------------ delete and restore (30 days)
+
+  async deleteCompany(staff: StaffProfile, id: string, reason: string, ip?: string) {
+    const n = await this.db.tx((tx) => this.ops.deleteCompany(tx, staff, id, reason, ip));
+    await this.send(n);
+  }
+
+  async restoreCompany(staff: StaffProfile, id: string, reason: string, ip?: string) {
+    const n = await this.db.tx((tx) => this.ops.restoreCompany(tx, staff, id, reason, ip));
+    await this.send(n);
+  }
+
   // ------------------------------------------------------------------ the subscription
 
   async extendTrial(staff: StaffProfile, id: string, days: number, reason: string, ip?: string) {

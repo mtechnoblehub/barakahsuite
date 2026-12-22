@@ -226,6 +226,9 @@ export class BillingJobs implements OnApplicationBootstrap, OnModuleDestroy {
   private remind(tenantId: string, kind: string, anchor: Date, trial: boolean): Promise<boolean> {
     return this.db.forTenantJob(tenantId, async (tx) => {
       const day = anchor.toISOString().slice(0, 10);
+      // no "renew your plan" e-mails to a business staff have deleted or closed
+      const t = await tx.query(`SELECT status FROM tenants WHERE id = $1`, [tenantId]);
+      if (['deleted', 'closed'].includes(t.rows[0]?.status as string)) return false;
       const r = await tx.query(
         `INSERT INTO billing_reminders (tenant_id, kind, anchor) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING kind`,
         [tenantId, kind, day],

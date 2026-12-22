@@ -135,6 +135,28 @@ export class PlatformActionsController {
     await this.act.setStatus(req.staff!, id, b.to, b.reason, req.ip);
   }
 
+  // ---- delete (restorable for 30 days, then closed for good), restore
+  @Post('delete')
+  @HttpCode(204)
+  async remove(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(reasonOnly)) b: z.infer<typeof reasonOnly>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:close');
+    await this.act.deleteCompany(req.staff!, id, b.reason, req.ip);
+  }
+  @Post('restore')
+  @HttpCode(204)
+  async restore(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(reasonOnly)) b: z.infer<typeof reasonOnly>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:close');
+    await this.act.restoreCompany(req.staff!, id, b.reason, req.ip);
+  }
+
   // ---- the subscription
   @Post('subscription/extend-trial')
   extendTrial(
@@ -325,19 +347,6 @@ export class PlatformApprovalsController {
     @Inject(PlatformApprovalsService) private readonly approvals: PlatformApprovalsService,
   ) {}
 
-  @Post('companies/:id/close-request')
-  closeRequest(
-    @Param('id', uuid) id: string,
-    @Body(new ZodValidationPipe(reasonOnly)) b: z.infer<typeof reasonOnly>,
-    @Req() req: StaffRequest,
-  ) {
-    need(req.staff!, 'companies:close');
-    return this.approvals.request(
-      req.staff!,
-      { action: 'close_company', companyId: id, reason: b.reason },
-      req.ip,
-    );
-  }
   @Post('companies/:id/people/:userId/reset-two-step')
   resetTwoStep(
     @Param('id', uuid) id: string,

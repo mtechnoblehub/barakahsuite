@@ -19,6 +19,7 @@ export const LIFECYCLES = [
   'cancelled',
   'none',
   'suspended',
+  'deleted',
   'closed',
 ] as const;
 

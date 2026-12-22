@@ -8,6 +8,7 @@ export type Lifecycle =
   | 'cancelled'
   | 'none'
   | 'suspended'
+  | 'deleted'
   | 'closed';
 
 export interface CompanyRow {
@@ -47,6 +48,7 @@ export interface Counts {
   overdue: number;
   expired: number;
   suspended: number;
+  deleted: number;
 }
 
 export interface Facets {
@@ -94,6 +96,7 @@ export const LIFECYCLE: Record<
   cancelled: { label: 'Cancelled', tone: 'neutral' },
   none: { label: 'No plan', tone: 'neutral' },
   suspended: { label: 'Suspended', tone: 'danger' },
+  deleted: { label: 'Deleted', tone: 'danger' },
   closed: { label: 'Closed', tone: 'danger' },
 };
 

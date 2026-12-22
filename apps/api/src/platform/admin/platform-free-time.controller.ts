@@ -63,7 +63,7 @@ async function eligible(tx: PTx, who: z.infer<typeof audience>): Promise<string[
          JOIN subscriptions s ON s.tenant_id = t.id
          JOIN plan_versions pv ON pv.id = s.plan_version_id
          JOIN plans p ON p.id = pv.plan_id
-        WHERE t.status <> 'closed' AND p.tier <> 'free' AND s.status = ANY($1)
+        WHERE t.status NOT IN ('closed', 'deleted') AND p.tier <> 'free' AND s.status = ANY($1)
         ORDER BY t.created_at
         LIMIT ${MAX_AT_ONCE + 1}`,
       [statuses],
