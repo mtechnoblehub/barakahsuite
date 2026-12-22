@@ -172,14 +172,14 @@ export function FreeTierQuotaCard({
               style={{
                 padding: '10px 12px',
                 borderRadius: 10,
-                background: 'var(--bg-subtle, #f4f7f5)',
-                border: '1px solid var(--border, #dce4df)',
+                background: 'var(--surface-subtle)',
+                border: '1px solid var(--border)',
               }}
             >
               <div className="muted" style={{ marginBottom: 4 }}>
                 {m.label}
               </div>
-              <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>
+              <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--ink)', marginBottom: 6 }}>
                 {m.used.toLocaleString()} / {m.limit.toLocaleString()}
               </div>
               <div className="progress" style={{ blockSize: 5 }}>
@@ -192,14 +192,14 @@ export function FreeTierQuotaCard({
           style={{
             padding: '10px 12px',
             borderRadius: 10,
-            background: 'var(--bg-subtle, #f4f7f5)',
-            border: '1px solid var(--border, #dce4df)',
+            background: 'var(--surface-subtle)',
+            border: '1px solid var(--border)',
           }}
         >
           <div className="muted" style={{ marginBottom: 4 }}>
             Items &amp; services
           </div>
-          <div style={{ fontWeight: 700, fontSize: 14, color: '#1f6b45' }}>Unlimited</div>
+          <div style={{ fontWeight: 700, fontSize: 14, color: 'var(--primary)' }}>Unlimited</div>
         </div>
       </div>
 
@@ -218,8 +218,9 @@ export function FreeTierQuotaCard({
             style={{
               padding: '4px 10px',
               borderRadius: 999,
-              background: 'var(--bg-subtle, #f4f7f5)',
-              border: '1px solid var(--border, #dce4df)',
+              background: 'var(--surface-subtle)',
+              border: '1px solid var(--border)',
+              color: 'var(--ink)',
             }}
           >
             {label}: <strong>{count}</strong>
