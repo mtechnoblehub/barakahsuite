@@ -12,6 +12,8 @@ interface Overview {
   newThisWeek: number;
   signupsByMonth: Array<{ month: string; count: number }>;
   subscriptions: Record<string, number>;
+  /** on a paid plan whose paid period has not ended */
+  activeSubscribers: number;
   trialsEndingSoon: number;
   /** null for roles that may not read finance figures */
   revenue: {
@@ -85,7 +87,7 @@ const today = () =>
   });
 
 const STATUS: Array<{ key: string; label: string; cls: string }> = [
-  { key: 'active', label: 'Paying', cls: 'b0' },
+  { key: 'active', label: 'Active plan', cls: 'b0' },
   { key: 'trialing', label: 'On a trial', cls: 'b1' },
   { key: 'past_due', label: 'Payment overdue', cls: 'b2' },
   { key: 'expired', label: 'Expired', cls: 'b4' },
@@ -142,7 +144,7 @@ export default function OverviewPage() {
     );
 
   const subs = data.subscriptions;
-  const paying = subs.active ?? 0;
+  const paying = data.activeSubscribers ?? 0;
   const trialing = subs.trialing ?? 0;
   const pastDue = subs.past_due ?? 0;
   const totalSubs = STATUS.reduce((a, s) => a + (subs[s.key] ?? 0), 0);
@@ -177,7 +179,8 @@ export default function OverviewPage() {
             </h1>
             <p>
               {n(data.tenants)} {data.tenants === 1 ? 'business' : 'businesses'} on the platform:{' '}
-              {n(paying)} paying and {n(trialing)} on a trial.{' '}
+              {n(paying)} active {paying === 1 ? 'subscriber' : 'subscribers'} and {n(trialing)} on
+              a trial.{' '}
               {attention.length === 0
                 ? 'Nothing needs your attention right now.'
                 : `${n(attention.reduce((a, x) => a + x.count, 0))} things need your attention.`}
@@ -230,10 +233,12 @@ export default function OverviewPage() {
           hint="Across all businesses"
         />
         <Stat
-          label="Paying"
+          label="Active subscribers"
           icon="credit-card"
           value={n(paying)}
-          hint={pastDue > 0 ? `${n(pastDue)} payment overdue` : 'Subscriptions up to date'}
+          hint={
+            pastDue > 0 ? `${n(pastDue)} payment overdue` : 'On a paid plan, paid period running'
+          }
         />
         <Stat
           label="On a trial"

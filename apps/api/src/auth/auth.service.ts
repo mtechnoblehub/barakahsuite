@@ -1340,28 +1340,92 @@ export class AuthService {
         [userId, now],
       );
     });
-    const login = `${this.env.APP_BASE_URL.replace(/\/$/, '')}/login`;
+    await this.sendWelcome(o);
+  }
+
+  /**
+   * Staff send a person who has not taken over their account yet new login details: a temporary password they
+   * must change at first sign-in, and, to fix a mistyped address, a corrected e-mail. Every link sent before
+   * stops working. Returns whether the e-mail was handed to the mail provider.
+   */
+  async staffResendLogin(
+    userId: string,
+    o: {
+      email: string;
+      ownerName: string;
+      businessName: string;
+      password: string;
+      tenantId: string;
+    },
+  ): Promise<boolean> {
+    const issues = checkPasswordPolicy(o.password, o.email);
+    if (issues.length)
+      throw new DomainError(
+        'WEAK_PASSWORD',
+        422,
+        'Choose a stronger password',
+        issues.map((i) => ({ path: 'password', message: i, code: i })),
+      );
+    const hash = await hashPassword(o.password);
+    const now = this.clock.now().toISOString();
     try {
-      await this.mail.send({
-        to: o.email,
-        kind: 'notification',
-        token: '',
-        subject: `Your Barakah Suite account for ${o.businessName} is ready`,
-        text: [
-          `Hello ${o.ownerName},`,
-          '',
-          `Barakah Suite has set up an account for ${o.businessName}. Sign in here: ${login}`,
-          '',
-          `Login (your e-mail address): ${o.email}`,
-          `Password: ${o.password}`,
-          '',
-          'For your security, change this password immediately after you sign in. You will be asked to choose your own password before you can use the app.',
-          '',
-          'If you were not expecting this e-mail, reply to it and we will look into it.',
-        ].join('\n'),
+      await this.db.forUser(userId, async (tx) => {
+        await tx.query(
+          `UPDATE users SET email = $2, password_hash = $3, must_change_password = true, failed_login_count = 0,
+                  locked_until = NULL, email_verified_at = $4 WHERE id = $1`,
+          [userId, o.email, hash, now],
+        );
+        await tx.query(
+          `UPDATE email_tokens SET used_at = $2 WHERE user_id = $1 AND used_at IS NULL`,
+          [userId, now],
+        );
       });
     } catch (e) {
+      if ((e as { constraint?: string }).constraint === 'users_email_lower_uq')
+        throw fail(
+          'EMAIL_ALREADY_REGISTERED',
+          409,
+          'Another account already uses this e-mail address',
+        );
+      throw e;
+    }
+    return this.sendWelcome(o);
+  }
+
+  private async sendWelcome(o: {
+    email: string;
+    ownerName: string;
+    businessName: string;
+    password: string;
+    /** recorded against the business, so it shows in its e-mail list whatever address it went to */
+    tenantId?: string;
+  }): Promise<boolean> {
+    const login = `${this.env.APP_BASE_URL.replace(/\/$/, '')}/login`;
+    try {
+      return await this.mail.send(
+        {
+          to: o.email,
+          kind: 'notification',
+          token: '',
+          subject: `Your Barakah Suite account for ${o.businessName} is ready`,
+          text: [
+            `Hello ${o.ownerName},`,
+            '',
+            `Barakah Suite has set up an account for ${o.businessName}. Sign in here: ${login}`,
+            '',
+            `Login (your e-mail address): ${o.email}`,
+            `Password: ${o.password}`,
+            '',
+            'For your security, change this password immediately after you sign in. You will be asked to choose your own password before you can use the app.',
+            '',
+            'If you were not expecting this e-mail, reply to it and we will look into it.',
+          ].join('\n'),
+        },
+        o.tenantId ? { tenantId: o.tenantId } : {},
+      );
+    } catch (e) {
       this.log.error({ err: e }, 'could not send onboarding welcome e-mail');
+      return false;
     }
   }
 

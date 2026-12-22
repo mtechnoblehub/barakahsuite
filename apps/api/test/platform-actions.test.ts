@@ -134,6 +134,12 @@ describe('who may do what', () => {
       [`/people/${who}/unlock`, 'post', {}, finance],
       [`/people/${who}/reset-two-step`, 'post', { reason: 'because' }, finance],
       ['/delete', 'post', { reason: 'because' }, finance],
+      [
+        `/people/${who}/login-details`,
+        'post',
+        { password: 'Temp-pass-2026', reason: 'because' },
+        finance,
+      ],
       ['/restore', 'post', { reason: 'because' }, finance],
       ['/notes', 'post', { body: 'hello' }, { token: 'bad' } as never],
     ];
@@ -623,6 +629,37 @@ describe('the subscription', () => {
     await P.post(su.token, url, { from: '21-08-2026', to, reason: 'Wrong format' }).expect(422);
   });
 
+  it('counts active subscribers: a paid plan in date, not a trial, not a deleted business', async () => {
+    const count = async () =>
+      (await P.get(su.token, '/admin/overview').expect(200)).body.activeSubscribers as number;
+    const before = await count();
+    const b = await P.business(`Subscriber ${P.stamp}`);
+    expect(await count()).toBe(before); // on a trial
+    await P.post(su.token, `/admin/companies/${b.id}/subscription/offline-payment`, {
+      planKey: planA,
+      period: 'monthly',
+      bankReference: `TRF-${P.stamp}-sub`,
+    }).expect(201);
+    expect(await count()).toBe(before + 1);
+    // a paid period that has ended no longer counts
+    const mig = migratorPool();
+    await mig.query(
+      `UPDATE subscriptions SET current_period_end = now() - interval '1 hour' WHERE tenant_id = $1`,
+      [b.id],
+    );
+    expect(await count()).toBe(before);
+    await mig.query(
+      `UPDATE subscriptions SET current_period_end = now() + interval '20 days' WHERE tenant_id = $1`,
+      [b.id],
+    );
+    await mig.end();
+    expect(await count()).toBe(before + 1);
+    await P.post(su.token, `/admin/companies/${b.id}/delete`, {
+      reason: 'Test of the count',
+    }).expect(204);
+    expect(await count()).toBe(before);
+  });
+
   it('shows revenue received between two days, and all-time revenue on the overview', async () => {
     const b = await P.business(`Revenue ${P.stamp}`);
     const url = `/admin/companies/${b.id}/subscription/offline-payment`;
@@ -679,6 +716,103 @@ describe('the subscription', () => {
 });
 
 describe('help for the people in a business', () => {
+  const sendLogin = (b: { id: string; userId: string }, body: object) =>
+    P.post(su.token, `/admin/companies/${b.id}/people/${b.userId}/login-details`, body);
+  const member = async (b: { id: string }) => (await detail(b.id)).people.members[0];
+
+  it('sends an owner who never got in new login details, which work at once and must be changed', async () => {
+    const b = await P.business(`Login ${P.stamp}`); // never confirmed the e-mail
+    const oldLink = P.mail.last('verify_email', b.email)!.token;
+    expect(await member(b)).toMatchObject({ emailConfirmed: false, awaitingSignIn: true });
+    const t0 = new Date(Date.now() - 1000);
+
+    expect((await sendLogin(b, { password: 'Temp-pass-2026', reason: 'x' })).status).toBe(422);
+    expect((await sendLogin(b, { password: 'short1', reason: 'No e-mail came' })).status).toBe(422);
+    const r = await sendLogin(b, { password: 'Temp-pass-2026', reason: 'No e-mail came' }).expect(
+      201,
+    );
+    expect(r.body).toEqual({ email: b.email, sent: true });
+
+    const mail = lastMail(b.email)!;
+    expect(mail.subject).toMatch(new RegExp(`account for ${b.name} is ready`));
+    expect(mail.text).toContain('Password: Temp-pass-2026');
+    // signs in with it at once, and must choose their own
+    const login = await P.http
+      .post('/auth/login')
+      .send({ email: b.email, password: 'Temp-pass-2026' })
+      .expect(200);
+    const me = await P.http
+      .get('/me')
+      .set({ authorization: `Bearer ${login.body.accessToken}` })
+      .expect(200);
+    expect(me.body.credentialsChangeRequired).toBe(true);
+    // the old password and the old confirmation link no longer work
+    await P.http.post('/auth/login').send({ email: b.email, password: PASSWORD }).expect(401);
+    expect((await P.http.post('/auth/verify-email').send({ token: oldLink })).status).not.toBe(204);
+    // the record says why, never the password
+    const a = (await audits('login_details_resent', t0, b.email))[0]!;
+    expect(a.summary).toMatch(/temporary password.*Reason: No e-mail came/);
+    expect(a.summary).not.toContain('Temp-pass-2026');
+    // still waiting until they set their own, so it can be sent again
+    expect((await member(b)).awaitingSignIn).toBe(true);
+  });
+
+  it('corrects a mistyped address and sends the login there; the old address stops working', async () => {
+    const b = await P.business(`Typo ${P.stamp}`);
+    const fixed = `fixed.${P.stamp}@dir.test`;
+    const t0 = new Date(Date.now() - 1000);
+    // an address someone else already uses is refused
+    const other = await P.business(`Taken ${P.stamp}`);
+    expect(
+      code(
+        await sendLogin(b, {
+          email: other.email,
+          password: 'Temp-pass-2026',
+          reason: 'Typo in address',
+        }),
+      ),
+    ).toBe('EMAIL_ALREADY_REGISTERED');
+
+    const r = await sendLogin(b, {
+      email: ` ${fixed.toUpperCase()} `,
+      password: 'Temp-pass-2026',
+      reason: 'Typo in address',
+    }).expect(201);
+    expect(r.body).toEqual({ email: fixed, sent: true });
+    expect(lastMail(fixed)!.text).toContain(`Login (your e-mail address): ${fixed}`);
+    await P.http.post('/auth/login').send({ email: fixed, password: 'Temp-pass-2026' }).expect(200);
+    await P.http
+      .post('/auth/login')
+      .send({ email: b.email, password: 'Temp-pass-2026' })
+      .expect(401);
+    expect((await member(b)).email).toBe(fixed);
+    expect((await audits('person_email_corrected', t0, fixed))[0]!.summary).toContain(
+      `from ${b.email} to ${fixed}`,
+    );
+    // the e-mail shows on the business's list of e-mails sent
+    const emails = (
+      await P.get(su.token, `/admin/companies/${b.id}/activity?section=emails`).expect(200)
+    ).body;
+    expect(JSON.stringify(emails)).toContain(fixed);
+  });
+
+  it('refuses someone already using their own password, and a deleted business', async () => {
+    const b = await P.business(`InUse ${P.stamp}`, { confirm: true });
+    expect((await member(b)).awaitingSignIn).toBe(false);
+    expect(code(await sendLogin(b, { password: 'Temp-pass-2026', reason: 'Asked to reset' }))).toBe(
+      'ACCOUNT_IN_USE',
+    );
+    await P.http.post('/auth/login').send({ email: b.email, password: PASSWORD }).expect(200);
+
+    const gone = await P.business(`Gone ${P.stamp}`);
+    await P.post(su.token, `/admin/companies/${gone.id}/delete`, {
+      reason: 'Signed up twice',
+    }).expect(204);
+    expect(
+      code(await sendLogin(gone, { password: 'Temp-pass-2026', reason: 'No e-mail came' })),
+    ).toBe('NOT_ACTIVE');
+  });
+
   it('unlocks a person, signs them out everywhere, and only people who belong to that business', async () => {
     const b = await P.business(`Help ${P.stamp}`, { confirm: true });
     const other = await P.business(`Help2 ${P.stamp}`, { confirm: true });

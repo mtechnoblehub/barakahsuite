@@ -79,6 +79,14 @@ const offlineBody = z
   })
   .strict();
 const noteBody = z.object({ body: note }).strict();
+const loginBody = z
+  .object({
+    /** a corrected address; leave out to send to the one on record */
+    email: z.string().trim().toLowerCase().email().max(254).optional(),
+    password: z.string().min(12, 'Use at least 12 characters').max(200),
+    reason,
+  })
+  .strict();
 const tagsBody = z.object({ tags: z.array(z.string().trim().min(1).max(40)).max(20) }).strict();
 const followupBody = z
   .object({
@@ -277,6 +285,16 @@ export class PlatformActionsController {
   ) {
     need(req.staff!, 'support:act');
     await this.act.resendVerification(req.staff!, id, userId, req.ip);
+  }
+  @Post('people/:userId/login-details')
+  loginDetails(
+    @Param('id', uuid) id: string,
+    @Param('userId', uuid) userId: string,
+    @Body(new ZodValidationPipe(loginBody)) b: z.infer<typeof loginBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'support:act');
+    return this.act.resendLogin(req.staff!, id, userId, b, req.ip);
   }
   @Post('invitations/:invitationId/resend')
   @HttpCode(204)

@@ -406,7 +406,9 @@ export class PlatformCompaniesService {
     const r = await tx.query(
       `SELECT u.id, u.name, u.email, u.phone, ro.name AS role, ro.key AS role_key, tu.status, tu.last_used_at, tu.created_at,
               (u.totp_enabled_at IS NOT NULL) AS two_step, (u.email_verified_at IS NOT NULL) AS verified,
-              (u.locked_until IS NOT NULL AND u.locked_until > now()) AS locked, (u.password_hash IS NULL) AS google_only
+              (u.locked_until IS NOT NULL AND u.locked_until > now()) AS locked, (u.password_hash IS NULL) AS google_only,
+              ((u.email_verified_at IS NULL OR u.must_change_password)
+                AND NOT EXISTS (SELECT 1 FROM user_identities ui WHERE ui.user_id = u.id)) AS awaiting_sign_in
          FROM tenant_users tu JOIN users u ON u.id = tu.user_id JOIN roles ro ON ro.id = tu.role_id
         WHERE tu.tenant_id = $1 ORDER BY (ro.key = 'owner') DESC, tu.created_at`,
       [id],
@@ -432,6 +434,8 @@ export class PlatformCompaniesService {
         emailConfirmed: x.verified as boolean,
         locked: x.locked as boolean,
         googleOnly: x.google_only as boolean,
+        /** has not taken over the account yet, so staff may send new login details */
+        awaitingSignIn: x.awaiting_sign_in === true,
       })),
       invitations: inv.rows.map((x) => ({
         id: x.id as string,

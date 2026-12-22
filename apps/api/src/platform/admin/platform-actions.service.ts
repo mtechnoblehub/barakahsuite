@@ -326,6 +326,71 @@ export class PlatformActionsService {
     await this.auth.resendVerification(email);
   }
 
+  /**
+   * New login details for a person who has not taken over their account yet (e-mail never confirmed, or still on
+   * the password staff set, and no Google sign-in): a temporary password, and optionally a corrected e-mail
+   * address. Someone already using their own password must use "Forgot password" instead.
+   */
+  async resendLogin(
+    staff: StaffProfile,
+    companyId: string,
+    userId: string,
+    input: { email?: string; password: string; reason: string },
+    ip?: string,
+  ): Promise<{ email: string; sent: boolean }> {
+    const who = await this.db.tx(async (tx) => {
+      const t = (await tx.query(`SELECT name, status FROM tenants WHERE id = $1`, [companyId]))
+        .rows[0];
+      if (!t) throw fail('NOT_FOUND', 404, 'That business was not found');
+      if (t.status === 'deleted' || t.status === 'closed')
+        throw fail('NOT_ACTIVE', 409, `This business is ${t.status}. Restore it first`);
+      const m = await this.ops.member(tx, companyId, userId);
+      const u = (
+        await tx.query(
+          `SELECT (email_verified_at IS NULL OR must_change_password) AS waiting,
+                  EXISTS (SELECT 1 FROM user_identities WHERE user_id = $1) AS google
+             FROM users WHERE id = $1`,
+          [userId],
+        )
+      ).rows[0];
+      if (!u?.waiting || u.google)
+        throw fail(
+          'ACCOUNT_IN_USE',
+          409,
+          'This person already signs in with their own password or with Google, so staff cannot set one. They can use "Forgot password" on the sign-in page',
+        );
+      return { ...m, business: t.name as string };
+    });
+    const email = input.email ?? who.email;
+    const changed = email.toLowerCase() !== who.email.toLowerCase();
+    const sent = await this.auth.staffResendLogin(userId, {
+      email,
+      ownerName: who.name,
+      businessName: who.business,
+      password: input.password,
+      tenantId: companyId,
+    });
+    await this.db.tx(async (tx) => {
+      // a session started with the old details ends
+      await tx.query(
+        `UPDATE refresh_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL`,
+        [userId],
+      );
+      await this.audit.record(tx, staff, {
+        action: changed ? 'person_email_corrected' : 'login_details_resent',
+        entityType: 'person',
+        entityId: userId,
+        summary: `${
+          changed
+            ? `Corrected the e-mail address of ${who.name} from ${who.email} to ${email} and sent`
+            : `Sent ${email}`
+        } new login details with a temporary password${sent ? '' : ' (the e-mail could not be sent)'}. Reason: ${input.reason}`,
+        ip,
+      });
+    });
+    return { email, sent };
+  }
+
   async resendInvitation(
     staff: StaffProfile,
     companyId: string,

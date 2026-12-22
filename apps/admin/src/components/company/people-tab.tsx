@@ -1,5 +1,5 @@
 'use client';
-import { Badge, Button, Card, Icon, useToast } from '@barakah/ui';
+import { Badge, Button, Card, Icon, TextField, useToast } from '@barakah/ui';
 import { useState } from 'react';
 import { act, ApiError } from '@/lib/api';
 import { relative, when } from '@/lib/companies';
@@ -13,6 +13,7 @@ export function PeopleTab({ detail: d, reload }: { detail: CompanyDetail; reload
   const canReset = d.permissions.includes('support:reset2fa');
   const [busy, setBusy] = useState<string | null>(null);
   const [reset, setReset] = useState<Member | null>(null);
+  const [login, setLogin] = useState<{ m: Member; correct: boolean } | null>(null);
   const people = d.people!;
 
   async function run(key: string, fn: () => Promise<unknown>, ok: string) {
@@ -83,6 +84,26 @@ export function PeopleTab({ detail: d, reload }: { detail: CompanyDetail; reload
                         >
                           <Icon name="mail" size="sm" /> Resend e-mail
                         </Button>
+                      )}
+                      {m.awaitingSignIn && (
+                        <>
+                          <Button
+                            type="button"
+                            small
+                            variant="secondary"
+                            onClick={() => setLogin({ m, correct: false })}
+                          >
+                            <Icon name="send" size="sm" /> Send login details again
+                          </Button>
+                          <Button
+                            type="button"
+                            small
+                            variant="secondary"
+                            onClick={() => setLogin({ m, correct: true })}
+                          >
+                            <Icon name="pencil" size="sm" /> Correct e-mail address
+                          </Button>
+                        </>
                       )}
                       {m.locked && (
                         <Button
@@ -168,6 +189,16 @@ export function PeopleTab({ detail: d, reload }: { detail: CompanyDetail; reload
         )}
       </Card>
 
+      {login && (
+        <LoginDetailsForm
+          base={base}
+          member={login.m}
+          correct={login.correct}
+          onClose={() => setLogin(null)}
+          onDone={reload}
+        />
+      )}
+
       {reset && (
         <ActionForm
           title={`Reset two-step sign-in for ${reset.name}`}
@@ -181,5 +212,81 @@ export function PeopleTab({ detail: d, reload }: { detail: CompanyDetail; reload
         />
       )}
     </>
+  );
+}
+
+/** readable, strong enough for the password rules, and easy to read out over the phone */
+function temporaryPassword(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
+  let body = '';
+  // the password rules need a letter and a digit
+  while (!/\d/.test(body) || !/[A-Za-z]/.test(body)) {
+    const pick = crypto.getRandomValues(new Uint32Array(12));
+    body = Array.from(pick, (n) => chars[n % chars.length]).join('');
+  }
+  return `${body.slice(0, 4)}-${body.slice(4, 8)}-${body.slice(8)}`;
+}
+
+function LoginDetailsForm({
+  base,
+  member: m,
+  correct,
+  onClose,
+  onDone,
+}: {
+  base: string;
+  member: Member;
+  correct: boolean;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [email, setEmail] = useState(m.email);
+  const [password, setPassword] = useState(temporaryPassword);
+  const changed = email.trim().toLowerCase() !== m.email.toLowerCase();
+  return (
+    <ActionForm
+      title={
+        correct ? `Correct the e-mail address of ${m.name}` : `Send ${m.name} login details again`
+      }
+      sub={
+        correct
+          ? 'Fixes a mistyped address, then sends the login details to the new one. Any link sent to the old address stops working.'
+          : 'Sets a new temporary password and sends the welcome e-mail again. Any link sent before stops working.'
+      }
+      consequence="They must choose their own password the first time they sign in. You can also read the password to them by phone: it is not shown again after this."
+      submit={correct ? 'Correct and send' : 'Send login details'}
+      done="Login details sent"
+      doneFrom={(r) => {
+        const x = r as { email: string; sent: boolean };
+        return x.sent
+          ? `Login details sent to ${x.email}`
+          : 'Saved, but the e-mail could not be sent. Give them the password yourself.';
+      }}
+      onClose={onClose}
+      onDone={onDone}
+      run={(reason) =>
+        act('POST', `${base}/people/${m.userId}/login-details`, {
+          password,
+          reason,
+          ...(changed ? { email: email.trim() } : {}),
+        })
+      }
+    >
+      <TextField
+        label={correct ? 'Correct e-mail address' : 'Sent to'}
+        type="email"
+        value={email}
+        readOnly={!correct}
+        onChange={(e) => setEmail(e.target.value)}
+        hint={correct && changed ? `Was ${m.email}` : undefined}
+      />
+      <TextField
+        label="Temporary password"
+        value={password}
+        minLength={12}
+        onChange={(e) => setPassword(e.target.value)}
+        hint="Made for you. Change it if you like (at least 12 characters)."
+      />
+    </ActionForm>
   );
 }

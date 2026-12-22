@@ -14,6 +14,8 @@ export interface Member {
   emailConfirmed: boolean;
   locked: boolean;
   googleOnly: boolean;
+  /** has not taken over the account yet (e-mail unconfirmed or still on a staff-set password), so staff may send new login details */
+  awaitingSignIn: boolean;
 }
 export interface PendingInvite {
   id: string;

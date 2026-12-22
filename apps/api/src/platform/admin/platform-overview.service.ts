@@ -137,6 +137,16 @@ export class PlatformOverviewService {
         ),
         signupsByMonth: months.map((m) => ({ month: m.month, count: m.n })),
         subscriptions: Object.fromEntries(bySub.map((r) => [r.status, r.n])),
+        // on a paid plan whose paid period has not ended: no trials, no free or demo plan, no deleted or closed business
+        activeSubscribers: await n(
+          `SELECT count(*)::int AS n
+             FROM subscriptions s
+             JOIN plan_versions pv ON pv.id = s.plan_version_id
+             JOIN plans p ON p.id = pv.plan_id
+             JOIN tenants t ON t.id = s.tenant_id
+            WHERE s.status IN ('active', 'past_due') AND s.current_period_end > now()
+              AND p.tier NOT IN ('free', 'demo') AND t.status NOT IN ('deleted', 'closed')`,
+        ),
         trialsEndingSoon: await n(
           `SELECT count(*)::int AS n FROM subscriptions WHERE status='trialing' AND trial_ends_at >= now() AND trial_ends_at < now() + interval '7 days'`,
         ),
