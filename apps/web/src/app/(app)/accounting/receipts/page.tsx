@@ -19,7 +19,7 @@ export default function ReceiptsPage() {
   const [search, setSearch] = useState('');
   const term = useDebounced(search.trim());
   const [offset, setOffset] = useState(0);
-  const q = useApi<{ receipts: ReceiptRow[] }>('/accounting/receipts', {
+  const q = useApi<{ receipts: ReceiptRow[]; total?: number }>('/accounting/receipts', {
     search: term,
     limit: PAGE + 1,
     offset,
@@ -30,7 +30,11 @@ export default function ReceiptsPage() {
     <>
       <PageHead
         title="Receipts"
-        sub="Money customers have paid you."
+        sub={
+          typeof q.data?.total === 'number'
+            ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? 'receipt' : 'receipts'} · Money customers have paid you.`
+            : 'Money customers have paid you.'
+        }
         actions={
           <div className="actions">
             <ExportCsv preset="receipts" query={{ search: term }} />
@@ -104,7 +108,14 @@ export default function ReceiptsPage() {
               </tbody>
             </table>
           </div>
-          <Pager offset={offset} shown={rows.length} size={PAGE} more={more} onChange={setOffset} />
+          <Pager
+            offset={offset}
+            shown={rows.length}
+            size={PAGE}
+            more={more}
+            total={q.data?.total}
+            onChange={setOffset}
+          />
         </>
       )}
     </>

@@ -582,7 +582,7 @@ export class PurchasesService implements OnModuleInit {
     return this.db.forTenant(tenantId, async (tx) => {
       const status = STATUS_SQL.replace('$TODAY', '$7');
       const r = await tx.query(
-        `SELECT b.id, b.number, b.supplier_ref, b.contact_id, c.name AS contact_name, b.bill_date::text AS bill_d, b.due_date::text AS due_d, b.total, b.status AS stored, ${OUTSTANDING} AS outstanding, ${status} AS status, w.state AS approval
+        `SELECT COUNT(*) OVER()::int AS _total, b.id, b.number, b.supplier_ref, b.contact_id, c.name AS contact_name, b.bill_date::text AS bill_d, b.due_date::text AS due_d, b.total, b.status AS stored, ${OUTSTANDING} AS outstanding, ${status} AS status, w.state AS approval
            FROM bills b JOIN contacts c ON c.id=b.contact_id AND c.tenant_id=b.tenant_id
            LEFT JOIN workflow_instances w ON w.id = b.workflow_id AND w.tenant_id = b.tenant_id
           WHERE ($1::text IS NULL OR ${status} = $1) AND ($2::uuid IS NULL OR b.contact_id=$2) AND ($3::date IS NULL OR b.bill_date >= $3) AND ($4::date IS NULL OR b.bill_date <= $4)
@@ -600,6 +600,7 @@ export class PurchasesService implements OnModuleInit {
         ],
       );
       return {
+        total: Number(r.rows[0]?._total ?? 0),
         bills: r.rows.map((x) => ({
           id: x.id,
           number: x.number,
@@ -878,7 +879,7 @@ export class PurchasesService implements OnModuleInit {
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const r = await tx.query(
-        `SELECT p.id, p.number, p.status, p.payment_date::text AS d, p.method, p.method_name, p.amount, p.contact_id, c.name AS contact_name, w.state AS wf_state, ba.name AS bank_name
+        `SELECT COUNT(*) OVER()::int AS _total, p.id, p.number, p.status, p.payment_date::text AS d, p.method, p.method_name, p.amount, p.contact_id, c.name AS contact_name, w.state AS wf_state, ba.name AS bank_name
            FROM supplier_payments p JOIN contacts c ON c.id=p.contact_id AND c.tenant_id=p.tenant_id LEFT JOIN workflow_instances w ON w.id=p.workflow_id
           LEFT JOIN bank_accounts ba ON ba.tenant_id=p.tenant_id AND p.method <> 'cash' AND ((p.bank_account_id IS NOT NULL AND ba.id = p.bank_account_id) OR (p.bank_account_id IS NULL AND ba.is_default))
           WHERE ($1::uuid IS NULL OR p.contact_id=$1) AND ($2::text IS NULL OR p.status=$2) AND ($5::text IS NULL OR p.number ILIKE $5 OR c.name ILIKE $5) ORDER BY p.payment_date DESC, p.created_at DESC LIMIT $3 OFFSET $4`,
@@ -891,6 +892,7 @@ export class PurchasesService implements OnModuleInit {
         ],
       );
       return {
+        total: Number(r.rows[0]?._total ?? 0),
         payments: r.rows.map((x) => ({
           id: x.id,
           number: x.number,

@@ -402,7 +402,7 @@ export class ContactsService {
     return this.db.forTenant(tenantId, async (tx) => {
       const s = q.search?.trim();
       const r = await tx.query(
-        `SELECT * FROM contacts
+        `SELECT COUNT(*) OVER()::int AS _total, * FROM contacts
           WHERE ($1::text IS NULL OR name ILIKE '%' || $1 || '%' OR email ILIKE '%' || $1 || '%' OR phone_digits LIKE '%' || $2 || '%')
             AND ($3::text IS NULL OR ($3 = 'customer' AND is_customer) OR ($3 = 'supplier' AND is_supplier))
             AND ($4::boolean IS NULL OR is_active = $4)
@@ -435,6 +435,7 @@ export class ContactsService {
       const net = new Map<string, bigint>();
       for (const b of bal.rows) net.set(`${b.contact_id}:${b.key}`, BigInt(b.net));
       return {
+        total: Number(r.rows[0]?._total ?? 0),
         contacts: r.rows.map((x) => {
           const ar = net.get(`${x.id}:AR_CONTROL`) ?? 0n; // debit-positive: they owe us
           const ap = -(net.get(`${x.id}:AP_CONTROL`) ?? 0n); // credit-positive: we owe them

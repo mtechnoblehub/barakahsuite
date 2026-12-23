@@ -26,7 +26,7 @@ export default function JournalEntriesPage() {
   const [search, setSearch] = useState('');
   const term = useDebounced(search.trim());
   const [offset, setOffset] = useState(0);
-  const q = useApi<{ entries: JournalRow[]; more: boolean }>(
+  const q = useApi<{ entries: JournalRow[]; more: boolean; total?: number }>(
     '/accounting/journal-entries',
     { search: term, limit: PAGE, offset },
     { enabled: can('accounting:journal:read') },
@@ -50,7 +50,11 @@ export default function JournalEntriesPage() {
     <>
       <PageHead
         title="Journal entries"
-        sub="Every posting in your books. Invoices, receipts and payments post on their own; a manual journal is for an adjustment, and needs approval before it posts."
+        sub={
+          typeof q.data?.total === 'number'
+            ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? 'entry' : 'entries'} · Every posting in your books. Invoices, receipts and payments post on their own; a manual journal is for an adjustment, and needs approval before it posts.`
+            : 'Every posting in your books. Invoices, receipts and payments post on their own; a manual journal is for an adjustment, and needs approval before it posts.'
+        }
         actions={
           <div className="actions">
             <ExportCsv preset="journalEntries" query={{ search: term }} />
@@ -143,6 +147,7 @@ export default function JournalEntriesPage() {
             shown={rows.length}
             size={PAGE}
             more={q.data!.more}
+            total={q.data!.total}
             onChange={setOffset}
           />
         </>

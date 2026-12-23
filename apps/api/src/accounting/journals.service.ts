@@ -42,7 +42,7 @@ export class JournalsService {
     const limit = Math.min(q.limit ?? 20, 100);
     return this.db.forTenant(tenantId, async (tx) => {
       const r = await tx.query(
-        `SELECT e.id, e.entry_no, e.entry_date::text AS d, e.source_type, e.memo, e.reversal_of_id,
+        `SELECT COUNT(*) OVER()::int AS _total, e.id, e.entry_no, e.entry_date::text AS d, e.source_type, e.memo, e.reversal_of_id,
                 (SELECT COALESCE(SUM(debit),0) FROM journal_lines WHERE entry_id = e.id) AS total
            FROM journal_entries e
           WHERE ($1::text IS NULL OR e.memo ILIKE $1 OR e.source_type ILIKE $1 OR e.entry_no::text = $4)
@@ -58,6 +58,7 @@ export class JournalsService {
         ],
       );
       return {
+        total: Number(r.rows[0]?._total ?? 0),
         entries: r.rows.slice(0, limit).map((x) => ({
           id: x.id as string,
           number: Number(x.entry_no),

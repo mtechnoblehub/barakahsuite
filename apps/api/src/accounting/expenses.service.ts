@@ -390,10 +390,10 @@ export class ExpensesService implements OnModuleInit {
   async list(a: ExpenseActor, q: { state?: string; limit?: number; offset?: number }) {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const r = await tx.query(
-        `${SELECT} WHERE ($1::boolean OR e.claimant_id = $2) AND ($3::text IS NULL OR w.state = $3) ORDER BY e.created_at DESC, e.id LIMIT $4 OFFSET $5`,
+        `${SELECT.replace(/^SELECT\s+/i, 'SELECT COUNT(*) OVER()::int AS _total, ')} WHERE ($1::boolean OR e.claimant_id = $2) AND ($3::text IS NULL OR w.state = $3) ORDER BY e.created_at DESC, e.id LIMIT $4 OFFSET $5`,
         [a.seeAll, a.userId, q.state ?? null, Math.min(q.limit ?? 50, 200), q.offset ?? 0],
       );
-      return { expenses: r.rows.map(view) };
+      return { total: Number(r.rows[0]?._total ?? 0), expenses: r.rows.map(view) };
     });
   }
 }

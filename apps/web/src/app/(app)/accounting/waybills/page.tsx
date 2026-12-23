@@ -62,12 +62,19 @@ function SummaryCards({ onPick }: { onPick: (status: string) => void }) {
 
 export default function WaybillsPage() {
   const [status, setStatus] = useState('');
-  const q = useApi<{ waybills: WaybillRow[] }>('/accounting/waybills', { status, limit: 100 });
+  const q = useApi<{ waybills: WaybillRow[]; total?: number }>('/accounting/waybills', {
+    status,
+    limit: 100,
+  });
   return (
     <>
       <PageHead
         title="Waybills"
-        sub="Goods sent to customers. Start one from an issued invoice, so you never send more than was sold."
+        sub={
+          typeof q.data?.total === 'number'
+            ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? 'waybill' : 'waybills'} · Goods sent to customers. Start one from an issued invoice, so you never send more than was sold.`
+            : 'Goods sent to customers. Start one from an issued invoice, so you never send more than was sold.'
+        }
         actions={<ExportCsv preset="waybills" query={{ status }} />}
       />
       <SummaryCards onPick={setStatus} />

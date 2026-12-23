@@ -48,7 +48,7 @@ export class ItemsService {
     const limit = q.limit ?? 50;
     return this.db.forTenant(tenantId, async (tx) => {
       const r = await tx.query(
-        `SELECT ${COLS} FROM items
+        `SELECT COUNT(*) OVER()::int AS _total, ${COLS} FROM items
           WHERE is_active = $1
             AND ($2::text IS NULL OR name ILIKE $2 OR sku ILIKE $2 OR description ILIKE $2)
           ORDER BY lower(name) LIMIT $3 OFFSET $4`,
@@ -59,7 +59,11 @@ export class ItemsService {
         tx,
         page.map((x) => x.id as string),
       );
-      return { items: page.map((x) => view(x, onHand.get(x.id))), more: r.rows.length > limit };
+      return {
+        total: Number(r.rows[0]?._total ?? 0),
+        items: page.map((x) => view(x, onHand.get(x.id))),
+        more: r.rows.length > limit,
+      };
     });
   }
 

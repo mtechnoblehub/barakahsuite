@@ -808,7 +808,7 @@ export class SalesService implements OnModuleInit {
     return this.db.forTenant(tenantId, async (tx) => {
       const status = STATUS_SQL.replace('$TODAY', '$7');
       const r = await tx.query(
-        `SELECT i.id, i.number, i.contact_id, c.name AS contact_name, i.issue_date::text AS issue_d, i.due_date::text AS due_d, i.total, i.status AS stored,
+        `SELECT COUNT(*) OVER()::int AS _total, i.id, i.number, i.contact_id, c.name AS contact_name, i.issue_date::text AS issue_d, i.due_date::text AS due_d, i.total, i.status AS stored,
                 ${OUTSTANDING} AS outstanding, ${status} AS status, w.state AS approval
            FROM sales_invoices i JOIN contacts c ON c.id = i.contact_id AND c.tenant_id = i.tenant_id
            LEFT JOIN workflow_instances w ON w.id = i.workflow_id AND w.tenant_id = i.tenant_id
@@ -828,6 +828,7 @@ export class SalesService implements OnModuleInit {
         ],
       );
       return {
+        total: Number(r.rows[0]?._total ?? 0),
         invoices: r.rows.map((x) => ({
           id: x.id,
           number: x.number,
@@ -1013,12 +1014,13 @@ export class SalesService implements OnModuleInit {
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const r = await tx.query(
-        `SELECT r.id, r.number, r.received_date::text AS d, r.method, r.method_name, r.amount, r.contact_id, c.name AS contact_name, ba.name AS bank_name,
+        `SELECT COUNT(*) OVER()::int AS _total, r.id, r.number, r.received_date::text AS d, r.method, r.method_name, r.amount, r.contact_id, c.name AS contact_name, ba.name AS bank_name,
                 r.amount - COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='receipt' AND a.source_id=r.id),0) AS unallocated
            FROM receipts r JOIN contacts c ON c.id=r.contact_id AND c.tenant_id=r.tenant_id LEFT JOIN bank_accounts ba ON ba.tenant_id=r.tenant_id AND r.method <> 'cash' AND ((r.bank_account_id IS NOT NULL AND ba.id = r.bank_account_id) OR (r.bank_account_id IS NULL AND ba.is_default)) WHERE ($1::uuid IS NULL OR r.contact_id=$1) AND ($4::text IS NULL OR r.number ILIKE $4 OR c.name ILIKE $4) ORDER BY r.received_date DESC, r.created_at DESC LIMIT $2 OFFSET $3`,
         [q.contactId ?? null, Math.min(q.limit ?? 50, 200), q.offset ?? 0, likePattern(q.search)],
       );
       return {
+        total: Number(r.rows[0]?._total ?? 0),
         receipts: r.rows.map((x) => ({
           id: x.id,
           number: x.number,

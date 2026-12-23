@@ -41,7 +41,7 @@ export default function BillsPage() {
   const [search, setSearch] = useState('');
   const term = useDebounced(search.trim());
   const [offset, setOffset] = useState(0);
-  const q = useApi<{ bills: BillRow[] }>('/accounting/bills', {
+  const q = useApi<{ bills: BillRow[]; total?: number }>('/accounting/bills', {
     status,
     from,
     to,
@@ -61,7 +61,11 @@ export default function BillsPage() {
     <>
       <PageHead
         title="Bills"
-        sub="What suppliers have billed you, and what is still unpaid."
+        sub={
+          typeof q.data?.total === 'number'
+            ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? 'bill' : 'bills'} · What suppliers have billed you, and what is still unpaid.`
+            : 'What suppliers have billed you, and what is still unpaid.'
+        }
         actions={
           <div className="actions">
             <ExportCsv preset="bills" query={{ status, from, to, search: term }} />
@@ -189,7 +193,14 @@ export default function BillsPage() {
               </tbody>
             </table>
           </div>
-          <Pager offset={offset} shown={rows.length} size={PAGE} more={more} onChange={setOffset} />
+          <Pager
+            offset={offset}
+            shown={rows.length}
+            size={PAGE}
+            more={more}
+            total={q.data?.total}
+            onChange={setOffset}
+          />
         </>
       )}
     </>

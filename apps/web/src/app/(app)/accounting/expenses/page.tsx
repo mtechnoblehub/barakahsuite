@@ -32,16 +32,19 @@ const STATES: Array<[string, string]> = [
 export default function ExpensesPage() {
   const { can } = useSession();
   const [state, setState] = useState('');
-  const q = useApi<{ expenses: Expense[] }>('/accounting/expenses', { state, limit: 100 });
+  const q = useApi<{ expenses: Expense[]; total?: number }>('/accounting/expenses', {
+    state,
+    limit: 100,
+  });
   return (
     <>
       <PageHead
         title="Expenses"
-        sub={
+        sub={`${typeof q.data?.total === 'number' ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? 'expense' : 'expenses'} · ` : ''}${
           can('accounting:expense:approve')
             ? 'Expenses claimed by everyone in the business.'
             : 'Your expenses.'
-        }
+        }`}
         actions={
           <div className="actions">
             <ExportCsv preset="expenses" query={{ state }} />

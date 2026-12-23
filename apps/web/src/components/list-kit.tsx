@@ -23,18 +23,21 @@ export function Pager({
   shown,
   size,
   more,
+  total,
   onChange,
 }: {
   offset: number;
   shown: number;
   size: number;
   more: boolean;
+  total?: number;
   onChange: (offset: number) => void;
 }) {
   return (
     <div className="pager">
       <span>
         Showing {offset + 1} to {offset + shown}
+        {typeof total === 'number' ? ` of ${total.toLocaleString()}` : ''}
       </span>
       <span className="pager-btns">
         <Button

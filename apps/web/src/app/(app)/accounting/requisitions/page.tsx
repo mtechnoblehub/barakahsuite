@@ -30,7 +30,7 @@ const STATES: Array<[string, string]> = [
 export default function RequisitionsPage() {
   const { can } = useSession();
   const [state, setState] = useState('');
-  const q = useApi<{ requisitions: Requisition[] }>('/accounting/requisitions', {
+  const q = useApi<{ requisitions: Requisition[]; total?: number }>('/accounting/requisitions', {
     state,
     limit: 100,
   });
@@ -38,11 +38,11 @@ export default function RequisitionsPage() {
     <>
       <PageHead
         title="Requisitions"
-        sub={
+        sub={`${typeof q.data?.total === 'number' ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? 'requisition' : 'requisitions'} · ` : ''}${
           can('accounting:requisition:approve')
             ? 'Requests for money from everyone in the business.'
             : 'Your requests for money.'
-        }
+        }`}
         actions={
           <div className="actions">
             <ExportCsv preset="requisitions" query={{ state }} />

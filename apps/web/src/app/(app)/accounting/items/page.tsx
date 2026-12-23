@@ -28,7 +28,7 @@ export default function ItemsPage() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Item | null>(null);
   const [stocking, setStocking] = useState<Item | null>(null);
-  const q = useApi<{ items: Item[]; more: boolean }>('/accounting/items', {
+  const q = useApi<{ items: Item[]; more: boolean; total?: number }>('/accounting/items', {
     search: term,
     active: retired ? 'false' : 'true',
     limit: PAGE,
@@ -48,7 +48,11 @@ export default function ItemsPage() {
     <>
       <PageHead
         title="Items"
-        sub="Products and services you sell. Pick them when you write an invoice; you can always type something else."
+        sub={
+          typeof q.data?.total === 'number'
+            ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? 'item' : 'items'} · Products and services you sell. Pick them when you write an invoice; you can always type something else.`
+            : 'Products and services you sell. Pick them when you write an invoice; you can always type something else.'
+        }
         actions={
           <div className="actions">
             <ExportCsv
@@ -180,6 +184,7 @@ export default function ItemsPage() {
             shown={q.data.items.length}
             size={PAGE}
             more={q.data.more}
+            total={q.data.total}
             onChange={setOffset}
           />
         </>

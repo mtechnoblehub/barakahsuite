@@ -37,7 +37,7 @@ export function ContactsScreen({ kind }: { kind: 'customer' | 'supplier' }) {
   const [inactive, setInactive] = useState(false);
   const [category, setCategory] = useState('');
   const cats = useApi<{ categories: string[] }>('/accounting/contact-categories', { kind });
-  const q = useApi<{ contacts: Contact[] }>('/accounting/contacts', {
+  const q = useApi<{ contacts: Contact[]; total?: number }>('/accounting/contacts', {
     search,
     kind,
     category,
@@ -51,11 +51,13 @@ export function ContactsScreen({ kind }: { kind: 'customer' | 'supplier' }) {
     <>
       <PageHead
         title={`${Noun}s`}
-        sub={
-          kind === 'customer'
-            ? 'People and businesses you sell to.'
-            : 'People and businesses you buy from.'
-        }
+        sub={`${typeof q.data?.total === 'number' ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? noun : `${noun}s`} · ` : ''}${
+          `${typeof q.data?.total === 'number' ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? noun : `${noun}s`} · ` : ''}${
+            kind === 'customer'
+              ? 'People and businesses you sell to.'
+              : 'People and businesses you buy from.'
+          }`
+        }`}
         actions={
           <div className="actions">
             <ExportCsv

@@ -608,7 +608,7 @@ export class WaybillsService {
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const r = await tx.query(
-        `SELECT w.id, w.number, w.status, w.dispatch_date::text AS d, w.invoice_id, i.number AS invoice_number, w.contact_id, c.name AS contact_name
+        `SELECT COUNT(*) OVER()::int AS _total, w.id, w.number, w.status, w.dispatch_date::text AS d, w.invoice_id, i.number AS invoice_number, w.contact_id, c.name AS contact_name
            FROM waybills w JOIN contacts c ON c.id = w.contact_id AND c.tenant_id = w.tenant_id LEFT JOIN sales_invoices i ON i.id = w.invoice_id AND i.tenant_id = w.tenant_id
           WHERE ($1::text IS NULL OR w.status = $1) AND ($2::uuid IS NULL OR w.invoice_id = $2) AND ($3::uuid IS NULL OR w.contact_id = $3)
           ORDER BY w.created_at DESC, w.id LIMIT $4 OFFSET $5`,
@@ -621,6 +621,7 @@ export class WaybillsService {
         ],
       );
       return {
+        total: Number(r.rows[0]?._total ?? 0),
         waybills: r.rows.map((x) => ({
           id: x.id,
           number: x.number,

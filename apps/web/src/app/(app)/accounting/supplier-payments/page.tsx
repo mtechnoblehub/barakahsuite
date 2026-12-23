@@ -28,18 +28,25 @@ export default function SupplierPaymentsPage() {
   const [search, setSearch] = useState('');
   const term = useDebounced(search.trim());
   const [offset, setOffset] = useState(0);
-  const q = useApi<{ payments: SupplierPaymentRow[] }>('/accounting/supplier-payments', {
-    search: term,
-    limit: PAGE + 1,
-    offset,
-  });
+  const q = useApi<{ payments: SupplierPaymentRow[]; total?: number }>(
+    '/accounting/supplier-payments',
+    {
+      search: term,
+      limit: PAGE + 1,
+      offset,
+    },
+  );
   const rows = q.data?.payments.slice(0, PAGE) ?? [];
   const more = (q.data?.payments.length ?? 0) > PAGE;
   return (
     <>
       <PageHead
         title="Payments to suppliers"
-        sub="Each payment is approved by someone other than its author before it is paid."
+        sub={
+          typeof q.data?.total === 'number'
+            ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? 'payment' : 'payments'} · Each payment is approved by someone other than its author before it is paid.`
+            : 'Each payment is approved by someone other than its author before it is paid.'
+        }
         actions={
           <div className="actions">
             <ExportCsv preset="supplierPayments" query={{ search: term }} />
@@ -120,7 +127,14 @@ export default function SupplierPaymentsPage() {
               </tbody>
             </table>
           </div>
-          <Pager offset={offset} shown={rows.length} size={PAGE} more={more} onChange={setOffset} />
+          <Pager
+            offset={offset}
+            shown={rows.length}
+            size={PAGE}
+            more={more}
+            total={q.data?.total}
+            onChange={setOffset}
+          />
         </>
       )}
     </>

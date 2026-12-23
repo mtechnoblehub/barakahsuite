@@ -237,7 +237,7 @@ export class RequisitionsService {
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const r = await tx.query(
-        `${SELECT} WHERE ($1::boolean OR r.requester_id = $2) AND ($3::text IS NULL OR w.state = $3) ORDER BY r.created_at DESC, r.id LIMIT $4 OFFSET $5`,
+        `${SELECT.replace(/^SELECT\s+/i, 'SELECT COUNT(*) OVER()::int AS _total, ')} WHERE ($1::boolean OR r.requester_id = $2) AND ($3::text IS NULL OR w.state = $3) ORDER BY r.created_at DESC, r.id LIMIT $4 OFFSET $5`,
         [
           viewer.seeAll,
           viewer.userId,
@@ -246,7 +246,7 @@ export class RequisitionsService {
           q.offset ?? 0,
         ],
       );
-      return { requisitions: r.rows.map(view) };
+      return { total: Number(r.rows[0]?._total ?? 0), requisitions: r.rows.map(view) };
     });
   }
 }

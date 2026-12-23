@@ -65,7 +65,7 @@ function InvoicesView() {
   const [search, setSearch] = useState('');
   const term = useDebounced(search.trim());
   const [offset, setOffset] = useState(0);
-  const q = useApi<{ invoices: InvoiceRow[] }>('/accounting/invoices', {
+  const q = useApi<{ invoices: InvoiceRow[]; total?: number }>('/accounting/invoices', {
     status,
     from,
     to,
@@ -85,7 +85,11 @@ function InvoicesView() {
     <>
       <PageHead
         title="Sales invoices"
-        sub="Invoices you have raised, and what is owed on each."
+        sub={
+          typeof q.data?.total === 'number'
+            ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? 'invoice' : 'invoices'} · Invoices you have raised, and what is owed on each.`
+            : 'Invoices you have raised, and what is owed on each.'
+        }
         actions={
           <div className="actions">
             <ExportCsv preset="invoices" query={{ status, from, to, search: term }} />
@@ -274,7 +278,14 @@ function InvoicesView() {
               </tbody>
             </table>
           </div>
-          <Pager offset={offset} shown={rows.length} size={PAGE} more={more} onChange={setOffset} />
+          <Pager
+            offset={offset}
+            shown={rows.length}
+            size={PAGE}
+            more={more}
+            total={q.data?.total}
+            onChange={setOffset}
+          />
 
           <Modal
             open={Boolean(deleteTarget)}
