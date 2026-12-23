@@ -695,6 +695,7 @@ export interface CompanyProfile {
   category: string | null;
   address: string | null;
   state: string | null;
+  lga: string | null;
   country: string;
   phone: string | null;
   email: string | null;

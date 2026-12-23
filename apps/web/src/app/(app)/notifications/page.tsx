@@ -8,6 +8,7 @@ import { useApi } from '@/lib/queries';
 import type { NotificationPage } from '@/lib/types';
 import { ago, CATEGORY, dayHeading, ICON, TONE } from '@/lib/notification-ui';
 import { useSubmit } from '@/lib/use-submit';
+import { PushCard } from '@/components/push-card';
 
 const OPTIONAL = ['approvals', 'invoices', 'reminders'];
 
@@ -126,6 +127,7 @@ export default function NotificationsPage() {
         </div>
       )}
 
+      <PushCard />
       <Card title="E-mail me about">
         <p className="muted small" style={{ marginTop: 0 }}>
           Everything also appears here. Choose which kinds you want by e-mail too. Security and

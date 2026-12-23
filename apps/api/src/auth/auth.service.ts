@@ -148,6 +148,8 @@ export class AuthService {
           graceDays: this.env.DEFAULT_GRACE_DAYS,
           referralCode: input.referralCode,
           fiscalYearStartMonth: input.fiscalYearStartMonth,
+          state: input.state,
+          lga: input.lga,
           today: now,
         });
         if (!isVendorOnly)
@@ -807,6 +809,8 @@ export class AuthService {
           graceDays: this.env.DEFAULT_GRACE_DAYS,
           referralCode: input.referralCode,
           fiscalYearStartMonth: input.fiscalYearStartMonth,
+          state: input.state,
+          lga: input.lga,
           today: now,
         });
         openVirtualAccount = await this.virtualAccounts.reserveAtSignup(tx, {
@@ -845,10 +849,13 @@ export class AuthService {
 
   // ---------------------------------------------------------------- sessions
 
-  async memberships(userId: string): Promise<Array<SessionTenant & { lastUsedAt: Date | null }>> {
+  async memberships(
+    userId: string,
+  ): Promise<Array<SessionTenant & { lastUsedAt: Date | null; locationNeeded: boolean }>> {
     const r = await this.db.forUser(userId, (tx) =>
       tx.query(
-        `SELECT t.id, t.name, r.key AS role, tu.last_used_at FROM tenant_users tu
+        `SELECT t.id, t.name, r.key AS role, tu.last_used_at, (t.state IS NULL OR t.lga IS NULL) AS location_needed
+           FROM tenant_users tu
            JOIN tenants t ON t.id = tu.tenant_id AND t.status = 'active'
            JOIN roles r ON r.tenant_id = tu.tenant_id AND r.id = tu.role_id
           WHERE tu.status = 'active' ORDER BY tu.last_used_at DESC NULLS LAST, tu.created_at`,
@@ -859,6 +866,7 @@ export class AuthService {
       name: x.name,
       role: x.role,
       lastUsedAt: x.last_used_at,
+      locationNeeded: x.location_needed === true,
     }));
   }
 
@@ -1290,10 +1298,12 @@ export class AuthService {
         ).rows[0],
     );
     if (!u) throw fail('UNAUTHENTICATED', 401, 'Your session is not valid. Please sign in again');
-    const tenants = (await this.memberships(userId)).map(({ id, name, role }) => ({
+    const tenants = (await this.memberships(userId)).map(({ id, name, role, locationNeeded }) => ({
       id,
       name,
       role,
+      /** the business has no State and LGA yet: someone who can edit its details is asked for them */
+      locationNeeded,
     }));
     return {
       id: u.id,

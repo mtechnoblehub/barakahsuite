@@ -126,6 +126,8 @@ const signup = (extra: object = {}) => {
   return P.http
     .post('/auth/register')
     .send({
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: `Halal Traders ${n}`,
       ownerName: 'Aisha Bello',
       email,

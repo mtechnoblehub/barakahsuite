@@ -37,7 +37,9 @@ export const companyFilters = z
     search: z.string().trim().max(100).optional(),
     status: z.enum(LIFECYCLES).optional(),
     plan: z.string().trim().max(60).optional(),
+    /** a State's exact name, or 'none' for businesses that have not said where they are */
     state: z.string().trim().max(60).optional(),
+    lga: z.string().trim().max(80).optional(),
     attention: z.enum(ATTENTION).optional(),
     tag: z.string().trim().max(30).optional(),
 
@@ -68,7 +70,7 @@ export const EFFECTIVE_SQL = `CASE
   END`;
 
 export const BASE_CTE = `WITH base AS (
-  SELECT t.id, t.name, t.status AS tenant_status, t.status_reason, t.state, t.created_at, t.referral_code,
+  SELECT t.id, t.name, t.status AS tenant_status, t.status_reason, t.state, t.lga, t.created_at, t.referral_code,
          p.key AS plan_key, p.name AS plan_name, s.status AS sub_status, s.trial_ends_at, s.current_period_end,
          ${EFFECTIVE_SQL} AS effective,
          CASE WHEN t.status <> 'active' THEN t.status ELSE ${EFFECTIVE_SQL} END AS lifecycle,
@@ -139,7 +141,9 @@ export function filterSql(
   }
   if (f.status) w.push(`lifecycle = ${p(f.status)}`);
   if (f.plan) w.push(`plan_key = ${p(f.plan)}`);
-  if (f.state) w.push(`lower(state) = lower(${p(f.state)})`);
+  if (f.state === 'none') w.push('(state IS NULL OR lga IS NULL)');
+  else if (f.state) w.push(`state = ${p(f.state)}`);
+  if (f.lga) w.push(`lga = ${p(f.lga)}`);
   if (f.tag) w.push(`${p(f.tag)} = ANY(tags)`);
   if (f.referral) w.push(`referral_code = ${p(f.referral)}`);
   if (f.salesStaffId) w.push(`sales_staff_id = ${p(f.salesStaffId)}::uuid`);

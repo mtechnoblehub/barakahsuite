@@ -83,7 +83,13 @@ function CompanyPage() {
       </Link>
       <PageHead
         title={c.name}
-        sub={[c.plan, c.ownerEmail && `owner ${c.ownerEmail}`, c.state].filter(Boolean).join(' · ')}
+        sub={[
+          c.plan,
+          c.ownerEmail && `owner ${c.ownerEmail}`,
+          c.lga ? `${c.lga}, ${c.state}` : c.state,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
         actions={<Badge tone={life.tone}>{life.label}</Badge>}
       />
 
@@ -222,7 +228,7 @@ function CompanyPage() {
                 <dt>Business contact</dt>
                 <dd>{[c.email, c.phone].filter(Boolean).join(' · ') || '—'}</dd>
                 <dt>Address</dt>
-                <dd>{[c.address, c.state, c.country].filter(Boolean).join(', ') || '—'}</dd>
+                <dd>{[c.address, c.lga, c.state, c.country].filter(Boolean).join(', ') || '—'}</dd>
                 <dt>Kind of business</dt>
                 <dd>{c.category ?? '—'}</dd>
                 <dt>Joined</dt>

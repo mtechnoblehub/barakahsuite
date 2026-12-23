@@ -180,6 +180,8 @@ describe('paying for a vendor plan', () => {
     await P.http
       .post('/auth/register')
       .send({
+        state: 'Lagos',
+        lga: 'Ikeja',
         businessName: `Joined Vendor ${P.stamp}`,
         ownerName: 'Vendor Joiner',
         email,

@@ -15,6 +15,8 @@ const NO_PERMISSION_NEEDED: Record<string, string> = {
   'POST /admin/auth/refresh': "renewing one's own session",
   'POST /admin/auth/logout': 'signing out',
   'GET /admin/me': "one's own profile",
+  'GET /admin/places':
+    'the fixed list of Nigerian States and LGAs, for place pickers: nothing about any business',
   'GET /admin/auth/profile': "one's own profile",
   'PATCH /admin/auth/profile': "one's own profile",
   'PUT /admin/auth/avatar': "one's own picture",

@@ -16,6 +16,8 @@ describe('a business onboarded by staff', () => {
   it('gets its login and password by e-mail, can sign in at once, and must set its own password', async () => {
     const email = `onboarded.${P.stamp}@biz.test`;
     await P.post(su, '/admin/companies', {
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: 'Onboarded Traders',
       ownerName: 'Musa Bala',
       email,

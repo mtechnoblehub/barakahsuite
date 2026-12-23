@@ -14,6 +14,7 @@ import {
   useToast,
 } from '@barakah/ui';
 import { useTranslations } from 'next-intl';
+import { PartnerPlaceFields } from '@/components/place-fields';
 import Link from 'next/link';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { TrainingVideos } from '@/components/training-videos';
@@ -77,7 +78,10 @@ export default function PartnerOnboardingPage() {
 
   const [orgName, setOrgName] = useState(partner?.organizationName ?? '');
   const [phone, setPhone] = useState(partner?.phone ?? '');
-  const [stateName, setStateName] = useState(partner?.locationState ?? '');
+  const [place, setPlace] = useState({
+    state: partner?.locationState ?? '',
+    lga: partner?.locationLga ?? '',
+  });
   const [city, setCity] = useState(partner?.locationCity ?? '');
   const [idType, setIdType] = useState('NIN');
   const [idNumber, setIdNumber] = useState('');
@@ -168,7 +172,7 @@ export default function PartnerOnboardingPage() {
       await act('POST', '/partner/onboarding/kyc', {
         organizationName: orgName.trim(),
         phone: phone.trim() || undefined,
-        locationState: stateName.trim() || undefined,
+        ...(place.state && place.lga ? { locationState: place.state, locationLga: place.lga } : {}),
         locationCity: city.trim() || undefined,
         ...(isInfluencer
           ? {}
@@ -437,11 +441,7 @@ export default function PartnerOnboardingPage() {
                     onChange={(e) => setPhone(e.target.value)}
                     hint={t('fields.phoneHint')}
                   />
-                  <TextField
-                    label={t('fields.state')}
-                    value={stateName}
-                    onChange={(e) => setStateName(e.target.value)}
-                  />
+                  <PartnerPlaceFields {...place} onChange={setPlace} />
                   <TextField
                     label={t('fields.city')}
                     value={city}

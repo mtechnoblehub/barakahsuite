@@ -1,6 +1,7 @@
 'use client';
 import { Alert, Button, Card, PageHead, TextField, useToast } from '@barakah/ui';
 import { useTranslations } from 'next-intl';
+import { PartnerPlaceFields } from '@/components/place-fields';
 import { type FormEvent, useState } from 'react';
 import { act, ApiError, type PartnerProfile } from '@/lib/api';
 import { usePartnerSession } from '@/lib/session';
@@ -23,6 +24,7 @@ function DetailsCard({
     phone: partner.phone ?? '',
     organizationName: partner.organizationName ?? '',
     locationState: partner.locationState ?? '',
+    locationLga: partner.locationLga ?? '',
     locationCity: partner.locationCity ?? '',
   });
   const [busy, setBusy] = useState(false);
@@ -39,7 +41,10 @@ function DetailsCard({
         ...(nameLocked ? {} : { name: f.name.trim() }),
         ...(f.phone.trim() ? { phone: f.phone.trim() } : {}),
         organizationName: f.organizationName.trim(),
-        locationState: f.locationState.trim(),
+        // the State and LGA go together; the LGA decides the partner's community
+        ...(f.locationState && f.locationLga
+          ? { locationState: f.locationState, locationLga: f.locationLga }
+          : {}),
         locationCity: f.locationCity.trim(),
       });
       await onSaved();
@@ -78,7 +83,11 @@ function DetailsCard({
             onChange={set('organizationName')}
             autoComplete="organization"
           />
-          <TextField label={t('state')} value={f.locationState} onChange={set('locationState')} />
+          <PartnerPlaceFields
+            state={f.locationState}
+            lga={f.locationLga}
+            onChange={(p) => setF((x) => ({ ...x, locationState: p.state, locationLga: p.lga }))}
+          />
           <TextField label={t('city')} value={f.locationCity} onChange={set('locationCity')} />
         </div>
         <div className="modal-actions">

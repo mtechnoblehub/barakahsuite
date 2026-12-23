@@ -44,6 +44,12 @@ const base = z.object({
 
   CRON_SECRET: z.string().min(32).optional(),
 
+  // Browser push for the engagement nudges (web-push VAPID keys: npx web-push generate-vapid-keys). Without them the
+  // nudges still reach the in-app bell; only the phone and desktop notifications are off.
+  VAPID_PUBLIC_KEY: z.string().min(40).optional(),
+  VAPID_PRIVATE_KEY: z.string().min(20).optional(),
+  VAPID_SUBJECT: z.string().min(8).default('mailto:support@barakahsuite.com'),
+
   REDIS_URL: z.string().url().optional(),
 
   PAYMENT_PROVIDER: z.enum(['paystack', 'fake']).default('fake'),

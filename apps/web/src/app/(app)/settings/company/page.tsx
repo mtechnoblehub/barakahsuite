@@ -1,15 +1,6 @@
 'use client';
 import styles from './page.module.css';
-import {
-  Alert,
-  Button,
-  Card,
-  PageHead,
-  SelectField,
-  Skeleton,
-  TextField,
-  useToast,
-} from '@barakah/ui';
+import { Alert, Button, Card, PageHead, Skeleton, TextField, useToast } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useEffect, useState } from 'react';
 import { AccountingMethodCard } from '@/components/accounting-method-card';
@@ -22,7 +13,9 @@ import { ApprovalSwitchCard } from '@/components/approval-switch-card';
 import { LogoCard } from '@/components/logo-card';
 import { OnlinePaymentsCard } from '@/components/online-payments-card';
 import { api } from '@/lib/api';
-import { BUSINESS_CATEGORIES, NG_STATES } from '@/lib/ng-states';
+import { BUSINESS_CATEGORIES } from '@/lib/ng-states';
+import { BusinessPlaceFields } from '@/components/place-fields';
+import { ApiError } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import type { CompanyProfile } from '@/lib/types';
@@ -55,11 +48,13 @@ export default function CompanyPage() {
     category: '',
     address: '',
     state: '',
+    lga: '',
     phone: '',
     email: '',
   });
   const [loaded, setLoaded] = useState(false);
   const s = useSubmit();
+  const field = (p: string) => (s.error instanceof ApiError ? s.error.field(p) : undefined);
   useEffect(() => {
     if (q.data && !loaded) {
       setF({
@@ -67,6 +62,7 @@ export default function CompanyPage() {
         category: q.data.category ?? '',
         address: q.data.address ?? '',
         state: q.data.state ?? '',
+        lga: q.data.lga ?? '',
         phone: q.data.phone ?? '',
         email: q.data.email ?? '',
       });
@@ -92,7 +88,8 @@ export default function CompanyPage() {
           name: f.name.trim(),
           category: f.category.trim() || null,
           address: f.address.trim() || null,
-          state: f.state || null,
+          // State and LGA go together, and only once both are chosen
+          ...(f.state && f.lga ? { state: f.state, lga: f.lga } : {}),
           phone: f.phone.trim() || null,
           email: f.email.trim() || null,
         },
@@ -139,14 +136,13 @@ export default function CompanyPage() {
                   onChange={set('address')}
                   disabled={!edit}
                 />
-                <SelectField label="State" value={f.state} onChange={set('state')} disabled={!edit}>
-                  <option value="">Choose a state…</option>
-                  {NG_STATES.map((st) => (
-                    <option key={st} value={st}>
-                      {st}
-                    </option>
-                  ))}
-                </SelectField>
+                <BusinessPlaceFields
+                  state={f.state}
+                  lga={f.lga}
+                  disabled={!edit}
+                  onChange={(p) => setF((x) => ({ ...x, ...p }))}
+                  errors={{ state: field('state'), lga: field('lga') }}
+                />
                 <TextField
                   label="Phone"
                   type="tel"

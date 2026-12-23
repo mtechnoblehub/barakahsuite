@@ -13,11 +13,12 @@ beforeAll(async () => {
     await P.http
       .post('/partner/auth/apply')
       .send({
+        locationState: 'Kano',
+        locationLga: 'Fagge',
         name: 'Ibrahim Lawal',
         email: `pin.${P.stamp}@partner.test`,
         password: PASSWORD,
         category: 'referral',
-        locationState: 'Kano',
       })
       .expect(201)
   ).body.accessToken;

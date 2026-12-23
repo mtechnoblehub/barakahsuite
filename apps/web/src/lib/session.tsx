@@ -40,7 +40,8 @@ export interface Me {
 
   hasAvatar: boolean;
   avatarVersion: number | null;
-  tenant: { id: string; name: string; role: string } | null;
+  /** locationNeeded: the business has no State and LGA yet, so someone who can edit it is asked for them */
+  tenant: { id: string; name: string; role: string; locationNeeded?: boolean } | null;
   tenants: Array<{ id: string; name: string; role: string }>;
   /** set when Barakah staff view this account through a read-only support session the business approved */
   support?: { grantId: string; staffName: string; endsAt: string } | null;
@@ -84,6 +85,8 @@ export interface GoogleSignupBody {
   phone: string;
   referralCode?: string;
   virtualAccountBank?: string;
+  state: string;
+  lga: string;
 }
 type State =
   | { status: 'loading' }

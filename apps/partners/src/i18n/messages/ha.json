@@ -28,6 +28,7 @@
       "pipeline": "Masu yiwuwar zama abokan ciniki",
       "referrals": "Kasuwancin da ka turo",
       "network": "Abokan hulɗar da ka turo",
+      "community": "Al'ummata",
       "commissions": "Kwamishan da biyan kuɗi",
       "support": "Saƙonni da taimako",
       "profile": "Bayanan kaina"
@@ -724,5 +725,40 @@
     "signIn": "Shiga",
     "noToken": "Wannan hanyar ba ta cika ba. Sake buɗe hanyar daga imel ɗinka, ko nemi sabuwa.",
     "askAgain": "Nemi sabuwar hanya"
+  },
+  "place": {
+    "state": "Jiha",
+    "lga": "Ƙaramar hukuma (LGA)",
+    "chooseState": "Zaɓi jiha",
+    "chooseLga": "Zaɓi ƙaramar hukuma",
+    "stateFirst": "Zaɓi jiha da farko",
+    "hint": "Ƙaramar hukumarka ce ke ƙayyade al'ummar abokan hulɗarka.",
+    "askTitle": "A ina kake aiki?",
+    "askText": "Zaɓi Jiharka da Ƙaramar Hukumarka. Za ka shiga al'ummar abokan hulɗa ta ƙaramar hukumarka, ka ga matsayinta, kuma ka sami labaran da aka nufa ga abokan hulɗa da ke kusa da kai.",
+    "save": "Ajiye ka ci gaba",
+    "saved": "An ajiye wurin."
+  },
+  "community": {
+    "title": "Al'ummata",
+    "sub": "Abokan hulɗa na Ƙaramar Hukumarka, da matsayin al'ummarka idan aka kwatanta da sauran.",
+    "noPlace": "Bayar da Jiharka da Ƙaramar Hukumarka a bayananka don shiga al'umma.",
+    "rank": "Matsayin al'umma",
+    "rankValue": "{rank, number} cikin {count, number}",
+    "partners": "Abokan hulɗa",
+    "paying": "Kasuwanci masu biya",
+    "referred": "Kasuwancin da aka gabatar",
+    "lead": "Jagoran al'umma: {name}",
+    "members": "Abokan hulɗa a {name}",
+    "member": "Abokin hulɗa",
+    "tier": "Mataki",
+    "you": "Kai",
+    "leadBadge": "Jagora",
+    "board": "Jerin gwanayen al'ummomi",
+    "boardSub": "An jera su ta kasuwanci masu biya da aka kawo, sannan kuɗin lada da aka samu, sannan kasuwancin da aka gabatar.",
+    "community": "Al'umma",
+    "place": "{lga}, {state}",
+    "yours": "Taka",
+    "caption": "Abokan hulɗa a al'ummarka",
+    "boardCaption": "Al'ummomin da ke kan gaba"
   }
 }

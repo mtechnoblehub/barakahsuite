@@ -164,6 +164,8 @@ async function company() {
   const r = await http
     .post('/auth/register')
     .send({
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: 'Audit Co',
       ownerName: 'Owner',
       email,

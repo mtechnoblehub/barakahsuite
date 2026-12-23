@@ -78,6 +78,8 @@ const profile = (email = fresh(), over: Partial<GoogleProfile> = {}): GoogleProf
 });
 const business = (ticket: string, over: object = {}) => ({
   ticket,
+  state: 'Kano',
+  lga: 'Fagge',
   businessName: 'Al-Amin Stores',
   ownerName: 'Amina Yusuf',
   phone: '+234 803 000 0000',
@@ -87,6 +89,8 @@ const register = async (email: string, verified: boolean) => {
   await http
     .post('/auth/register')
     .send({
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: 'Old Stores',
       ownerName: 'Old Owner',
       email,

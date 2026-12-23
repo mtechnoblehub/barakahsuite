@@ -17,6 +17,7 @@ import { ChangePasswordCard } from '@/components/change-password-card';
 import type { Branch } from '@/lib/types';
 import { useBlobUrl } from '@/lib/use-blob-url';
 import { IdleWatch } from './idle-watch';
+import { LocationGate } from './location-gate';
 import { OfflineBanner } from './offline-banner';
 import { useSession } from '@/lib/session';
 import { CommandPalette } from './command-palette';
@@ -664,6 +665,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </Link>
                 </div>
               </section>
+            ) : me.tenant?.locationNeeded && !me.support && can('org:settings:edit') ? (
+              <LocationGate company={me.tenant.name} onSaved={() => void reload()} />
             ) : access?.twoFactorRequired && !path.startsWith('/profile') ? (
               <section className="card two-factor-gate" aria-labelledby="tf-gate-title">
                 <span className="list-icon" aria-hidden="true">

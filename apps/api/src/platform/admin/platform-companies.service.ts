@@ -47,6 +47,7 @@ export interface CompanyListRow {
   lifecycle: Lifecycle;
   statusReason: string | null;
   state: string | null;
+  lga: string | null;
   createdAt: string;
   plan: string | null;
   planKey: string | null;
@@ -89,6 +90,7 @@ const toRow = (x: Record<string, unknown>): CompanyListRow => ({
   lifecycle: x.lifecycle as Lifecycle,
   statusReason: (x.status_reason as string | null) ?? null,
   state: (x.state as string | null) ?? null,
+  lga: (x.lga as string | null) ?? null,
   createdAt: iso(x.created_at)!,
   plan: (x.plan_name as string | null) ?? null,
   planKey: (x.plan_key as string | null) ?? null,
@@ -202,6 +204,46 @@ export class PlatformCompaniesService {
     });
   }
 
+  /**
+   * Businesses grouped by where they are: by State, or with a State given, by its LGAs. Deleted and closed
+   * businesses are left out. A null place is a business that has not given one yet.
+   */
+  async locations(state?: string) {
+    const place = state ? 't.lga' : 't.state';
+    return this.db.tx(async (tx) => {
+      const r = await tx.query(
+        `SELECT ${place} AS place,
+                count(*)::int AS businesses,
+                count(*) FILTER (WHERE s.status IN ('active', 'past_due') AND s.current_period_end > now()
+                                   AND p.tier NOT IN ('free', 'demo'))::int AS paying,
+                count(*) FILTER (WHERE s.status = 'trialing' AND s.trial_ends_at > now())::int AS trialing,
+                count(*) FILTER (WHERE EXISTS (SELECT 1 FROM tenant_users tu WHERE tu.tenant_id = t.id
+                                                  AND tu.last_used_at > now() - interval '30 days'))::int AS active_30d,
+                count(*) FILTER (WHERE EXISTS (SELECT 1 FROM funding_applications fa WHERE fa.tenant_id = t.id
+                                                  AND fa.status IN ('submitted', 'under_review', 'additional_info_required', 'approved')))::int AS funding
+           FROM tenants t
+           LEFT JOIN subscriptions s ON s.tenant_id = t.id
+           LEFT JOIN plan_versions pv ON pv.id = s.plan_version_id
+           LEFT JOIN plans p ON p.id = pv.plan_id
+          WHERE t.status NOT IN ('deleted', 'closed') ${state ? 'AND t.state = $1' : ''}
+          GROUP BY 1
+          ORDER BY (${place} IS NULL), businesses DESC, 1`,
+        state ? [state] : [],
+      );
+      return {
+        state: state ?? null,
+        places: r.rows.map((x) => ({
+          place: (x.place as string | null) ?? null,
+          businesses: x.businesses as number,
+          paying: x.paying as number,
+          trialing: x.trialing as number,
+          active30d: x.active_30d as number,
+          funding: x.funding as number,
+        })),
+      };
+    });
+  }
+
   async exportCsv(staff: StaffProfile, f: CompanyFilters, ip?: string): Promise<string> {
     const { where, order, params } = filterSql(f);
     return this.db.tx(async (tx) => {
@@ -218,6 +260,7 @@ export class PlatformCompaniesService {
       const head = [
         'Business',
         'State',
+        'LGA',
         'Owner e-mail',
         'Owner phone',
         'Plan',
@@ -236,6 +279,7 @@ export class PlatformCompaniesService {
         [
           x.name,
           x.state,
+          x.lga,
           x.owner_email,
           x.owner_phone,
           x.plan_name,

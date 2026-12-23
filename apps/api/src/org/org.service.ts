@@ -950,7 +950,7 @@ export class OrgService {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const t = (
         await tx.query(
-          `SELECT name, category, address, state, country, phone, email, base_currency, fiscal_year_start_month, plan_key, trial_ends_at, status,
+          `SELECT name, category, address, state, lga, country, phone, email, base_currency, fiscal_year_start_month, plan_key, trial_ends_at, status,
                   EXISTS (SELECT 1 FROM tenant_logos WHERE tenant_id = tenants.id) AS has_logo FROM tenants WHERE id=$1`,
           [a.tenantId],
         )
@@ -961,6 +961,7 @@ export class OrgService {
         category: t.category,
         address: t.address,
         state: t.state,
+        lga: t.lga,
         country: t.country,
         phone: t.phone,
         email: t.email,
@@ -978,11 +979,11 @@ export class OrgService {
     await this.db.forTenant(a.tenantId, async (tx) => {
       const before = (
         await tx.query(
-          `SELECT name, category, address, state, phone, email FROM tenants WHERE id=$1 FOR UPDATE`,
+          `SELECT name, category, address, state, lga, phone, email FROM tenants WHERE id=$1 FOR UPDATE`,
           [a.tenantId],
         )
       ).rows[0];
-      const fields = ['name', 'category', 'address', 'state', 'phone', 'email'] as const;
+      const fields = ['name', 'category', 'address', 'state', 'lga', 'phone', 'email'] as const;
       const next = {
         ...before,
         ...Object.fromEntries(
@@ -992,8 +993,17 @@ export class OrgService {
         ),
       };
       await tx.query(
-        `UPDATE tenants SET name=$2, category=$3, address=$4, state=$5, phone=$6, email=$7, updated_at=now() WHERE id=$1`,
-        [a.tenantId, next.name, next.category, next.address, next.state, next.phone, next.email],
+        `UPDATE tenants SET name=$2, category=$3, address=$4, state=$5, lga=$6, phone=$7, email=$8, updated_at=now() WHERE id=$1`,
+        [
+          a.tenantId,
+          next.name,
+          next.category,
+          next.address,
+          next.state,
+          next.lga,
+          next.phone,
+          next.email,
+        ],
       );
       const changes = Object.fromEntries(
         fields

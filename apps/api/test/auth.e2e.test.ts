@@ -50,6 +50,8 @@ afterAll(async () => {
 
 // ------------------------------------------------------------------ helpers
 const body = (email: string, over: object = {}) => ({
+  state: 'Kano',
+  lga: 'Fagge',
   businessName: 'Al-Amin Stores',
   ownerName: 'Amina Yusuf',
   email,

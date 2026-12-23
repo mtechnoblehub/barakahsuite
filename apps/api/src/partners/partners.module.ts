@@ -6,6 +6,7 @@ import { AdminPartnersController } from './admin-partners.controller.js';
 import { AdminPartnersService } from './admin-partners.service.js';
 import { PartnerAuthService } from './partner-auth.service.js';
 import { PartnerCommissionService } from './partner-commission.service.js';
+import { PartnerCommunitiesService } from './partner-communities.service.js';
 import { PartnerGuard } from './partner.guard.js';
 import { PartnerPortalController } from './partner-portal.controller.js';
 import { PartnerPortalService } from './partner-portal.service.js';
@@ -21,6 +22,7 @@ import { PartnerTokenService } from './partner-token.service.js';
     PartnerCommissionService,
     PartnerAuthService,
     PartnerPortalService,
+    PartnerCommunitiesService,
     AdminPartnersService,
     PartnerTierJobs,
   ],

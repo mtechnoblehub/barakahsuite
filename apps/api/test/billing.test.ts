@@ -70,6 +70,8 @@ async function company(planKey?: string): Promise<Co> {
   const r = await http
     .post('/auth/register')
     .send({
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: 'Billing Co',
       ownerName: 'Owner One',
       email,
@@ -154,6 +156,8 @@ describe('plans and the trial', () => {
   it('an unknown plan is refused at registration and nothing is created', async () => {
     const email = `bl${Date.now()}${++n}@example.ng`;
     const r = await http.post('/auth/register').send({
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: 'No Plan Co',
       ownerName: 'Owner One',
       email,

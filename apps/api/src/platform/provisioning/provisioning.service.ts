@@ -20,6 +20,9 @@ export interface ProvisionInput {
   planKey: string;
   referralCode?: string;
   fiscalYearStartMonth?: number;
+  /** where the business is: a State and an LGA from the list, checked by the caller */
+  state?: string | null;
+  lga?: string | null;
   trialDays?: number;
   graceDays?: number;
   /** Internal only (e.g. demo provisioning): allows assigning an inactive/hidden plan and starts it active without a trial or expiry. */
@@ -75,8 +78,8 @@ export class ProvisioningService {
     const trialEnds = new Date(i.today.getTime() + (i.trialDays ?? 14) * 86_400_000);
 
     await tx.query(
-      `INSERT INTO tenants (id, name, plan_key, trial_ends_at, fiscal_year_start_month, phone, email, referral_code)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      `INSERT INTO tenants (id, name, plan_key, trial_ends_at, fiscal_year_start_month, phone, email, referral_code, state, lga)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [
         t,
         i.businessName,
@@ -86,6 +89,8 @@ export class ProvisioningService {
         i.phone ?? null,
         i.email,
         i.referralCode ?? null,
+        i.state ?? null,
+        i.lga ?? null,
       ],
     );
 

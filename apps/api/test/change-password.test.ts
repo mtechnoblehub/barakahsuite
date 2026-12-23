@@ -64,11 +64,12 @@ describe('a partner updating their profile and password', () => {
       await P.http
         .post('/partner/auth/apply')
         .send({
+          locationState: 'Kano',
+          locationLga: 'Fagge',
           name: 'Zainab Musa',
           email,
           password: PASSWORD,
           category: 'referral',
-          locationState: 'Kano',
         })
         .expect(201)
     ).body.accessToken as string;

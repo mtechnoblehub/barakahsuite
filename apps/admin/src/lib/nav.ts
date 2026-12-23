@@ -196,6 +196,16 @@ export const SECTIONS: Section[] = [
     will: [],
   },
   {
+    key: 'nudges',
+    permission: 'broadcasts:send',
+    group: 'Operations',
+    label: 'Nudges',
+    icon: 'bell-ring',
+    built: true,
+    summary: 'Push reminders that bring businesses back every day.',
+    will: [],
+  },
+  {
     key: 'blog',
     permission: 'broadcasts:send',
     group: 'Operations',

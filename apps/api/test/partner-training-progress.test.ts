@@ -18,11 +18,12 @@ async function applyPartner(tag: string): Promise<string> {
   const applied = await P.http
     .post('/partner/auth/apply')
     .send({
+      locationState: 'Kano',
+      locationLga: 'Fagge',
       name: 'Hauwa Sani',
       email: `hauwa.${tag}.${P.stamp}@partner.test`,
       password: 'Harmattan-wind-2026',
       category: 'referral',
-      locationState: 'Kano',
     })
     .expect(201);
   return applied.body.accessToken as string;

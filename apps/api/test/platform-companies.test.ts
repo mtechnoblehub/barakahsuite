@@ -176,7 +176,7 @@ describe('filters, sorting and counts', () => {
     const a = await P.business(`${tag} A`);
     const b = await P.business(`${tag} B`);
     await P.asBusiness(a.id, (db) =>
-      db.query(`UPDATE tenants SET state='Kano' WHERE id=$1`, [a.id]),
+      db.query(`UPDATE tenants SET state='Kano', lga='Fagge' WHERE id=$1`, [a.id]),
     );
     await P.asBusiness(b.id, (db) =>
       db.query(`UPDATE tenants SET state='Lagos' WHERE id=$1`, [b.id]),
@@ -189,8 +189,13 @@ describe('filters, sorting and counts', () => {
       su.s.id,
     ]);
     const names = async (q: string) => (await find(tag, q)).companies.map((c) => c.name).sort();
-    expect(await names('&state=kano')).toEqual([`${tag} A`]); // any capitals
+    expect(await names('&state=Kano')).toEqual([`${tag} A`]);
     expect(await names('&state=Lagos')).toEqual([`${tag} B`]);
+    expect(await names('&state=Kano&lga=Fagge')).toEqual([`${tag} A`]);
+    expect(await names('&state=Lagos&lga=Fagge')).toEqual([]);
+    expect(await names('&state=none')).toEqual([]);
+    await P.asBusiness(b.id, (db) => db.query(`UPDATE tenants SET lga=NULL WHERE id=$1`, [b.id]));
+    expect(await names('&state=none')).toEqual([`${tag} B`]); // a State with no LGA is not placed yet
     expect(await names(`&tag=${encodeURIComponent('pilot partner')}`)).toEqual([`${tag} A`]);
     expect(await names('&assignee=me')).toEqual([`${tag} B`]);
     expect(await names(`&assignee=${su.s.id}`)).toEqual([`${tag} B`]);
@@ -256,7 +261,7 @@ describe('the spreadsheet', () => {
     expect(res.headers['cache-control']).toBe('no-store');
     const text = res.text;
     expect(text.charCodeAt(0)).toBe(0xfeff); // so Excel reads it as UTF-8
-    expect(text).toContain('Business,State,Owner e-mail');
+    expect(text).toContain('Business,State,LGA,Owner e-mail');
     expect(text).toContain(`'=HYPERLINK(`); // made plain text, not a formula
     expect(text).not.toMatch(/(^|,)=HYPERLINK/m);
     expect(text).toContain(`"${tag} Plain, with ""quotes"""`);

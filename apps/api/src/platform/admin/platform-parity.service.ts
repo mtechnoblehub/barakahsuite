@@ -183,6 +183,8 @@ export class PlatformParityService {
       password: string;
       planKey?: string;
       referralCode?: string;
+      state?: string;
+      lga?: string;
     },
     ip?: string,
   ) {
@@ -207,6 +209,8 @@ export class PlatformParityService {
         password: input.password,
         planKey: input.planKey,
         referralCode: partner?.referral_code,
+        state: input.state,
+        lga: input.lga,
       },
       randomUUID(),
       { sendVerification: false },

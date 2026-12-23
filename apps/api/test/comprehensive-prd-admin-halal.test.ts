@@ -78,6 +78,8 @@ describe('Comprehensive PRD — Admin Parity, Zakah Remittances, Takaful, Halal 
     // 3. Admin creates a new company via POST /admin/companies
     const onboardEmail = `admin.onboard.${P.stamp}@dir.test`;
     const createdBiz = await P.post(su.token, '/admin/companies', {
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: `Admin Created Ltd ${P.stamp}`,
       ownerName: 'Amina Bello',
       email: onboardEmail,

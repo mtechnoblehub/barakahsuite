@@ -40,6 +40,8 @@ describe('real entrypoint', () => {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
+          state: 'Lagos',
+          lga: 'Ikeja',
           businessName: 'Smoke Co',
           ownerName: 'Smoke Test',
           email,

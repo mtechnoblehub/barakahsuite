@@ -11,6 +11,7 @@ import { useSession } from '@/lib/session';
 import { useHydrated } from '@/lib/use-hydrated';
 import { useSubmit } from '@/lib/use-submit';
 import { usePartnerBanks, VirtualAccountBankField } from '@/components/virtual-account-bank-field';
+import { BusinessPlaceFields } from '@/components/place-fields';
 
 // the public website, where the Terms of Use and Privacy Policy are published
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3002').replace(/\/$/, '');
@@ -33,6 +34,7 @@ function GoogleSignupForm() {
   const [read, setRead] = useState(false);
   const banks = usePartnerBanks();
   const [bank, setBank] = useState('');
+  const [place, setPlace] = useState({ state: '', lga: '' });
   const s = useSubmit();
   const hydrated = useHydrated();
 
@@ -57,6 +59,7 @@ function GoogleSignupForm() {
         businessName: f.businessName.trim(),
         ownerName: f.ownerName.trim(),
         phone: f.phone.trim(),
+        ...place,
         ...(ref ? { referralCode: ref } : {}),
         ...(bank ? { virtualAccountBank: bank } : {}),
       });
@@ -115,6 +118,11 @@ function GoogleSignupForm() {
           required
           hint={t('phoneHint')}
           error={field('phone')}
+        />
+        <BusinessPlaceFields
+          {...place}
+          onChange={setPlace}
+          errors={{ state: field('state'), lga: field('lga') }}
         />
         <VirtualAccountBankField
           banks={banks}

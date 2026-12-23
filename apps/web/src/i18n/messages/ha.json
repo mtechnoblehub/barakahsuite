@@ -755,5 +755,36 @@
       "automated_reminders": "Ajiye lokaci ta hanyar tunatarwar biyan kuɗi ta atomatik.",
       "sidebar_card": "Buɗe takardu marasa iyaka, Kayan ajiya, HR, Albashi da ƙarin ma'aikata."
     }
+  },
+  "place": {
+    "state": "Jiha",
+    "lga": "Ƙaramar hukuma (LGA)",
+    "chooseState": "Zaɓi jiha",
+    "chooseLga": "Zaɓi ƙaramar hukuma",
+    "stateFirst": "Zaɓi jiha da farko",
+    "hint": "Inda kasuwancin ke gudanar da aikinsa galibi.",
+    "askTitle": "Ina {company} yake?",
+    "askText": "Zaɓi Jiha da Ƙaramar Hukumar da kasuwancin ke gudanar da aikinsa galibi. Hakan na taimaka mana kawo maka kuɗin jari da tallafin da ake bayarwa a yankinka.",
+    "save": "Ajiye ka ci gaba",
+    "saved": "An ajiye wurin."
+  },
+  "nudges": {
+    "title": "Sanarwa a wannan na'ura",
+    "text": "Sami gajeren tunatarwa a wannan waya ko kwamfuta idan kasuwancinka yana bukatar kulawa: babu sayarwa da aka rubuta, biyan kuɗi da za a lura da su, kuɗin jari da za ka iya nema, ko sabuwar damar zuba jari.",
+    "on": "Kunna a wannan na'ura",
+    "off": "Kashe a wannan na'ura",
+    "isOn": "A kunne yake a wannan na'ura.",
+    "blocked": "An toshe sanarwar Barakah Suite a wannan burauza. Ba da izini a saitunan shafin burauzar, sannan ka sake gwadawa.",
+    "unsupported": "Wannan burauza ba ta iya nuna sanarwa. A iPhone, ka fara ƙara Barakah Suite a Home Screen, sannan ka buɗe ta daga can.",
+    "tips": "Tunatarwa ta yau da kullum",
+    "tipsHint": "Tunatarwa na bayyana a kararrawa, da kuma a na'urorinka idan suna kunne.",
+    "tipsOn": "A kunne",
+    "tipsOff": "A kashe",
+    "turnedOn": "An kunna sanarwa a wannan na'ura.",
+    "turnedOff": "An kashe sanarwa a wannan na'ura.",
+    "promptTitle": "Kada ka rasa abin da kasuwancinka ke bukata",
+    "promptText": "Kunna sanarwa don samun gajeren tunatarwa idan lokacin rubuta sayarwa da biyan kuɗi ya yi, ko idan kuɗin jari na jiranka.",
+    "promptAction": "Kunna sanarwa",
+    "later": "Ba yanzu ba"
   }
 }

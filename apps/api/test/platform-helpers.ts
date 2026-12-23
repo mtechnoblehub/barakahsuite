@@ -80,6 +80,8 @@ export async function bootPlatform(over: Record<string, string> = {}) {
     const r = await http
       .post('/auth/register')
       .send({
+        state: 'Lagos',
+        lga: 'Ikeja',
         businessName: name,
         ownerName: 'Owner One',
         email,

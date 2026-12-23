@@ -155,6 +155,8 @@ describe('the companies list', () => {
   const register = async (name: string) => {
     const email = `owner.${Date.now()}${++n}@dir.test`;
     const r = await http.post('/auth/register').send({
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: name,
       ownerName: 'Owner One',
       email,

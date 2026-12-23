@@ -9,6 +9,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { NIGERIA_STATES } from '@barakah/contracts';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { Public } from '../../common/public.decorator.js';
@@ -24,6 +25,7 @@ const paging = {
 };
 const listQuery = companyFilters.extend(paging);
 const exportQuery = companyFilters;
+const locationsQuery = z.object({ state: z.string().trim().max(60).optional() }).strict();
 const uuid = new ParseUUIDPipe();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const activityQuery = z
@@ -64,6 +66,22 @@ export class PlatformCompaniesController {
   facets(@Req() req: StaffRequest) {
     need(req.staff!, 'companies:read');
     return this.companies.facets();
+  }
+
+  /** Nigeria's States with their LGAs, for the console's place pickers: any signed-in staff member may read it. */
+  @Get('places')
+  places() {
+    return { states: NIGERIA_STATES };
+  }
+
+  /** How many businesses each State has, or each LGA of one State: for cluster-based financing. */
+  @Get('companies/locations')
+  locations(
+    @Query(new ZodValidationPipe(locationsQuery)) q: z.infer<typeof locationsQuery>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:read');
+    return this.companies.locations(q.state);
   }
 
   @Get('companies/alerts')

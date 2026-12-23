@@ -47,6 +47,8 @@ async function company(): Promise<Co> {
   const r = await http
     .post('/auth/register')
     .send({
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: 'Sales Co',
       ownerName: 'Owner One',
       email,

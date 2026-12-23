@@ -21,6 +21,9 @@ export interface PartnerProfile {
   category: string;
   organizationName: string | null;
   locationState: string | null;
+  /** with the State, places the partner in their LGA's community */
+  locationLga: string | null;
+  communityId: string | null;
   locationCity: string | null;
   referralCode: string;
   partnerReferralCode: string | null;

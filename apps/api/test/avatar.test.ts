@@ -90,6 +90,8 @@ async function person(business = 'Avatar Co') {
   const r = await http
     .post('/auth/register')
     .send({
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: business,
       ownerName: 'Ada Owner',
       email,

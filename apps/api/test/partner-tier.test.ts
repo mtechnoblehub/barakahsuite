@@ -18,6 +18,7 @@ describe('a partner’s tier', () => {
     const applied = await P.http
       .post('/partner/auth/apply')
       .send({
+        locationLga: 'Zaria',
         name: 'Hauwa Sani',
         email: `hauwa.${P.stamp}@partner.test`,
         password: PASSWORD,
@@ -34,6 +35,8 @@ describe('a partner’s tier', () => {
     const reg = await P.http
       .post('/auth/register')
       .send({
+        state: 'Lagos',
+        lga: 'Ikeja',
         businessName: 'Sani Fabrics',
         ownerName: 'Bala Sani',
         email,

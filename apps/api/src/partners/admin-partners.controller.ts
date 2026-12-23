@@ -18,7 +18,9 @@ import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { PlatformGuard, type StaffRequest } from '../platform/admin/platform.guard.js';
 import { need, staffCan } from '../platform/admin/staff-permissions.js';
 import { DomainError } from '../common/domain-error.js';
+import { isLgaOf, isNigeriaState } from '@barakah/contracts';
 import { AdminPartnersService } from './admin-partners.service.js';
+import { PartnerCommunitiesService } from './partner-communities.service.js';
 
 const kycReviewSchema = z.object({
   decision: z.enum(['approved', 'correction_requested', 'rejected']),
@@ -99,6 +101,30 @@ const sendAlertSchema = z.object({
   body: z.string().min(4).max(1500),
 });
 
+const communityQuery = z.object({ state: z.string().trim().max(60).optional() }).strict();
+
+const communityUpdateSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120).optional(),
+    description: z.string().trim().max(1000).nullable().optional(),
+    leadPartnerId: z.string().uuid().nullable().optional(),
+  })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, 'Nothing to change');
+
+const communityMessageSchema = z
+  .object({
+    state: z.string().trim().refine(isNigeriaState, 'Choose a state'),
+    lga: z.string().trim().max(80).optional(),
+    title: z.string().trim().min(3).max(140),
+    body: z.string().trim().min(4).max(1500),
+  })
+  .strict()
+  .refine((v) => !v.lga || isLgaOf(v.state, v.lga), {
+    path: ['lga'],
+    message: 'Choose a local government area in that state',
+  });
+
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   return new ZodValidationPipe(schema).transform(body);
 }
@@ -122,7 +148,44 @@ function needAny(
 @UseGuards(PlatformGuard)
 @Controller('admin/partner-hub')
 export class AdminPartnersController {
-  constructor(@Inject(AdminPartnersService) private readonly svc: AdminPartnersService) {}
+  constructor(
+    @Inject(AdminPartnersService) private readonly svc: AdminPartnersService,
+    @Inject(PartnerCommunitiesService) private readonly communities: PartnerCommunitiesService,
+  ) {}
+
+  /** Communities with partners in them, ranked by paying businesses brought in. */
+  @Get('communities')
+  listCommunities(
+    @Req() req: StaffRequest,
+    @Query(new ZodValidationPipe(communityQuery)) q: z.infer<typeof communityQuery>,
+  ) {
+    needAny(req.staff!, ['partners:read', 'partners:manage', 'agents:manage']);
+    return this.communities.list(q);
+  }
+
+  @Get('communities/:id')
+  community(@Req() req: StaffRequest, @Param('id', new ParseUUIDPipe()) id: string) {
+    needAny(req.staff!, ['partners:read', 'partners:manage', 'agents:manage']);
+    return this.communities.detail(id);
+  }
+
+  @Patch('communities/:id')
+  async updateCommunity(
+    @Req() req: StaffRequest,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: unknown,
+  ) {
+    need(req.staff!, 'partners:manage');
+    await this.communities.update(req.staff!, id, parse(communityUpdateSchema, body), req.ip);
+    return { ok: true };
+  }
+
+  /** A message to the partners of a State, or of one LGA's community. */
+  @Post('communities/messages')
+  messageCommunity(@Req() req: StaffRequest, @Body() body: unknown) {
+    need(req.staff!, 'partners:manage');
+    return this.communities.message(req.staff!, parse(communityMessageSchema, body), req.ip);
+  }
 
   @Get('overview')
   overview(@Req() req: StaffRequest) {

@@ -157,3 +157,82 @@ export function MoneyField({
     </Wrap>
   );
 }
+
+/** The States a place picker offers, each with its LGAs: NIGERIA_STATES from @barakah/contracts. */
+export type PlaceStates = ReadonlyArray<{ name: string; lgas: readonly string[] }>;
+
+/**
+ * A State dropdown and an LGA dropdown that lists only the chosen State's LGAs. Choosing another State clears the
+ * LGA, so the pair always matches.
+ */
+export function PlaceFields({
+  states,
+  state,
+  lga,
+  onChange,
+  required,
+  disabled,
+  errors,
+  labels,
+}: {
+  states: PlaceStates;
+  state: string;
+  lga: string;
+  onChange: (next: { state: string; lga: string }) => void;
+  required?: boolean;
+  disabled?: boolean;
+  errors?: { state?: string; lga?: string };
+  labels?: {
+    state?: string;
+    lga?: string;
+    chooseState?: string;
+    chooseLga?: string;
+    stateFirst?: string;
+  };
+}) {
+  const l = {
+    state: 'State',
+    lga: 'Local government area (LGA)',
+    chooseState: 'Choose a state',
+    chooseLga: 'Choose an LGA',
+    stateFirst: 'Choose a state first',
+    ...labels,
+  };
+  const lgas = states.find((s) => s.name === state)?.lgas ?? [];
+  return (
+    <>
+      <SelectField
+        label={l.state}
+        name="state"
+        value={state}
+        required={required}
+        disabled={disabled}
+        error={errors?.state}
+        onChange={(e) => onChange({ state: e.target.value, lga: '' })}
+      >
+        <option value="">{l.chooseState}</option>
+        {states.map((s) => (
+          <option key={s.name} value={s.name}>
+            {s.name}
+          </option>
+        ))}
+      </SelectField>
+      <SelectField
+        label={l.lga}
+        name="lga"
+        value={lga}
+        required={required}
+        disabled={disabled || !state}
+        error={errors?.lga}
+        onChange={(e) => onChange({ state, lga: e.target.value })}
+      >
+        <option value="">{state ? l.chooseLga : l.stateFirst}</option>
+        {lgas.map((x) => (
+          <option key={x} value={x}>
+            {x}
+          </option>
+        ))}
+      </SelectField>
+    </>
+  );
+}

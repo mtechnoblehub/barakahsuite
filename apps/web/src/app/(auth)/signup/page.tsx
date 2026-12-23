@@ -12,6 +12,7 @@ import { passwordProblems } from '@/lib/messages';
 import { useHydrated } from '@/lib/use-hydrated';
 import { useSubmit } from '@/lib/use-submit';
 import { usePartnerBanks, VirtualAccountBankField } from '@/components/virtual-account-bank-field';
+import { BusinessPlaceFields } from '@/components/place-fields';
 
 // the public website, where the Terms of Use and Privacy Policy are published
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3002').replace(/\/$/, '');
@@ -35,6 +36,7 @@ function SignupForm() {
   const [referralCode, setReferralCode] = useState(refParam);
   const banks = usePartnerBanks();
   const [bank, setBank] = useState('');
+  const [place, setPlace] = useState({ state: '', lga: '' });
   const key = useRef(newIdempotencyKey()); // a double tap sends the same key, so one company is made, not two
   const s = useSubmit();
   const hydrated = useHydrated();
@@ -54,6 +56,7 @@ function SignupForm() {
           ownerName: f.ownerName.trim(),
           email: f.email.trim(),
           phone: f.phone.trim(),
+          ...place,
           ...(referralCode.trim() ? { referralCode: referralCode.trim().toUpperCase() } : {}),
           ...(bank ? { virtualAccountBank: bank } : {}),
         },
@@ -117,6 +120,11 @@ function SignupForm() {
           required
           hint={t('phoneHint')}
           error={field('phone')}
+        />
+        <BusinessPlaceFields
+          {...place}
+          onChange={setPlace}
+          errors={{ state: field('state'), lga: field('lga') }}
         />
         <TextField
           label={t('password')}

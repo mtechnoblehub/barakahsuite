@@ -182,6 +182,8 @@ describe('rate limits on the API', () => {
         .post('/auth/register')
         .set('x-forwarded-for', ip)
         .send({
+          state: 'Lagos',
+          lga: 'Ikeja',
           businessName: 'Limit Co',
           ownerName: 'Owner',
           email: `lim${Date.now()}${i}${++n}@example.ng`,
@@ -199,6 +201,8 @@ describe('rate limits on the API', () => {
       .post('/auth/register')
       .set('x-forwarded-for', ip)
       .send({
+        state: 'Lagos',
+        lga: 'Ikeja',
         businessName: 'Busy Co',
         ownerName: 'Owner',
         email: email(),

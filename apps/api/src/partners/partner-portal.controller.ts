@@ -17,6 +17,8 @@ import {
 import {
   changePasswordSchema,
   emailOnlySchema,
+  isLgaOf,
+  isNigeriaState,
   partnerProfileSchema,
   resetPasswordSchema,
 } from '@barakah/contracts';
@@ -28,6 +30,7 @@ import { type Env, ENV } from '../config/env.js';
 import { RateLimit } from '../security/rate-limit.decorator.js';
 import { PartnerAuthService } from './partner-auth.service.js';
 import { PartnerGuard, type PartnerRequest } from './partner.guard.js';
+import { PartnerCommunitiesService } from './partner-communities.service.js';
 import { PartnerPortalService } from './partner-portal.service.js';
 import { PARTNER_REFRESH_COOKIE, PARTNER_REFRESH_TTL_SECONDS } from './partner-token.service.js';
 
@@ -36,36 +39,62 @@ const trainingProgressSchema = z.object({
   watchedPct: z.number().min(0).max(100),
 });
 
-const applySchema = z.object({
-  name: z.string().min(2).max(120),
-  email: z.string().email().max(160),
-  password: z.string().min(10).max(128),
-  phone: z.string().max(40).optional(),
-  category: z.string().trim().max(40).default('referral'),
-  organizationName: z.string().max(160).optional(),
-  locationState: z.string().max(80).optional(),
-  locationCity: z.string().max(80).optional(),
-  recruitedByCode: z.string().max(64).optional(),
-});
+const applySchema = z
+  .object({
+    name: z.string().min(2).max(120),
+    email: z.string().email().max(160),
+    password: z.string().min(10).max(128),
+    phone: z.string().max(40).optional(),
+    category: z.string().trim().max(40).default('referral'),
+    organizationName: z.string().max(160).optional(),
+    locationState: z.string().trim().max(80),
+    locationLga: z.string().trim().max(80),
+    locationCity: z.string().max(80).optional(),
+    recruitedByCode: z.string().max(64).optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (!isNigeriaState(v.locationState))
+      ctx.addIssue({ code: 'custom', path: ['locationState'], message: 'Choose a state' });
+    else if (!isLgaOf(v.locationState, v.locationLga))
+      ctx.addIssue({
+        code: 'custom',
+        path: ['locationLga'],
+        message: 'Choose a local government area in that state',
+      });
+  });
 
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
 });
 
-const kycSchema = z.object({
-  organizationName: z.string().trim().min(2).max(160),
-  phone: z.string().max(40).optional(),
-  locationState: z.string().max(80).optional(),
-  locationCity: z.string().max(80).optional(),
-  kycIdType: z.string().min(2).max(60).optional(),
-  kycIdNumber: z.string().min(4).max(80).optional(),
-  kycCacNumber: z.string().max(80).optional(),
-  bankName: z.string().min(2).max(120),
-  bankAccountNo: z.string().min(6).max(30),
-  bankAccountName: z.string().min(2).max(120),
-  payoutAccountType: z.enum(['bank', 'virtual']).default('bank'),
-});
+const kycSchema = z
+  .object({
+    organizationName: z.string().trim().min(2).max(160),
+    phone: z.string().max(40).optional(),
+    /** the State and LGA change together, or not at all */
+    locationState: z.string().trim().max(80).optional(),
+    locationLga: z.string().trim().max(80).optional(),
+    locationCity: z.string().max(80).optional(),
+    kycIdType: z.string().min(2).max(60).optional(),
+    kycIdNumber: z.string().min(4).max(80).optional(),
+    kycCacNumber: z.string().max(80).optional(),
+    bankName: z.string().min(2).max(120),
+    bankAccountNo: z.string().min(6).max(30),
+    bankAccountName: z.string().min(2).max(120),
+    payoutAccountType: z.enum(['bank', 'virtual']).default('bank'),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.locationState && !v.locationLga) return;
+    if (!v.locationState || !isNigeriaState(v.locationState))
+      ctx.addIssue({ code: 'custom', path: ['locationState'], message: 'Choose a state' });
+    else if (!v.locationLga || !isLgaOf(v.locationState, v.locationLga))
+      ctx.addIssue({
+        code: 'custom',
+        path: ['locationLga'],
+        message: 'Choose a local government area in that state',
+      });
+  });
 
 const prospectSchema = z.object({
   businessName: z.string().min(2).max(160),
@@ -121,6 +150,7 @@ export class PartnerPortalController {
   constructor(
     @Inject(PartnerAuthService) private readonly auth: PartnerAuthService,
     @Inject(PartnerPortalService) private readonly portal: PartnerPortalService,
+    @Inject(PartnerCommunitiesService) private readonly communities: PartnerCommunitiesService,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
@@ -341,6 +371,13 @@ export class PartnerPortalController {
   @Delete('prospects/:id')
   deleteProspect(@Req() req: PartnerRequest, @Param('id', uuid) id: string) {
     return this.portal.deleteProspect(req.partner!, id);
+  }
+
+  /** The partner's community: the partners of their LGA, its standing, and the community leaderboard. */
+  @UseGuards(PartnerGuard)
+  @Get('community')
+  community(@Req() req: PartnerRequest) {
+    return this.communities.myCommunity(req.partner!);
   }
 
   @UseGuards(PartnerGuard)

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useEffect, useRef, useState } from 'react';
 import { PartnerAside } from '@/components/partner-aside';
+import { PartnerPlaceFields } from '@/components/place-fields';
 import { API_URL, type PartnerSession, postPublic } from '@/lib/api';
 import { usePartnerSession } from '@/lib/session';
 
@@ -27,6 +28,7 @@ const passwordOk = (p: string) => p.length >= 10 && /[A-Za-z]/.test(p) && /\d/.t
 
 function ApplyForm() {
   const t = useTranslations('apply');
+  const tp = useTranslations('place');
   // the standard categories in the page's language; any other in the words staff gave it
   const english = useLocale().startsWith('en');
   const known = (k: string): k is (typeof KNOWN)[number] =>
@@ -47,7 +49,7 @@ function ApplyForm() {
   const [category, setCategory] = useState('referral');
   const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES);
   const [organizationName, setOrganizationName] = useState('');
-  const [locationState, setLocationState] = useState('');
+  const [place, setPlace] = useState({ state: '', lga: '' });
   const [locationCity, setLocationCity] = useState('');
   const [recruitedByCode, setRecruitedByCode] = useState(invitedBy);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +82,7 @@ function ApplyForm() {
     org: company && organizationName.trim().length < 2 ? t('errors.org') : null,
     email: !/^\S+@\S+\.\S+$/.test(email.trim()) ? t('errors.email') : null,
     password: !passwordOk(password) ? t('passwordHint') : null,
+    place: !place.state || !place.lga ? tp('chooseLga') : null,
   };
 
   async function onSubmit(e: FormEvent) {
@@ -96,7 +99,8 @@ function ApplyForm() {
         phone: phone.trim() || undefined,
         category,
         organizationName: organizationName.trim() || undefined,
-        locationState: locationState.trim() || undefined,
+        locationState: place.state,
+        locationLga: place.lga,
         locationCity: locationCity.trim() || undefined,
         recruitedByCode: recruitedByCode.trim() || undefined,
       });
@@ -187,11 +191,16 @@ function ApplyForm() {
                 autoComplete="tel"
                 hint={t('phoneHint')}
               />
-              <TextField
-                label={t('state')}
-                value={locationState}
-                onChange={(e) => setLocationState(e.target.value)}
-                placeholder="Kano"
+              <PartnerPlaceFields
+                {...place}
+                onChange={setPlace}
+                errors={
+                  tried && problems.place
+                    ? place.state
+                      ? { lga: problems.place }
+                      : { state: tp('chooseState') }
+                    : undefined
+                }
               />
               <TextField
                 label={t('city')}

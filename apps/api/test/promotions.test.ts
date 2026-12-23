@@ -150,11 +150,12 @@ describe('promo codes', () => {
       await P.http
         .post('/partner/auth/apply')
         .send({
+          locationState: 'Kano',
+          locationLga: 'Fagge',
           name: 'Promo Partner',
           email: `promo.partner.${P.stamp}@partner.test`,
           password: PASSWORD,
           category: 'referral',
-          locationState: 'Kano',
         })
         .expect(201)
     ).body;

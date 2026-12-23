@@ -171,6 +171,8 @@ describe('suspending and removing partners', () => {
 
 describe('crediting a partner when staff onboard a business', () => {
   const company = (extra: object) => ({
+    state: 'Lagos',
+    lga: 'Ikeja',
     businessName: `Onboarded ${P.stamp} ${++n}`,
     ownerName: 'Aisha Bello',
     email: `onboard.${P.stamp}.${n}@biz.test`,

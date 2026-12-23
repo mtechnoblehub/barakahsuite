@@ -219,3 +219,43 @@ self.addEventListener('fetch', (event) => {
     );
   }
 });
+
+// A push from Barakah Suite (the daily nudges): show it, and open its page in the app when it is tapped.
+self.addEventListener('push', (event) => {
+  let m = {};
+  try {
+    m = event.data ? event.data.json() : {};
+  } catch {
+    m = { body: event.data ? event.data.text() : '' };
+  }
+  const url =
+    typeof m.url === 'string' && m.url.startsWith('/') && !m.url.startsWith('//')
+      ? m.url
+      : '/dashboard';
+  event.waitUntil(
+    self.registration.showNotification(m.title || 'Barakah Suite', {
+      body: m.body || '',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: typeof m.tag === 'string' ? m.tag : undefined,
+      data: { url },
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || '/dashboard';
+  event.waitUntil(
+    (async () => {
+      const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const c of open) {
+        if (new URL(c.url).origin !== self.location.origin) continue;
+        await c.focus();
+        if ('navigate' in c) await c.navigate(url);
+        return;
+      }
+      await self.clients.openWindow(url);
+    })(),
+  );
+});

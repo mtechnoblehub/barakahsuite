@@ -19,6 +19,7 @@ export interface CompanyRow {
   lifecycle: Lifecycle;
   statusReason: string | null;
   state: string | null;
+  lga: string | null;
   createdAt: string;
   plan: string | null;
   planKey: string | null;
@@ -77,6 +78,7 @@ export const FILTER_KEYS = [
   'status',
   'plan',
   'state',
+  'lga',
   'attention',
   'tag',
   'assignee',

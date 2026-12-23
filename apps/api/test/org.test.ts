@@ -51,6 +51,8 @@ async function company(planKey?: string): Promise<Co> {
   const r = await http
     .post('/auth/register')
     .send({
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: 'Org Co',
       ownerName: 'Owner One',
       email,
@@ -778,16 +780,24 @@ describe('company profile and settings', () => {
     await http
       .patch('/org/profile')
       .set(bearer(c.token))
-      .send({ address: '12 Zaria Road, Kano', state: 'Kano' })
+      .send({ address: '12 Zaria Road, Kano', state: 'Kano', lga: 'Fagge' })
       .expect(204);
+    // a State alone, or an LGA of another State, is refused
+    await http.patch('/org/profile').set(bearer(c.token)).send({ state: 'Oyo' }).expect(422);
+    await http
+      .patch('/org/profile')
+      .set(bearer(c.token))
+      .send({ state: 'Oyo', lga: 'Fagge' })
+      .expect(422);
     await http.patch('/org/profile').set(bearer(c.token)).send({ phone: 'abc' }).expect(422);
     expect((await http.get('/org/profile').set(bearer(c.token)).expect(200)).body).toMatchObject({
       address: '12 Zaria Road, Kano',
       state: 'Kano',
+      lga: 'Fagge',
       name: 'Org Co',
     });
     const entry = (await audit(c, 'company_updated'))[0]!;
-    expect(Object.keys(entry.changes).sort()).toEqual(['address', 'state']);
+    expect(Object.keys(entry.changes).sort()).toEqual(['address', 'lga', 'state']);
   });
 
   it('changing the negative stock policy is recorded as a financial event', async () => {

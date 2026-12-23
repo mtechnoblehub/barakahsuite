@@ -23,6 +23,7 @@ import { KpiCard } from '@/components/dashboard/kpi-card';
 import { isPeriodKey, type PeriodKey, PERIODS, periodRange } from '@/components/dashboard/periods';
 import { ExpiryAlert } from '@/components/expiry-alert';
 import { SetupChecklist } from '@/components/setup-checklist';
+import { PushPrompt } from '@/components/push-card';
 import { useApi } from '@/lib/queries';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { useSession } from '@/lib/session';
@@ -384,6 +385,7 @@ function BusinessDashboard() {
         <TrialBanner daysLeft={sub.daysLeft} canChoose={can('billing:subscription:create')} />
       )}
       <ExpiryAlert from="/dashboard" />
+      <PushPrompt />
       <SetupChecklist />
       {summary.isError && (
         <Alert tone="danger">

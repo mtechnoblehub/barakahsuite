@@ -24,6 +24,9 @@ describe('partner hub messages', () => {
     const t = createTranslator({ locale, messages, onError: (e) => errors.push(e.message) });
     const values = {
       count: 3,
+      rank: 2,
+      lga: 'Fagge',
+      state: 'Kano',
       done: 1,
       total: 3,
       step: 1,

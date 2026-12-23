@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isValidGrant } from './permissions.js';
+import { placeFields, refinePlace } from './locations.js';
 
 const name = z.string().trim().min(2).max(80);
 const grant = z.string().refine(isValidGrant, 'Not a valid permission');
@@ -75,11 +76,13 @@ export const companyProfileSchema = z
     name: name.optional(),
     category: z.string().trim().max(80).nullable().optional(),
     address: z.string().trim().max(300).nullable().optional(),
-    state: z.string().trim().max(60).nullable().optional(),
+    /** State and LGA change together, as a pair from the list */
+    ...placeFields,
     phone: phone.nullable().optional(),
     email: email.nullable().optional(),
   })
-  .refine((v) => Object.keys(v).length > 0, 'Nothing to change');
+  .refine((v) => Object.keys(v).length > 0, 'Nothing to change')
+  .superRefine((v, ctx) => refinePlace(v, ctx, false));
 
 export const DOCUMENT_TEMPLATES = ['classic', 'modern', 'minimal'] as const;
 export type DocumentTemplate = (typeof DOCUMENT_TEMPLATES)[number];

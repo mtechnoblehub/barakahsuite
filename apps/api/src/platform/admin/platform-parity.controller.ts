@@ -14,6 +14,7 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
+import { placeFields, refinePlace } from '@barakah/contracts';
 import type { Response } from 'express';
 import { z } from 'zod';
 import { DomainError } from '../../common/domain-error.js';
@@ -61,8 +62,10 @@ const createCompanyBody = z
     password: z.string().min(12).max(200),
     planKey: z.string().trim().max(60).optional(),
     referralCode: z.string().trim().max(40).optional(),
+    ...placeFields,
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => refinePlace(v, ctx, true));
 
 const revokeBankBody = z
   .object({

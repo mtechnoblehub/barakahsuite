@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LOCALES } from './locale.js';
+import { isLgaOf, isNigeriaState, placeFields, refinePlace } from './locations.js';
 
 const email = z.string().trim().toLowerCase().email().max(254);
 const phone = z
@@ -8,45 +9,52 @@ const phone = z
   .regex(/^\+?[0-9][0-9 \-]{6,18}[0-9]$/, 'Enter a valid phone number');
 const name = z.string().trim().min(2).max(120);
 
-export const registerSchema = z.object({
-  businessName: name,
-  ownerName: name,
-  email,
-  phone,
-  password: z.string().min(1).max(200),
-  planKey: z.string().trim().max(60).optional(),
-  referralCode: z.string().trim().max(40).optional(),
-  fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
-  /** 'vendor' creates a standalone Barakah Vendor Network account without full ERP onboarding */
-  accountType: z.enum(['business', 'vendor']).optional(),
-  vendorCategory: z.string().trim().min(2).max(100).optional(),
-  vendorBusinessType: z
-    .enum(['manufacturer', 'wholesaler', 'distributor', 'retailer', 'service_provider'])
-    .optional(),
-  vendorState: z.string().trim().max(80).optional(),
-  /** the partner bank the business's virtual account is opened with (required when any bank is offered) */
-  virtualAccountBank: z
-    .string()
-    .trim()
-    .regex(/^[a-z0-9_]{2,40}$/, 'Choose a bank')
-    .optional(),
-});
+export const registerSchema = z
+  .object({
+    businessName: name,
+    ownerName: name,
+    email,
+    phone,
+    password: z.string().min(1).max(200),
+    planKey: z.string().trim().max(60).optional(),
+    referralCode: z.string().trim().max(40).optional(),
+    fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
+    /** 'vendor' creates a standalone Barakah Vendor Network account without full ERP onboarding */
+    accountType: z.enum(['business', 'vendor']).optional(),
+    vendorCategory: z.string().trim().min(2).max(100).optional(),
+    vendorBusinessType: z
+      .enum(['manufacturer', 'wholesaler', 'distributor', 'retailer', 'service_provider'])
+      .optional(),
+    vendorState: z.string().trim().max(80).optional(),
+    /** the partner bank the business's virtual account is opened with (required when any bank is offered) */
+    virtualAccountBank: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9_]{2,40}$/, 'Choose a bank')
+      .optional(),
+    /** where the business is: required for a business, optional for a vendor-only account */
+    ...placeFields,
+  })
+  .superRefine((v, ctx) => refinePlace(v, ctx, v.accountType !== 'vendor'));
 export type RegisterInput = z.infer<typeof registerSchema>;
 
-export const googleCompleteSchema = z.object({
-  ticket: z.string().min(20).max(4000),
-  businessName: name,
-  ownerName: name,
-  phone,
-  planKey: z.string().trim().max(60).optional(),
-  referralCode: z.string().trim().max(40).optional(),
-  fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
-  virtualAccountBank: z
-    .string()
-    .trim()
-    .regex(/^[a-z0-9_]{2,40}$/, 'Choose a bank')
-    .optional(),
-});
+export const googleCompleteSchema = z
+  .object({
+    ticket: z.string().min(20).max(4000),
+    businessName: name,
+    ownerName: name,
+    phone,
+    planKey: z.string().trim().max(60).optional(),
+    referralCode: z.string().trim().max(40).optional(),
+    fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
+    virtualAccountBank: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9_]{2,40}$/, 'Choose a bank')
+      .optional(),
+    ...placeFields,
+  })
+  .superRefine((v, ctx) => refinePlace(v, ctx, true));
 export type GoogleCompleteInput = z.infer<typeof googleCompleteSchema>;
 
 export const loginSchema = z.object({ email, password: z.string().min(1).max(200) });
@@ -102,10 +110,23 @@ export const partnerProfileSchema = z
     name: name.optional(),
     phone: phone.optional(),
     organizationName: z.string().trim().max(160).nullable().optional(),
-    locationState: z.string().trim().max(80).nullable().optional(),
+    /** State and LGA change together, as a pair from the list: the LGA decides the partner's community */
+    locationState: z.string().trim().max(80).optional(),
+    locationLga: z.string().trim().max(80).optional(),
     locationCity: z.string().trim().max(80).nullable().optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.locationState === undefined && v.locationLga === undefined) return;
+    if (!v.locationState || !isNigeriaState(v.locationState))
+      ctx.addIssue({ code: 'custom', path: ['locationState'], message: 'Choose a state' });
+    else if (!v.locationLga || !isLgaOf(v.locationState, v.locationLga))
+      ctx.addIssue({
+        code: 'custom',
+        path: ['locationLga'],
+        message: 'Choose a local government area in that state',
+      });
+  });
 
 export interface SessionTenant {
   id: string;

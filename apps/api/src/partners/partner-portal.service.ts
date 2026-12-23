@@ -10,6 +10,7 @@ import { type Env, ENV } from '../config/env.js';
 import { PlatformDbService } from '../platform/admin/platform-db.service.js';
 import { LIVE_SQL, toView } from '../announcements/pinned-announcements.js';
 import { PartnerCommissionService } from './partner-commission.service.js';
+import { alertForPartner } from './partner-communities.service.js';
 import type { PartnerPrincipal } from './partner.guard.js';
 
 // the Partner Handbook a partner accepts during setup (apps/partners/public/docs/barakah-suite-partner-handbook-v2.0.pdf)
@@ -59,7 +60,7 @@ export class PartnerPortalService {
              (SELECT COUNT(*)::int FROM partner_alerts a
                 LEFT JOIN partner_alert_reads r
                   ON r.alert_id = a.id AND r.partner_id = $2
-               WHERE (a.partner_id = $2 OR a.partner_id IS NULL)
+               WHERE ${alertForPartner('$2')}
                  AND COALESCE(r.read_at, a.read_at) IS NULL) AS unread_alerts`,
           [partner.referralCode, partner.id],
         )
@@ -120,7 +121,7 @@ export class PartnerPortalService {
              FROM partner_alerts a
              LEFT JOIN partner_alert_reads r
                ON r.alert_id = a.id AND r.partner_id = $1
-            WHERE a.partner_id = $1 OR a.partner_id IS NULL
+            WHERE ${alertForPartner('$1')}
             ORDER BY a.created_at DESC
             LIMIT 5`,
           [partner.id],
@@ -153,6 +154,7 @@ export class PartnerPortalService {
       organizationName: string;
       phone?: string;
       locationState?: string;
+      locationLga?: string;
       locationCity?: string;
       kycIdType?: string;
       kycIdNumber?: string;
@@ -182,6 +184,7 @@ export class PartnerPortalService {
             SET organization_name = $2,
                 phone = COALESCE($3, phone),
                 location_state = COALESCE($4, location_state),
+                location_lga = COALESCE($14, location_lga),
                 location_city = COALESCE($5, location_city),
                 kyc_id_type = $6,
                 kyc_id_number = $7,
@@ -208,6 +211,7 @@ export class PartnerPortalService {
           input.bankAccountName.trim(),
           nextStage,
           input.payoutAccountType,
+          input.locationLga?.trim() || null,
         ],
       );
       return { kycStatus: 'submitted', onboardingStage: nextStage };
@@ -709,7 +713,7 @@ export class PartnerPortalService {
              FROM partner_alerts a
              LEFT JOIN partner_alert_reads r
                ON r.alert_id = a.id AND r.partner_id = $1
-            WHERE a.partner_id = $1 OR a.partner_id IS NULL
+            WHERE ${alertForPartner('$1')}
             ORDER BY a.created_at DESC
             LIMIT 50`,
           [partner.id],
@@ -746,8 +750,8 @@ export class PartnerPortalService {
       const found = (
         await tx.query<{ id: string; partner_id: string | null }>(
           `SELECT id, partner_id
-             FROM partner_alerts
-            WHERE id = $1 AND (partner_id = $2 OR partner_id IS NULL)`,
+             FROM partner_alerts a
+            WHERE a.id = $1 AND ${alertForPartner('$2')}`,
           [alertId, partner.id],
         )
       ).rows[0];

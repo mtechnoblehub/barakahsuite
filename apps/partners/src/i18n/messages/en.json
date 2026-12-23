@@ -28,6 +28,7 @@
       "pipeline": "Prospects",
       "referrals": "Referred Businesses",
       "network": "Referred Partners",
+      "community": "My Community",
       "commissions": "Commissions & payouts",
       "support": "Messages & help",
       "profile": "My profile"
@@ -724,5 +725,40 @@
     "signIn": "Sign in",
     "noToken": "This link is not complete. Open the link from your e-mail again, or ask for a new one.",
     "askAgain": "Ask for a new link"
+  },
+  "place": {
+    "state": "State",
+    "lga": "Local government area (LGA)",
+    "chooseState": "Choose a state",
+    "chooseLga": "Choose an LGA",
+    "stateFirst": "Choose a state first",
+    "hint": "Your LGA decides your partner community.",
+    "askTitle": "Where do you work?",
+    "askText": "Choose your State and Local Government Area. You join the partner community of your LGA, see how it ranks, and get news meant for partners near you.",
+    "save": "Save and continue",
+    "saved": "Location saved."
+  },
+  "community": {
+    "title": "My Community",
+    "sub": "The partners of your Local Government Area, and how your community ranks against the others.",
+    "noPlace": "Give your State and LGA on your profile to join a community.",
+    "rank": "Community rank",
+    "rankValue": "{rank, number} of {count, number}",
+    "partners": "Partners",
+    "paying": "Paying businesses",
+    "referred": "Businesses referred",
+    "lead": "Community lead: {name}",
+    "members": "Partners in {name}",
+    "member": "Partner",
+    "tier": "Tier",
+    "you": "You",
+    "leadBadge": "Lead",
+    "board": "Community leaderboard",
+    "boardSub": "Ranked by paying businesses brought in, then commission earned, then businesses referred.",
+    "community": "Community",
+    "place": "{lga}, {state}",
+    "yours": "Yours",
+    "caption": "Partners in your community",
+    "boardCaption": "The leading communities"
   }
 }

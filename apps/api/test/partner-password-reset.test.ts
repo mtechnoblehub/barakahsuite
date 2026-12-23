@@ -19,11 +19,12 @@ const apply = async (tag: string) => {
     await P.http
       .post('/partner/auth/apply')
       .send({
+        locationState: 'Kano',
+        locationLga: 'Fagge',
         name: 'Fatima Bello',
         email,
         password: PASSWORD,
         category: 'referral',
-        locationState: 'Kano',
       })
       .expect(201)
   ).body.accessToken as string;

@@ -39,7 +39,8 @@ export class PartnerAuthService {
       name?: string;
       phone?: string;
       organizationName?: string | null;
-      locationState?: string | null;
+      locationState?: string;
+      locationLga?: string;
       locationCity?: string | null;
     },
   ): Promise<PartnerPrincipal> {
@@ -66,7 +67,8 @@ export class PartnerAuthService {
             SET name = COALESCE($2, name),
                 phone = COALESCE($3, phone),
                 organization_name = CASE WHEN $4::text IS NULL THEN organization_name ELSE NULLIF($4, '') END,
-                location_state = CASE WHEN $5::text IS NULL THEN location_state ELSE NULLIF($5, '') END,
+                location_state = COALESCE($5, location_state),
+                location_lga = COALESCE($7, location_lga),
                 location_city = CASE WHEN $6::text IS NULL THEN location_city ELSE NULLIF($6, '') END,
                 updated_at = now()
           WHERE id = $1`,
@@ -75,8 +77,9 @@ export class PartnerAuthService {
           patch.name?.trim() ?? null,
           patch.phone?.trim() ?? null,
           keep(patch.organizationName),
-          keep(patch.locationState),
+          patch.locationState ?? null,
           keep(patch.locationCity),
+          patch.locationLga ?? null,
         ],
       );
       return this.loadProfile(tx, partnerId);
@@ -170,6 +173,8 @@ export class PartnerAuthService {
       category: PartnerPrincipal['category'];
       organization_name: string | null;
       location_state: string | null;
+      location_lga: string | null;
+      community_id: string | null;
       location_city: string | null;
       referral_code: string;
       partner_referral_code: string | null;
@@ -192,7 +197,7 @@ export class PartnerAuthService {
       training_completed_at: string | null;
       activated_at: string | null;
     }>(
-      `SELECT id, name, email, phone, category, organization_name, location_state, location_city,
+      `SELECT id, name, email, phone, category, organization_name, location_state, location_lga, community_id, location_city,
               referral_code, partner_referral_code, code_locked, commission_bps, status,
               onboarding_stage, lifecycle_status, tier, is_certified, kyc_status, kyc_notes,
               bank_name, bank_account_no, bank_account_name, payout_account_type, bank_verified,
@@ -212,6 +217,8 @@ export class PartnerAuthService {
       category: r.category,
       organizationName: r.organization_name,
       locationState: r.location_state,
+      locationLga: r.location_lga,
+      communityId: r.community_id,
       locationCity: r.location_city,
       referralCode: r.referral_code,
       partnerReferralCode: r.partner_referral_code,
@@ -277,7 +284,8 @@ export class PartnerAuthService {
       phone?: string;
       category: string;
       organizationName?: string;
-      locationState?: string;
+      locationState: string;
+      locationLga: string;
       locationCity?: string;
       recruitedByCode?: string;
     },
@@ -335,8 +343,8 @@ export class PartnerAuthService {
           `INSERT INTO platform_agents (
              name, email, phone, password_hash, category, organization_name,
              location_state, location_city, referral_code, partner_referral_code,
-             commission_bps, status, onboarding_stage, kyc_status, recruited_by_partner_id
-           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1000,'active','applied','pending',$11)
+             commission_bps, status, onboarding_stage, kyc_status, recruited_by_partner_id, location_lga
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,1000,'active','applied','pending',$11,$12)
            RETURNING id`,
           [
             input.name.trim(),
@@ -350,6 +358,7 @@ export class PartnerAuthService {
             customerCode,
             partnerCode,
             recruitedByPartnerId,
+            input.locationLga,
           ],
         );
         const partnerId = ins.rows[0]!.id;

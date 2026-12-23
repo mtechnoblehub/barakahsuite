@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { type ReactNode, useEffect, useState } from 'react';
 import { LanguageSwitch } from '@/components/language-switch';
+import { LocationGate } from '@/components/location-gate';
 import { PartnerBadge } from '@/components/partner-badge';
 import { PinnedBanner } from '@/components/pinned-banner';
 import { useLabel, useStageLabel } from '@/lib/labels';
@@ -17,6 +18,7 @@ const NAV = [
   { key: 'pipeline', icon: 'users' },
   { key: 'referrals', icon: 'handshake' },
   { key: 'network', icon: 'trending-up' },
+  { key: 'community', icon: 'map-pin' },
   { key: 'commissions', icon: 'banknote' },
   { key: 'support', icon: 'life-buoy' },
   { key: 'profile', icon: 'user' },
@@ -150,7 +152,11 @@ export default function PartnerHubLayout({ children }: { children: ReactNode }) 
 
         <main className="main" id="main">
           <PinnedBanner />
-          {children}
+          {partner.locationState && partner.locationLga ? (
+            children
+          ) : (
+            <LocationGate state={partner.locationState} lga={partner.locationLga} />
+          )}
         </main>
       </div>
     </div>

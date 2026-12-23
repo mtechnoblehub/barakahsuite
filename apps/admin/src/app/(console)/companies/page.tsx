@@ -8,6 +8,7 @@ import {
   Icon,
   Modal,
   PageHead,
+  PlaceFields,
   SelectField,
   Skeleton,
   TextField,
@@ -34,6 +35,7 @@ import { BulkBar } from '@/components/company/bulk-bar';
 import { EveryoneFreeTimeForm } from '@/components/company/free-time-many';
 import { SavedViews } from '@/components/company/saved-views';
 import { useDebounced } from '@/lib/use-debounced';
+import { lgasIn, usePlaces } from '@/lib/places';
 
 const PAGE = 25;
 type Page = {
@@ -116,6 +118,8 @@ function CompaniesList() {
   const [addOpen, setAddOpen] = useState(false);
   const [freeAllOpen, setFreeAllOpen] = useState(false);
   const [bizName, setBizName] = useState('');
+  const [place, setPlace] = useState({ state: '', lga: '' });
+  const places = usePlaces();
   const [ownerName, setOwnerName] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerPhone, setOwnerPhone] = useState('');
@@ -190,6 +194,7 @@ function CompaniesList() {
         password: ownerPassword,
         planKey: planKey.trim() || undefined,
         referralCode: partnerCode || undefined,
+        ...place,
       });
       toast(
         pickedPartner
@@ -205,6 +210,7 @@ function CompaniesList() {
       setOwnerPassword('');
       setPlanKey('');
       setPartnerCode('');
+      setPlace({ state: '', lga: '' });
       setReloadKey((k) => k + 1);
     } catch (e) {
       toast((e as Error).message, 'danger');
@@ -221,6 +227,9 @@ function CompaniesList() {
         actions={
           <div className="actions">
             <Button onClick={() => setAddOpen(true)}>Add company</Button>
+            <Link className="btn btn-secondary" href="/companies/locations">
+              <Icon name="map-pin" size="sm" /> By location
+            </Link>
             {data?.permissions.includes('subscriptions:manage') && (
               <Button variant="secondary" onClick={() => setFreeAllOpen(true)}>
                 <Icon name="calendar" size="sm" /> Free time for everyone
@@ -382,12 +391,26 @@ function CompaniesList() {
         <SelectField
           label="State"
           value={filters.state ?? ''}
-          onChange={(e) => set('state', e.target.value)}
+          onChange={(e) => go({ ...filters, state: e.target.value || undefined, lga: undefined })}
         >
           <option value="">Any</option>
-          {facets?.states.map((s) => (
-            <option key={s} value={s}>
-              {s}
+          <option value="none">Not given yet</option>
+          {places.map((s) => (
+            <option key={s.name} value={s.name}>
+              {s.name}
+            </option>
+          ))}
+        </SelectField>
+        <SelectField
+          label="LGA"
+          value={filters.lga ?? ''}
+          onChange={(e) => set('lga', e.target.value)}
+          disabled={!filters.state || filters.state === 'none'}
+        >
+          <option value="">Any</option>
+          {lgasIn(places, filters.state).map((l) => (
+            <option key={l} value={l}>
+              {l}
             </option>
           ))}
         </SelectField>
@@ -543,7 +566,9 @@ function CompaniesList() {
                           {c.state && (
                             <>
                               <br />
-                              <span className="muted small">{c.state}</span>
+                              <span className="muted small">
+                                {c.lga ? `${c.lga}, ${c.state}` : c.state}
+                              </span>
                             </>
                           )}
                           <span className="chips">
@@ -658,6 +683,13 @@ function CompaniesList() {
             required
             value={ownerPhone}
             onChange={(e) => setOwnerPhone(e.target.value)}
+          />
+          <PlaceFields
+            states={places}
+            state={place.state}
+            lga={place.lga}
+            onChange={setPlace}
+            required
           />
           <TextField
             label="Initial password (min 12 chars)"

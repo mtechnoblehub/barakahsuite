@@ -12,6 +12,9 @@ export interface PartnerPrincipal {
   category: string;
   organizationName: string | null;
   locationState: string | null;
+  /** the LGA, which makes the partner a member of that LGA's community */
+  locationLga: string | null;
+  communityId: string | null;
   locationCity: string | null;
   referralCode: string;
   partnerReferralCode: string | null;
@@ -78,6 +81,8 @@ export class PartnerGuard implements CanActivate {
         category: PartnerPrincipal['category'];
         organization_name: string | null;
         location_state: string | null;
+        location_lga: string | null;
+        community_id: string | null;
         location_city: string | null;
         referral_code: string;
         partner_referral_code: string | null;
@@ -100,7 +105,7 @@ export class PartnerGuard implements CanActivate {
         training_completed_at: string | null;
         activated_at: string | null;
       }>(
-        `SELECT id, name, email, phone, category, organization_name, location_state, location_city,
+        `SELECT id, name, email, phone, category, organization_name, location_state, location_lga, community_id, location_city,
                 referral_code, partner_referral_code, code_locked, commission_bps, status,
                 onboarding_stage, lifecycle_status, tier, is_certified, kyc_status, kyc_notes,
                 bank_name, bank_account_no, bank_account_name, payout_account_type, bank_verified,
@@ -120,6 +125,8 @@ export class PartnerGuard implements CanActivate {
         category: r.category,
         organizationName: r.organization_name,
         locationState: r.location_state,
+        locationLga: r.location_lga,
+        communityId: r.community_id,
         locationCity: r.location_city,
         referralCode: r.referral_code,
         partnerReferralCode: r.partner_referral_code,

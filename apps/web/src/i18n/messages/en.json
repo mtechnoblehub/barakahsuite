@@ -755,5 +755,36 @@
       "automated_reminders": "Save time by automating your payment reminders.",
       "sidebar_card": "Unlock unlimited documents, Inventory, HR, Payroll, and multi-user access."
     }
+  },
+  "place": {
+    "state": "State",
+    "lga": "Local government area (LGA)",
+    "chooseState": "Choose a state",
+    "chooseLga": "Choose an LGA",
+    "stateFirst": "Choose a state first",
+    "hint": "Where the business mainly operates.",
+    "askTitle": "Where is {company}?",
+    "askText": "Choose the State and Local Government Area where the business mainly operates. It helps us bring you financing and support offered in your area.",
+    "save": "Save and continue",
+    "saved": "Location saved."
+  },
+  "nudges": {
+    "title": "Notifications on this device",
+    "text": "Get a short reminder on this phone or computer when your business needs attention: no sales recorded, payments to note, financing you can apply for, or a new investment opportunity.",
+    "on": "Turn on for this device",
+    "off": "Turn off for this device",
+    "isOn": "On for this device.",
+    "blocked": "Notifications are blocked for Barakah Suite in this browser. Allow them in the browser's site settings, then try again.",
+    "unsupported": "This browser cannot show notifications. On an iPhone, add Barakah Suite to your Home Screen first, then open it from there.",
+    "tips": "Daily reminders",
+    "tipsHint": "Reminders appear in the bell, and on your devices when they are on.",
+    "tipsOn": "On",
+    "tipsOff": "Off",
+    "turnedOn": "Notifications are on for this device.",
+    "turnedOff": "Notifications are off for this device.",
+    "promptTitle": "Never miss what your business needs",
+    "promptText": "Turn on notifications to get a short reminder when it is time to record sales and payments, or when financing is waiting for you.",
+    "promptAction": "Turn on notifications",
+    "later": "Not now"
   }
 }

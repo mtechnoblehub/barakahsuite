@@ -46,6 +46,8 @@ describe('a vendor account on the server', () => {
   it('is kept to the vendor portal until it upgrades to Barakah Suite', async () => {
     const email = `vendor.${P.stamp}@dir.test`;
     const reg = await P.http.post('/auth/register').send({
+      state: 'Lagos',
+      lga: 'Ikeja',
       businessName: `Kano Grains ${P.stamp}`,
       ownerName: 'Vendor One',
       email,

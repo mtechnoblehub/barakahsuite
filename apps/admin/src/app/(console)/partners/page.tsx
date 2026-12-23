@@ -17,6 +17,7 @@ import {
   TextField,
   useToast,
 } from '@barakah/ui';
+import { CommunitiesTab } from '@/components/partners/communities-tab';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { PAGE_SIZE, Pager, SectionTabs } from '@/components/console';
 import { act, ApiError, get } from '@/lib/api';
@@ -173,6 +174,7 @@ interface TicketRow {
 const TABS = [
   'partners',
   'leaderboard',
+  'communities',
   'settlements',
   'payouts',
   'rates',
@@ -730,6 +732,7 @@ export default function AdminPartnersPage() {
         items={[
           { key: 'partners', label: 'Partners & KYC', icon: 'users', count: partners?.length },
           { key: 'leaderboard', label: 'Leaderboard', icon: 'trending-up' },
+          { key: 'communities', label: 'Communities', icon: 'map-pin' },
           { key: 'settlements', label: 'Settlements', icon: 'check-check', count: batches?.length },
           { key: 'payouts', label: 'Payouts', icon: 'banknote', count: kpis?.pending_payouts },
           { key: 'rates', label: 'Commission Rates', icon: 'coins', count: rates?.length },
@@ -907,6 +910,8 @@ export default function AdminPartnersPage() {
           )}
         </Card>
       )}
+
+      {tab === 'communities' && <CommunitiesTab />}
 
       {tab === 'settlements' && (
         <Card title="Monthly Commission Settlement Batches">

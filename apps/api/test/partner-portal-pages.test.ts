@@ -14,11 +14,12 @@ describe("a new partner's own pages", () => {
     const applied = await P.http
       .post('/partner/auth/apply')
       .send({
+        locationState: 'Kano',
+        locationLga: 'Fagge',
         name: 'Musa Danjuma',
         email: `musa.${P.stamp}@partner.test`,
         password: 'Harmattan-wind-2026',
         category: 'referral',
-        locationState: 'Kano',
       })
       .expect(201);
     const token = applied.body.accessToken as string;
