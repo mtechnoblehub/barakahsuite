@@ -46,6 +46,9 @@ export async function signUpAndLogIn(
   await page.getByLabel('Your name').fill(over.owner ?? 'Amina Yusuf');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Phone').fill('+234 803 000 0000');
+  // where the business is: required, and the LGA list follows the State
+  await page.getByLabel('State').selectOption('Kano');
+  await page.getByLabel('Local government area (LGA)').selectOption('Fagge');
   await page.getByLabel('Password').fill(PASSWORD);
   // the API runs with the development virtual account provider, so a partner bank is asked for
   await page.getByLabel('Bank for your business account').selectOption('jaiz');

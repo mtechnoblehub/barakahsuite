@@ -69,7 +69,12 @@ export default function CommunityPage() {
     <>
       <PageHead
         title={c.name}
-        sub={`${c.lga}, ${c.state}${c.rank ? ` · ranked ${c.rank} of the communities` : ''}`}
+        sub={[
+          c.name !== `${c.lga}, ${c.state}` && `${c.lga}, ${c.state}`,
+          c.rank && `Ranked ${c.rank} of the communities`,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
         actions={
           <div className="actions">
             <Link className="btn btn-secondary" href="/partners?tab=communities">

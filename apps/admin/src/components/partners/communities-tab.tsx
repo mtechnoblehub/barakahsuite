@@ -120,10 +120,14 @@ export function CommunitiesTab() {
                         <Link className="link" href={`/partners/communities/${c.id}`}>
                           <strong>{c.name}</strong>
                         </Link>
-                        <br />
-                        <span className="muted small">
-                          {c.lga}, {c.state}
-                        </span>
+                        {c.name !== `${c.lga}, ${c.state}` && (
+                          <>
+                            <br />
+                            <span className="muted small">
+                              {c.lga}, {c.state}
+                            </span>
+                          </>
+                        )}
                       </td>
                       <td>{c.lead?.name ?? <span className="muted">None yet</span>}</td>
                       <td className="num">{c.partners}</td>

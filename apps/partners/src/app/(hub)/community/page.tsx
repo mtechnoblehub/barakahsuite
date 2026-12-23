@@ -37,6 +37,9 @@ interface MyCommunity {
   communityCount: number;
 }
 
+/** A community staff gave its own name, so its place is worth showing beside it. */
+const renamed = (c: Standing) => c.name !== `${c.lga}, ${c.state}`;
+
 /** The partners of the partner's LGA, how the community ranks, and the leading communities. */
 export default function CommunityPage() {
   const t = useTranslations('community');
@@ -72,10 +75,16 @@ export default function CommunityPage() {
         </Card>
       ) : (
         <>
-          <p className="muted">
-            {t('place', { lga: c.lga, state: c.state })}
-            {c.lead ? ` · ${t('lead', { name: c.lead.name })}` : ''}
-          </p>
+          {(renamed(c) || c.lead) && (
+            <p className="muted">
+              {[
+                renamed(c) && t('place', { lga: c.lga, state: c.state }),
+                c.lead && t('lead', { name: c.lead.name }),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
           {c.description && <p>{c.description}</p>}
           <div className="stats">
             <Stat
@@ -156,9 +165,11 @@ export default function CommunityPage() {
                       <td data-label={t('community')}>
                         <strong>{b.name}</strong>{' '}
                         {b.id === c.id && <Badge tone="info">{t('yours')}</Badge>}
-                        <div className="small muted">
-                          {t('place', { lga: b.lga, state: b.state })}
-                        </div>
+                        {renamed(b) && (
+                          <div className="small muted">
+                            {t('place', { lga: b.lga, state: b.state })}
+                          </div>
+                        )}
                       </td>
                       <td data-label={t('partners')} className="num num-col">
                         {num(b.partners)}

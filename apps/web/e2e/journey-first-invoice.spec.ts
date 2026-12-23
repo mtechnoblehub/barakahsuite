@@ -103,6 +103,8 @@ test.describe('journey 1: from sign-up to a paid, shared invoice', () => {
     await page.getByLabel('Your name').fill('Zainab Musa');
     await page.getByLabel('Email').fill(email);
     await page.getByLabel('Phone').fill('08031112222');
+    await page.getByLabel('State').selectOption('Kano');
+    await page.getByLabel('Local government area (LGA)').selectOption('Fagge');
     await page.getByLabel('Password').fill(PASSWORD);
     // the API runs with the development virtual account provider, so a partner bank is asked for
     await page.getByLabel('Bank for your business account').selectOption('jaiz');
@@ -131,6 +133,8 @@ test.describe('journey 1: from sign-up to a paid, shared invoice', () => {
     await page.getByLabel('Your name').fill('Weak Owner');
     await page.getByLabel('Email').fill(uniqueEmail('weak'));
     await page.getByLabel('Phone').fill('08031112222');
+    await page.getByLabel('State').selectOption('Kano');
+    await page.getByLabel('Local government area (LGA)').selectOption('Fagge');
     await page.getByLabel('Password').fill('short1');
     await page.getByRole('button', { name: 'Create my account' }).click();
     await expect(page.getByText('Use at least 10 characters.')).toBeVisible();

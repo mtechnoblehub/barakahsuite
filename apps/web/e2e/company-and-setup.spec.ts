@@ -15,6 +15,7 @@ test.describe('company details and first-run setup', () => {
     await expect(page.getByRole('heading', { name: 'Company', exact: true })).toBeVisible();
     await page.getByLabel('Address').fill('12 Allen Avenue, Ikeja');
     await page.getByLabel('State').selectOption('Lagos');
+    await page.getByLabel('Local government area (LGA)').selectOption('Ikeja');
     await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Company details saved')).toBeVisible();
     await page.goto('/dashboard');
@@ -80,6 +81,7 @@ test.describe('company details and first-run setup', () => {
     await page.getByLabel('Kind of business').fill('Retail and trading');
     await page.getByLabel('Address').fill('7 Marina Road');
     await page.getByLabel('State').selectOption('Lagos');
+    await page.getByLabel('Local government area (LGA)').selectOption('Ikeja');
     await page.getByRole('button', { name: 'Save changes' }).click();
     await expect(page.getByText('Company details saved')).toBeVisible();
     await expect(page.locator('.co-name')).toContainText('New Name Ltd'); // the top bar, without a reload
@@ -88,6 +90,7 @@ test.describe('company details and first-run setup', () => {
     await expect(page.getByLabel('Business name')).toHaveValue('New Name Ltd');
     await expect(page.getByLabel('Address')).toHaveValue('7 Marina Road');
     await expect(page.getByLabel('State')).toHaveValue('Lagos');
+    await expect(page.getByLabel('Local government area (LGA)')).toHaveValue('Ikeja');
     await expect(page.getByText('Financial year starts')).toBeVisible();
 
     // an invoice's share page carries the address a customer sees
