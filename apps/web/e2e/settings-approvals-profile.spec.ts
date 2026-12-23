@@ -267,7 +267,7 @@ test.describe('approvals and notifications', () => {
   }) => {
     await signUpAndLogIn(page);
     await page.goto('/notifications');
-    await expect(page.getByRole('heading', { name: 'Notifications' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
     await expect(page.getByText(/Nothing yet|unread/).first()).toBeVisible();
     const security = page.getByRole('checkbox', { name: /Security/ });
     await expect(security).toBeDisabled();

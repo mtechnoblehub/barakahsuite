@@ -11,7 +11,7 @@ test('the audit log shows what was done, by whom, with what changed, and can be 
   // two real actions: one in the company details, one in accounting
   await request.patch(`${API}/org/profile`, {
     headers: h,
-    data: { address: '12 Allen Avenue', state: 'Lagos' },
+    data: { address: '12 Allen Avenue', state: 'Lagos', lga: 'Ikeja' },
   });
   await request.post(`${API}/accounting/contacts`, { headers: h, data: { name: 'Ikeja Foods' } });
 

@@ -665,7 +665,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </Link>
                 </div>
               </section>
-            ) : me.tenant?.locationNeeded && !me.support && can('org:settings:edit') ? (
+            ) : // a vendor-only listing gives its place as it likes; it is asked once it becomes a business
+            me.tenant?.locationNeeded &&
+              !isVendorOnly &&
+              !me.support &&
+              can('org:settings:edit') ? (
               <LocationGate company={me.tenant.name} onSaved={() => void reload()} />
             ) : access?.twoFactorRequired && !path.startsWith('/profile') ? (
               <section className="card two-factor-gate" aria-labelledby="tf-gate-title">

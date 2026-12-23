@@ -133,4 +133,6 @@ export async function acceptInvitation(browser: Browser, email: string, name: st
 export async function logOut(page: Page) {
   await page.locator('.user-trigger').click();
   await page.getByRole('button', { name: 'Log out' }).click();
+  // wait until signing out has finished: going elsewhere sooner can cut the request off and leave the session on
+  await expect(page).toHaveURL(/\/login/);
 }
