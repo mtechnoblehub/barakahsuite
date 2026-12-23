@@ -24,13 +24,13 @@
     "contact": "Contact"
   },
   "footer": {
-    "about": "The ethical finance engine and modern management ecosystem for small and medium businesses. Bookkeeping, inventory, payroll, and halal financing in one trusted platform.",
+    "about": "The finance and management platform for small and medium businesses. Bookkeeping, inventory, payroll and access to financing in one trusted place.",
     "product": "Product",
     "productLinks": {
       "accounting": "Accounting & Invoices",
       "banking": "Cash & Bank Match",
       "operations": "Stock & Delivery",
-      "islamic": "Zakah & Halal Finance",
+      "islamic": "Financing & Giving",
       "pricing": "Plans & Pricing"
     },
     "company": "Company & Support",
@@ -58,9 +58,9 @@
     "contact": "Contact us"
   },
   "home": {
-    "eyebrow": "Business Operating System · Shariah-Aligned",
+    "eyebrow": "Business Operating System · For Every Business",
     "title": "You don't need more tools. You need <em>one system.</em>",
-    "lead": "Barakah Suite unifies accounting, sales, inventory, and workforce management in one ethical platform — built for real African businesses to build financial credibility.",
+    "lead": "Barakah Suite unifies accounting, sales, inventory, and workforce management in one platform — built for real African businesses to build financial credibility.",
     "perks": {
       "trial": "14-day free trial",
       "noCard": "No credit card required",
@@ -68,7 +68,7 @@
     },
     "highlights": "Key highlights",
     "metrics": {
-      "ethical": { "value": "100%", "label": "Ethical & Non-Interest" },
+      "ethical": { "value": "100%", "label": "Interest-Free Financing" },
       "realtime": { "value": "Real-Time", "label": "Bookkeeping & Ledgers" },
       "isolation": { "value": "Bank-Grade", "label": "Tenant Data Isolation" },
       "trial": { "value": "14 Days", "label": "Free Trial With No Card" }
@@ -88,10 +88,10 @@
         "text": "Clean, current records are a by-product of doing your work. They show a lender, a partner or a buyer how your business really performs."
       },
       "finance": {
-        "category": "Halal Financial Layer",
-        "imageAlt": "Islamic ethical finance and halal ecosystem",
-        "title": "Access ethical finance",
-        "text": "Zakah, donations and halal financing sit beside your accounts, so doing the right thing with your money is part of the same routine."
+        "category": "Financing Layer",
+        "imageAlt": "Two people shaking hands across a desk",
+        "title": "Access fair financing",
+        "text": "Financing, donations and, for businesses that pay it, zakah sit beside your accounts, so managing your money well is part of the same routine."
       }
     },
     "stepsKicker": "Simple 4-Step Process",
@@ -146,15 +146,15 @@
         "text": "Scalable digitisation infrastructure for economic inclusion and grant tracking.",
         "points": {
           "a": "Multi-tenant enterprise governance",
-          "b": "Automated Zakah & charitable funds",
+          "b": "Automated grant, charity and zakah funds",
           "c": "Transparent disbursement verification"
         }
       }
     },
     "blog": {
       "kicker": "From the journal",
-      "title": "Practical guides for growing ethically",
-      "text": "Bookkeeping, halal finance, Zakah and payroll, explained for businesses and foundations.",
+      "title": "Practical guides for growing your business",
+      "text": "Bookkeeping, financing, payroll and giving, explained for businesses and foundations.",
       "viewAll": "View all articles"
     },
     "ctaTitle": "Ready to bring better financial opportunities to your business?",
@@ -221,13 +221,13 @@
           "c": "Leads and projects"
         }
       },
-      "islamic": {
-        "label": "Zakah and ethical finance",
+      "finance": {
+        "label": "Financing and giving",
         "title": "Do the right thing with your money",
-        "text": "Zakah, donations and halal financing sit beside your accounts, so giving and ethical finance are part of the same routine.",
-        "imageAlt": "A crescent over a handshake, a shield with a tick and stacks of gold coins",
+        "text": "Financing and donations sit beside your accounts, with zakah for businesses that pay it, so giving and borrowing well are part of the same routine.",
+        "imageAlt": "Two people shaking hands across a desk",
         "points": {
-          "a": "Zakah assessment from your own records",
+          "a": "Zakah assessment from your own records, if you pay zakah",
           "b": "Donations and funds",
           "c": "Readiness to apply to participating finance providers"
         }
@@ -245,7 +245,7 @@
       }
     },
     "ctaTitle": "Start with Barakah Suite today",
-    "ctaText": "Get full access to invoices, bank reconciliation, stock and halal finance tools. Create your business in under two minutes, with 14 days completely free."
+    "ctaText": "Get full access to invoices, bank reconciliation, stock and financing tools. Create your business in under two minutes, with 14 days completely free."
   },
   "pricing": {
     "metaTitle": "Pricing",
@@ -323,7 +323,10 @@
         "title": "Enterprise",
         "blurb": "For a larger team with more users and needs."
       },
-      "foundation": { "title": "Foundations", "blurb": "For zakah, waqf and charity bodies." }
+      "foundation": {
+        "title": "Foundations",
+        "blurb": "For charities, foundations and NGOs, including zakah and waqf bodies."
+      }
     },
     "points": {
       "unlimitedUsers": "Unlimited users",
@@ -340,7 +343,7 @@
       "hr": "HR",
       "payroll": "Payroll",
       "inventory": "Inventory",
-      "islamic": "Zakah and halal finance",
+      "islamic": "Financing, giving and zakah",
       "crm": "CRM",
       "assets": "Fixed assets",
       "projects": "Projects",
@@ -480,7 +483,7 @@
   "fundingTerms": {
     "metaTitle": "Funding Terms and Conditions",
     "metaDescription": "How Barakah Suite handles a funding application, and what access to your financial records you grant when you submit one.",
-    "kicker": "Halal finance",
+    "kicker": "Financing",
     "title": "Funding Terms and Conditions",
     "notFound": "We could not find version {version} of the funding terms.",
     "unavailable": "The funding terms could not be loaded just now. Please try again in a moment.",
@@ -492,11 +495,11 @@
   },
   "blog": {
     "metaTitle": "Blog & Insights",
-    "metaDescription": "Practical guides on ethical business finance, bookkeeping for small and medium businesses, Zakah & Waqf fund accounting, payroll compliance and growth.",
+    "metaDescription": "Practical guides on business finance, bookkeeping for small and medium businesses, charity fund accounting (including Zakah and Waqf), payroll compliance and growth.",
     "ogTitle": "Barakah Suite Blog & Insights",
     "kicker": "Barakah Suite Journal",
-    "heroTitle": "Insights for ethical businesses <em>& foundations</em>",
-    "lead": "Practical guides, calculators and compliance playbooks for small and medium businesses, accountants and Islamic foundations.",
+    "heroTitle": "Insights for growing businesses <em>& foundations</em>",
+    "lead": "Practical guides, calculators and compliance playbooks for small and medium businesses, accountants and foundations.",
     "articleCount": "{count, plural, one {# article} other {# articles}}",
     "rss": "RSS feed",
     "allArticles": "All articles",
@@ -522,7 +525,7 @@
     "category": {
       "notFound": "Topic not found",
       "metaTitle": "{category} articles & guides",
-      "metaDescription": "Practical {category} articles, calculators and step-by-step playbooks for small and medium businesses and Islamic foundations, from Barakah Suite.",
+      "metaDescription": "Practical {category} articles, calculators and step-by-step playbooks for small and medium businesses and foundations, from Barakah Suite.",
       "ogTitle": "{category} — Barakah Suite Journal",
       "ogDescription": "Practical {category} playbooks and tools for businesses and foundations.",
       "kicker": "Topic",
@@ -531,7 +534,7 @@
     "tag": {
       "notFound": "Tag not found",
       "metaTitle": "#{tag} — Barakah Suite Journal",
-      "metaDescription": "All Barakah Suite articles tagged #{tag}: practical playbooks for businesses and ethical organisations.",
+      "metaDescription": "All Barakah Suite articles tagged #{tag}: practical playbooks for businesses and organisations.",
       "kicker": "Tag",
       "lead": "Articles, guides and tools tagged {tag}."
     },
@@ -581,7 +584,7 @@
     },
     "newsletter": {
       "title": "Get the guides in your inbox",
-      "text": "One practical email a week on halal finance, bookkeeping and Zakah for businesses and foundations. Unsubscribe any time.",
+      "text": "One practical email a week on bookkeeping, financing, payroll and giving for businesses and foundations. Unsubscribe any time.",
       "emailLabel": "Email address",
       "subscribe": "Subscribe",
       "subscribing": "Subscribing…",
@@ -591,12 +594,12 @@
     "cta": {
       "bannerLabel": "Try Barakah Suite",
       "bannerTitle": "Ready to build finance-ready business records?",
-      "bannerText": "Accounting, banking, inventory, HR, payroll and halal finance in one trusted system.",
+      "bannerText": "Accounting, banking, inventory, HR, payroll and financing in one trusted system.",
       "trial": "Start your 14-day free trial",
       "demo": "Book a demo",
       "kicker": "Put this guide into practice",
       "title": "Run this workflow in Barakah Suite",
-      "text": "Accounting, inventory, payroll, halal finance readiness and Zakah & Waqf funds in one ethical platform.",
+      "text": "Accounting, inventory, payroll, financing readiness and charity funds in one platform.",
       "trialShort": "Start 14-day free trial",
       "requestDemo": "Request a tailored demo",
       "business": "Business or foundation",
@@ -642,7 +645,7 @@
         "financed": "Financed amount",
         "markupTotal": "Agreed fixed markup",
         "installment": "Fixed monthly instalment",
-        "note": "Total agreed Murabahah sale price: <b>{price}</b> (down payment {amount} + {count, plural, one {# fixed monthly payment} other {# fixed monthly payments}}). For illustration only; actual terms are set by your ethical financing partner."
+        "note": "Total agreed Murabahah sale price: <b>{price}</b> (down payment {amount} + {count, plural, one {# fixed monthly payment} other {# fixed monthly payments}}). For illustration only; actual terms are set by your financing partner."
       },
       "payroll": {
         "label": "Interactive payroll cost estimator",

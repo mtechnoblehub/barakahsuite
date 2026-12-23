@@ -27,7 +27,7 @@ type AreaKey =
   | 'operations'
   | 'people'
   | 'customers'
-  | 'islamic'
+  | 'finance'
   | 'control';
 
 const AREAS: Array<{ id: AreaKey; icon: string; art: (alt: string) => ReactNode }> = [
@@ -49,8 +49,8 @@ const AREAS: Array<{ id: AreaKey; icon: string; art: (alt: string) => ReactNode 
   { id: 'people', icon: 'users', art: () => <PeopleArt /> },
   { id: 'customers', icon: 'handshake', art: () => <CustomersArt /> },
   {
-    id: 'islamic',
-    icon: 'moon',
+    id: 'finance',
+    icon: 'heart-handshake',
     art: (alt) => (
       <img
         src="/images/feature-ethical-finance.jpg"

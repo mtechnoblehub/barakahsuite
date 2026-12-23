@@ -24,13 +24,13 @@
     "contact": "Tuntuɓe mu"
   },
   "footer": {
-    "about": "Injin hada-hadar kuɗi ta gaskiya da tsarin gudanarwa na zamani ga ƙanana da matsakaitan kasuwanci. Lissafin kuɗi, kaya, albashi da kuɗin halal a dandali ɗaya amintacce.",
+    "about": "Dandalin kuɗi da gudanarwa ga ƙanana da matsakaitan kasuwanci. Lissafin kuɗi, kaya, albashi da samun kuɗin jari a wuri ɗaya amintacce.",
     "product": "Kayan aiki",
     "productLinks": {
       "accounting": "Lissafin kuɗi da takardun kuɗi",
       "banking": "Daidaita kuɗi da banki",
       "operations": "Kaya da isarwa",
-      "islamic": "Zakka da kuɗin halal",
+      "islamic": "Kuɗin jari da sadaka",
       "pricing": "Tsare-tsare da farashi"
     },
     "company": "Kamfani da taimako",
@@ -58,9 +58,9 @@
     "contact": "Tuntuɓe mu"
   },
   "home": {
-    "eyebrow": "Tsarin gudanar da kasuwanci · Bisa tsarin Shari'a",
+    "eyebrow": "Tsarin gudanar da kasuwanci · Ga kowane kasuwanci",
     "title": "Ba ƙarin kayan aiki kake buƙata ba. <em>Tsari ɗaya</em> kake buƙata.",
-    "lead": "Barakah Suite yana haɗa lissafin kuɗi, tallace-tallace, kaya da kula da ma'aikata a dandali ɗaya na gaskiya, wanda aka gina wa kasuwancin Afirka na zahiri don gina amincewa a harkar kuɗi.",
+    "lead": "Barakah Suite yana haɗa lissafin kuɗi, tallace-tallace, kaya da kula da ma'aikata a dandali ɗaya, wanda aka gina wa kasuwancin Afirka na zahiri don gina amincewa a harkar kuɗi.",
     "perks": {
       "trial": "Gwaji kyauta na kwana 14",
       "noCard": "Ba a buƙatar katin banki",
@@ -68,7 +68,7 @@
     },
     "highlights": "Muhimman abubuwa",
     "metrics": {
-      "ethical": { "value": "100%", "label": "Na gaskiya, babu riba (ribā)" },
+      "ethical": { "value": "100%", "label": "Kuɗin jari ba tare da kuɗin ruwa ba" },
       "realtime": { "value": "Nan take", "label": "Lissafi da littattafan kuɗi" },
       "isolation": { "value": "Matakin banki", "label": "Raba bayanan kowane kasuwanci" },
       "trial": { "value": "Kwana 14", "label": "Gwaji kyauta ba tare da kati ba" }
@@ -88,10 +88,10 @@
         "text": "Bayanai masu tsabta kuma na zamani suna fitowa ne daga aikinka na yau da kullum. Suna nuna wa mai ba da kuɗi, abokin hulɗa ko mai saye yadda kasuwancinka yake tafiya a zahiri."
       },
       "finance": {
-        "category": "Ɓangaren kuɗin halal",
-        "imageAlt": "Hada-hadar kuɗi ta Musulunci da tsarin halal",
-        "title": "Samun kuɗi ta hanyar halal",
-        "text": "Zakka, sadaka da kuɗin halal suna tare da lissafinka, don haka yin abin da ya dace da kuɗinka ya zama wani ɓangare na aikinka na yau da kullum."
+        "category": "Ɓangaren kuɗin jari",
+        "imageAlt": "Mutane biyu suna gaisawa da hannu a kan teburi",
+        "title": "Samun kuɗin jari mai adalci",
+        "text": "Kuɗin jari, sadaka, da zakka ga kasuwancin da ke bayarwa, suna tare da lissafinka, don haka kula da kuɗinka da kyau ya zama wani ɓangare na aikinka na yau da kullum."
       }
     },
     "stepsKicker": "Matakai 4 masu sauƙi",
@@ -146,15 +146,15 @@
         "text": "Tsarin zamanantar da aiki mai faɗaɗawa don haɗa kowa a tattalin arziki da bin diddigin tallafi.",
         "points": {
           "a": "Gudanar da kamfanoni da yawa a tsari ɗaya",
-          "b": "Zakka da asusun sadaka masu aiki da kansu",
+          "b": "Asusun tallafi, sadaka da zakka masu aiki da kansu",
           "c": "Tabbatar da raba kuɗi a bayyane"
         }
       }
     },
     "blog": {
       "kicker": "Daga mujallarmu",
-      "title": "Jagorori masu amfani don bunƙasa bisa gaskiya",
-      "text": "Ajiyar lissafi, kuɗin halal, Zakka da albashi, an bayyana su don kasuwanci da gidauniyoyi.",
+      "title": "Jagorori masu amfani don bunƙasa kasuwancinka",
+      "text": "Ajiyar lissafi, kuɗin jari, albashi da sadaka, an bayyana su don kasuwanci da gidauniyoyi.",
       "viewAll": "Duba duk rubuce-rubuce"
     },
     "ctaTitle": "Kana shirye ka kawo wa kasuwancinka damar kuɗi mafi kyau?",
@@ -221,13 +221,13 @@
           "c": "Masu son saye da ayyuka"
         }
       },
-      "islamic": {
-        "label": "Zakka da kuɗin halal",
+      "finance": {
+        "label": "Kuɗin jari da sadaka",
         "title": "Yi abin da ya dace da kuɗinka",
-        "text": "Zakka, sadaka da kuɗin halal suna tare da lissafinka, don haka bayarwa da hada-hadar kuɗi ta gaskiya sun zama ɓangare na aikinka na yau da kullum.",
-        "imageAlt": "Jinjirin wata a kan musabaha, garkuwa mai alamar daidai da tarin tsabar zinare",
+        "text": "Kuɗin jari da sadaka suna tare da lissafinka, da zakka ga kasuwancin da ke bayarwa, don haka bayarwa da karɓar kuɗi ta hanya mai kyau sun zama ɓangare na aikinka na yau da kullum.",
+        "imageAlt": "Mutane biyu suna gaisawa da hannu a kan teburi",
         "points": {
-          "a": "Lissafin zakka daga bayananka",
+          "a": "Lissafin zakka daga bayananka, idan kana bayar da zakka",
           "b": "Sadaka da asusun kuɗi",
           "c": "Shiri don neman kuɗi daga masu ba da kuɗi da ke cikin shirin"
         }
@@ -245,7 +245,7 @@
       }
     },
     "ctaTitle": "Fara da Barakah Suite yau",
-    "ctaText": "Sami cikakken damar amfani da takardun kuɗi, daidaita banki, kaya da kayan aikin kuɗin halal. Ƙirƙiri kasuwancinka cikin ƙasa da minti biyu, kwana 14 kyauta gaba ɗaya."
+    "ctaText": "Sami cikakken damar amfani da takardun kuɗi, daidaita banki, kaya da kayan aikin kuɗin jari. Ƙirƙiri kasuwancinka cikin ƙasa da minti biyu, kwana 14 kyauta gaba ɗaya."
   },
   "pricing": {
     "metaTitle": "Farashi",
@@ -323,7 +323,10 @@
         "title": "Babban kamfani",
         "blurb": "Ga babbar ƙungiya mai ƙarin masu amfani da buƙatu."
       },
-      "foundation": { "title": "Gidauniyoyi", "blurb": "Ga hukumomin zakka, waƙafi da sadaka." }
+      "foundation": {
+        "title": "Gidauniyoyi",
+        "blurb": "Ga ƙungiyoyin agaji, gidauniyoyi da NGOs, har da hukumomin zakka da waƙafi."
+      }
     },
     "points": {
       "unlimitedUsers": "Masu amfani marasa iyaka",
@@ -340,7 +343,7 @@
       "hr": "Kula da ma'aikata",
       "payroll": "Albashi",
       "inventory": "Kaya",
-      "islamic": "Zakka da kuɗin halal",
+      "islamic": "Kuɗin jari, sadaka da zakka",
       "crm": "Abokan ciniki (CRM)",
       "assets": "Kadarori na dindindin",
       "projects": "Ayyuka",
@@ -480,7 +483,7 @@
   "fundingTerms": {
     "metaTitle": "Sharuɗɗan samun kuɗi",
     "metaDescription": "Yadda Barakah Suite ke sarrafa neman kuɗi, da damar duba bayanan kuɗinka da kake bayarwa idan ka nema.",
-    "kicker": "Kuɗin halal",
+    "kicker": "Kuɗin jari",
     "title": "Sharuɗɗan samun kuɗi",
     "notFound": "Ba mu sami sigar {version} ta sharuɗɗan samun kuɗi ba.",
     "unavailable": "Ba a iya loda sharuɗɗan samun kuɗi yanzu ba. Da fatan za a sake gwadawa nan ba da jimawa ba.",
@@ -492,11 +495,11 @@
   },
   "blog": {
     "metaTitle": "Labarai da Basira",
-    "metaDescription": "Jagorori masu amfani kan harkokin kuɗi na gaskiya, lissafin kuɗi ga ƙanana da matsakaitan kasuwanci, lissafin kuɗin Zakka da Waƙafi, bin dokokin albashi da bunƙasa.",
+    "metaDescription": "Jagorori masu amfani kan harkokin kuɗin kasuwanci, lissafin kuɗi ga ƙanana da matsakaitan kasuwanci, lissafin asusun agaji (har da Zakka da Waƙafi), bin dokokin albashi da bunƙasa.",
     "ogTitle": "Labarai da Basira na Barakah Suite",
     "kicker": "Mujallar Barakah Suite",
-    "heroTitle": "Basira ga kasuwanci na gaskiya <em>da gidauniyoyi</em>",
-    "lead": "Jagorori, masu ƙididdiga da hanyoyin bin doka ga ƙanana da matsakaitan kasuwanci, akantoci da gidauniyoyin Musulunci.",
+    "heroTitle": "Basira ga kasuwanci masu bunƙasa <em>da gidauniyoyi</em>",
+    "lead": "Jagorori, masu ƙididdiga da hanyoyin bin doka ga ƙanana da matsakaitan kasuwanci, akantoci da gidauniyoyi.",
     "articleCount": "{count, plural, one {Labari #} other {Labarai #}}",
     "rss": "Ciyarwar RSS",
     "allArticles": "Duk labarai",
@@ -522,7 +525,7 @@
     "category": {
       "notFound": "Ba a sami batun ba",
       "metaTitle": "Labarai da jagorori kan {category}",
-      "metaDescription": "Labarai, masu ƙididdiga da matakai-mataki kan {category} ga ƙanana da matsakaitan kasuwanci da gidauniyoyin Musulunci, daga Barakah Suite.",
+      "metaDescription": "Labarai, masu ƙididdiga da matakai-mataki kan {category} ga ƙanana da matsakaitan kasuwanci da gidauniyoyi, daga Barakah Suite.",
       "ogTitle": "{category} — Mujallar Barakah Suite",
       "ogDescription": "Hanyoyi da kayan aiki kan {category} ga kasuwanci da gidauniyoyi.",
       "kicker": "Batu",
@@ -531,7 +534,7 @@
     "tag": {
       "notFound": "Ba a sami alamar ba",
       "metaTitle": "#{tag} — Mujallar Barakah Suite",
-      "metaDescription": "Duk labaran Barakah Suite masu alamar #{tag}: hanyoyi masu amfani ga kasuwanci da ƙungiyoyi na gaskiya.",
+      "metaDescription": "Duk labaran Barakah Suite masu alamar #{tag}: hanyoyi masu amfani ga kasuwanci da ƙungiyoyi.",
       "kicker": "Alama",
       "lead": "Labarai, jagorori da kayan aiki masu alamar {tag}."
     },
@@ -581,7 +584,7 @@
     },
     "newsletter": {
       "title": "Karɓi jagorori a akwatin imel ɗinka",
-      "text": "Imel ɗaya mai amfani a kowane mako kan kuɗin halal, lissafin kuɗi da Zakka ga kasuwanci da gidauniyoyi. Kana iya fita a kowane lokaci.",
+      "text": "Imel ɗaya mai amfani a kowane mako kan lissafin kuɗi, kuɗin jari, albashi da sadaka ga kasuwanci da gidauniyoyi. Kana iya fita a kowane lokaci.",
       "emailLabel": "Adireshin imel",
       "subscribe": "Yi rajista",
       "subscribing": "Ana rajista…",
@@ -591,12 +594,12 @@
     "cta": {
       "bannerLabel": "Gwada Barakah Suite",
       "bannerTitle": "Kana shirye ka gina bayanan kasuwanci da masu ba da kuɗi za su amince da su?",
-      "bannerText": "Lissafin kuɗi, banki, kaya, ma'aikata, albashi da kuɗin halal a tsari ɗaya amintacce.",
+      "bannerText": "Lissafin kuɗi, banki, kaya, ma'aikata, albashi da kuɗin jari a tsari ɗaya amintacce.",
       "trial": "Fara gwaji kyauta na kwana 14",
       "demo": "Nemi nuni",
       "kicker": "Yi amfani da wannan jagora a aikace",
       "title": "Gudanar da wannan aiki a Barakah Suite",
-      "text": "Lissafin kuɗi, kaya, albashi, shirin samun kuɗin halal da kuɗin Zakka da Waƙafi a dandali ɗaya na gaskiya.",
+      "text": "Lissafin kuɗi, kaya, albashi, shirin samun kuɗin jari da asusun agaji a dandali ɗaya.",
       "trialShort": "Fara gwaji kyauta na kwana 14",
       "requestDemo": "Nemi nuni na musamman",
       "business": "Kasuwanci ko gidauniya",
@@ -642,7 +645,7 @@
         "financed": "Kuɗin da aka ba da",
         "markupTotal": "Ribar da aka ƙayyade",
         "installment": "Kuɗin wata-wata da aka ƙayyade",
-        "note": "Jimillar farashin sayarwa na Murabaha da aka amince: <b>{price}</b> (kuɗin farko {amount} + {count, plural, one {biyan wata-wata # da aka ƙayyade} other {biyan wata-wata # da aka ƙayyade}}). Don nuni kawai; ainihin sharuɗɗa abokin hulɗarka na kuɗi na gaskiya ne zai ƙayyade su."
+        "note": "Jimillar farashin sayarwa na Murabaha da aka amince: <b>{price}</b> (kuɗin farko {amount} + {count, plural, one {biyan wata-wata # da aka ƙayyade} other {biyan wata-wata # da aka ƙayyade}}). Don nuni kawai; ainihin sharuɗɗa abokin hulɗarka na kuɗi ne zai ƙayyade su."
       },
       "payroll": {
         "label": "Mai ƙididdigar kuɗin albashi",

@@ -35,7 +35,7 @@ export async function GET() {
   <channel>
     <title>Barakah Suite Journal</title>
     <link>${xmlEscape(`${SITE_URL}/blog`)}</link>
-    <description>Practical guides on halal business financing, Zakah &amp; Waqf fund accounting, and growth for small and medium businesses.</description>
+    <description>Practical guides on bookkeeping, business financing, payroll, charity fund accounting and growth for small and medium businesses.</description>
     <language>en-ng</language>
     <atom:link href="${xmlEscape(`${SITE_URL}/blog/rss.xml`)}" rel="self" type="application/rss+xml" />
 ${items}

@@ -6,7 +6,7 @@ const PRODUCT = [
   { href: '/features#accounting', key: 'accounting' },
   { href: '/features#banking', key: 'banking' },
   { href: '/features#operations', key: 'operations' },
-  { href: '/features#islamic', key: 'islamic' },
+  { href: '/features#finance', key: 'islamic' },
   { href: '/pricing', key: 'pricing' },
 ] as const;
 

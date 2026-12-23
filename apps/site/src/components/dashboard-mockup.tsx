@@ -77,10 +77,10 @@ export function DashboardMockup({ compact = false }: DashboardMockupProps) {
 
           {!compact && (
             <div className="dash-nav-section">
-              <span className="dash-nav-label">Ethical & Reports</span>
+              <span className="dash-nav-label">Giving & Reports</span>
               <div className="dash-nav-item">
-                <Icon name="moon" size="sm" />
-                <span>Zakah & Funds</span>
+                <Icon name="heart-handshake" size="sm" />
+                <span>Donations & Funds</span>
               </div>
               <div className="dash-nav-item">
                 <Icon name="trending-up" size="sm" />

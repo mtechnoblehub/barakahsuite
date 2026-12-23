@@ -17,7 +17,7 @@ export default async function BlogArticleOgImage({
   const logo = await readFile(join(process.cwd(), 'public', 'icon-512.png'));
 
   const title = data?.post.title ?? 'Barakah Suite Journal';
-  const category = data?.post.category ?? 'MSME & Ethical Finance';
+  const category = data?.post.category ?? 'MSME & Business Finance';
   const meta = data
     ? `${data.post.authorName} · ${data.post.readingTimeMinutes} min read`
     : 'Practical guides for businesses & foundations';

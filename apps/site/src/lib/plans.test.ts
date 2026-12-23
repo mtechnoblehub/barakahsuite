@@ -43,7 +43,7 @@ describe('plan bullet points', () => {
       'HR',
       'Payroll',
       'Inventory',
-      'Zakah and halal finance',
+      'Financing, giving and zakah',
       'CRM',
       'Fixed assets',
     ]);
