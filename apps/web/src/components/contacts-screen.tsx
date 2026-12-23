@@ -51,13 +51,11 @@ export function ContactsScreen({ kind }: { kind: 'customer' | 'supplier' }) {
     <>
       <PageHead
         title={`${Noun}s`}
-        sub={`${typeof q.data?.total === 'number' ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? noun : `${noun}s`} · ` : ''}${
-          `${typeof q.data?.total === 'number' ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? noun : `${noun}s`} · ` : ''}${
-            kind === 'customer'
-              ? 'People and businesses you sell to.'
-              : 'People and businesses you buy from.'
-          }`
-        }`}
+        sub={`${typeof q.data?.total === 'number' ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? noun : `${noun}s`} · ` : ''}${`${typeof q.data?.total === 'number' ? `${q.data.total.toLocaleString()} ${q.data.total === 1 ? noun : `${noun}s`} · ` : ''}${
+          kind === 'customer'
+            ? 'People and businesses you sell to.'
+            : 'People and businesses you buy from.'
+        }`}`}
         actions={
           <div className="actions">
             <ExportCsv
