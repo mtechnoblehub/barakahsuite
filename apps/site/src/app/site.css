@@ -4259,3 +4259,22 @@ body {
 [dir='rtl'] .blog-text-link:hover .ico {
   transform: translateX(-3px);
 }
+
+/* "and 3 more" on a plan card: opens the rest of the plan's modules in place */
+.plan-more {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.plan-more:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 2px;
+}

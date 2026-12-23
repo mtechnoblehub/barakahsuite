@@ -328,7 +328,8 @@
     "points": {
       "unlimitedUsers": "Unlimited users",
       "upToUsers": "Up to {count, plural, one {# user} other {# users}}",
-      "andMore": "{list} and {count} more",
+      "andMore": "and {count} more",
+      "showLess": "Show less",
       "multiCurrency": "Multi-currency",
       "api": "API access",
       "prioritySupport": "Priority support",

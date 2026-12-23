@@ -29,29 +29,30 @@ export interface PricingT {
   has(key: string): boolean;
 }
 
+/** How many modules a plan card names before "and N more", which opens the rest. */
+export const MODULES_SHOWN = 5;
+
+/** What a plan card lists: its seats, every module it includes by name, then its extras. */
 export function planPoints(
   p: Pick<PublicPlan, 'userLimit' | 'modules' | 'features'>,
   t: PricingT,
-): string[] {
-  const mods = p.modules
+): { users: string; modules: string[]; extras: string[] } {
+  const modules = p.modules
     .filter((m) => !CORE.has(m))
     .map((m) => (t.has(`modules.${m}`) ? t(`modules.${m}`) : m));
-  const points = [
-    p.userLimit === null
-      ? t('points.unlimitedUsers')
-      : t('points.upToUsers', { count: p.userLimit }),
-  ];
-  if (mods.length)
-    points.push(
-      mods.length > 5
-        ? t('points.andMore', { list: mods.slice(0, 5).join(', '), count: mods.length - 5 })
-        : mods.join(', '),
-    );
-  if (p.features.multi_currency) points.push(t('points.multiCurrency'));
-  if (p.features.api_access) points.push(t('points.api'));
-  if (p.features.priority_support) points.push(t('points.prioritySupport'));
-  if (p.features.custom_pricing) points.push(t('points.customPricing'));
-  return points;
+  const extras: string[] = [];
+  if (p.features.multi_currency) extras.push(t('points.multiCurrency'));
+  if (p.features.api_access) extras.push(t('points.api'));
+  if (p.features.priority_support) extras.push(t('points.prioritySupport'));
+  if (p.features.custom_pricing) extras.push(t('points.customPricing'));
+  return {
+    users:
+      p.userLimit === null
+        ? t('points.unlimitedUsers')
+        : t('points.upToUsers', { count: p.userLimit }),
+    modules,
+    extras,
+  };
 }
 
 export async function loadPlans(): Promise<PublicPlan[] | null> {

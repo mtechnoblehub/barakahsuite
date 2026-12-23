@@ -328,7 +328,8 @@
     "points": {
       "unlimitedUsers": "Masu amfani marasa iyaka",
       "upToUsers": "Har zuwa {count, plural, one {mai amfani #} other {masu amfani #}}",
-      "andMore": "{list} da ƙarin {count}",
+      "andMore": "da ƙarin {count}",
+      "showLess": "Nuna kaɗan",
       "multiCurrency": "Kuɗaɗe iri-iri",
       "api": "Damar amfani da API",
       "prioritySupport": "Taimako na fifiko",

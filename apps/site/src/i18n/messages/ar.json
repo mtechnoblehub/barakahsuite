@@ -349,7 +349,8 @@
     "points": {
       "unlimitedUsers": "مستخدمون بلا حدود",
       "upToUsers": "حتى {count, plural, zero {لا مستخدمين} one {مستخدم واحد} two {مستخدمَين} few {# مستخدمين} many {# مستخدمًا} other {# مستخدم}}",
-      "andMore": "{list} و{count, number} غيرها",
+      "andMore": "و{count, number} غيرها",
+      "showLess": "عرض أقل",
       "multiCurrency": "عملات متعددة",
       "api": "الوصول إلى API",
       "prioritySupport": "دعم ذو أولوية",

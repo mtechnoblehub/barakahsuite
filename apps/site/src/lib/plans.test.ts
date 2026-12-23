@@ -2,7 +2,7 @@ import { createTranslator } from 'next-intl';
 import { describe, expect, it } from 'vitest';
 import en from '@/i18n/messages/en.json';
 import ha from '@/i18n/messages/ha.json';
-import { loadPlans, planPoints, type PricingT } from './plans';
+import { loadPlans, MODULES_SHOWN, planPoints, type PricingT } from './plans';
 
 const tEn = createTranslator({
   locale: 'en-NG',
@@ -19,7 +19,7 @@ describe('plan bullet points', () => {
   it('say what the plan really includes', () => {
     expect(
       planPoints({ userLimit: 1, modules: ['dashboard', 'accounting', 'hr'], features: {} }, tEn),
-    ).toEqual(['Up to 1 user', 'Accounting, HR']);
+    ).toEqual({ users: 'Up to 1 user', modules: ['Accounting', 'HR'], extras: [] });
     expect(
       planPoints(
         {
@@ -29,18 +29,36 @@ describe('plan bullet points', () => {
         },
         tEn,
       ),
-    ).toEqual(['Unlimited users', 'Accounting', 'Multi-currency', 'API access']);
+    ).toEqual({
+      users: 'Unlimited users',
+      modules: ['Accounting'],
+      extras: ['Multi-currency', 'API access'],
+    });
   });
-  it('shorten a long module list', () => {
+  it('name every module of a long list, so "and N more" can open the rest', () => {
     const modules = ['accounting', 'hr', 'payroll', 'inventory', 'islamic', 'crm', 'assets'];
-    expect(planPoints({ userLimit: 5, modules, features: {} }, tEn)[1]).toBe(
-      'Accounting, HR, Payroll, Inventory, Zakah and halal finance and 2 more',
-    );
+    const p = planPoints({ userLimit: 5, modules, features: {} }, tEn);
+    expect(p.modules).toEqual([
+      'Accounting',
+      'HR',
+      'Payroll',
+      'Inventory',
+      'Zakah and halal finance',
+      'CRM',
+      'Fixed assets',
+    ]);
+    expect(p.modules.length - MODULES_SHOWN).toBe(2);
+    expect(tEn('points.andMore', { count: 2 })).toBe('and 2 more');
+    expect(tHa('points.andMore', { count: 2 })).toBe('da ƙarin 2');
   });
   it('speak Hausa, and keep a module the page has no name for', () => {
     expect(
       planPoints({ userLimit: 3, modules: ['accounting', 'new_thing'], features: {} }, tHa),
-    ).toEqual(['Har zuwa masu amfani 3', 'Lissafin kuɗi, new_thing']);
+    ).toEqual({
+      users: 'Har zuwa masu amfani 3',
+      modules: ['Lissafin kuɗi', 'new_thing'],
+      extras: [],
+    });
   });
 });
 

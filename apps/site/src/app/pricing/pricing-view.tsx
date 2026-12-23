@@ -3,7 +3,7 @@ import { buttonClass, formatNaira, Icon } from '@barakah/ui';
 import { useTranslations } from 'next-intl';
 import { useState } from 'react';
 import { AppLink } from '@/components/app-link';
-import { planPoints, type PricingT, type PublicPlan } from '@/lib/plans';
+import { MODULES_SHOWN, planPoints, type PricingT, type PublicPlan } from '@/lib/plans';
 
 const TIERS = ['free', 'starter', 'growth', 'enterprise', 'foundation'] as const;
 type Tier = (typeof TIERS)[number];
@@ -71,14 +71,7 @@ export function PricingView({ plans }: { plans: PublicPlan[] }) {
                       </div>
                     )}
                   </div>
-                  <ul className="plan-points">
-                    {planPoints(p, t as unknown as PricingT).map((x) => (
-                      <li key={x}>
-                        <Icon name="circle-check" size="sm" />
-                        <span>{x}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <PlanPoints plan={p} />
                   <AppLink
                     className={`${buttonClass('accent')} cta`}
                     path={`/signup?plan=${encodeURIComponent(p.key)}`}
@@ -92,5 +85,51 @@ export function PricingView({ plans }: { plans: PublicPlan[] }) {
         </div>
       ))}
     </>
+  );
+}
+
+function PlanPoints({ plan }: { plan: PublicPlan }) {
+  const t = useTranslations('pricing');
+  const { users, modules, extras } = planPoints(plan, t as unknown as PricingT);
+  return (
+    <ul className="plan-points">
+      <li>
+        <Icon name="circle-check" size="sm" />
+        <span>{users}</span>
+      </li>
+      {modules.length > 0 && (
+        <li>
+          <Icon name="circle-check" size="sm" />
+          <ModuleList modules={modules} />
+        </li>
+      )}
+      {extras.map((x) => (
+        <li key={x}>
+          <Icon name="circle-check" size="sm" />
+          <span>{x}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Names the first few modules; "and N more" opens the rest in place, so every module is named on the card. */
+function ModuleList({ modules }: { modules: string[] }) {
+  const t = useTranslations('pricing');
+  const [open, setOpen] = useState(false);
+  const hidden = modules.length - MODULES_SHOWN;
+  if (hidden <= 0) return <span>{modules.join(', ')}</span>;
+  return (
+    <span>
+      {(open ? modules : modules.slice(0, MODULES_SHOWN)).join(', ')}{' '}
+      <button
+        type="button"
+        className="plan-more"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {open ? t('points.showLess') : t('points.andMore', { count: hidden })}
+      </button>
+    </span>
   );
 }
