@@ -60,7 +60,7 @@ test.describe('buying: supplier, bill, payment with approval', () => {
 
     await theirs.goto('/approvals');
     await theirs.getByRole('link', { name: /Payment to Dangote Supplies/ }).click();
-    await theirs.getByRole('button', { name: 'Approve', exact: true }).click();
+    await theirs.getByRole('button', { name: 'Approve', exact: true }).first().click();
     await expect(theirs.getByText('Approved').first()).toBeVisible();
 
     await page.goto('/accounting/supplier-payments');
