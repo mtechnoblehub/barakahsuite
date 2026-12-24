@@ -73,7 +73,7 @@ describe('payroll.logic (M4-S3)', () => {
         },
       ],
       adjustments: [],
-      statutory: DEFAULT_NIGERIA_STATUTORY,
+      statutory: { ...DEFAULT_NIGERIA_STATUTORY, nhfEnabled: true },
     });
 
     expect(slip.basicPay).toBe(20_000_000n);

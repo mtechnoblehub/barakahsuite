@@ -51,7 +51,7 @@ export const NIGERIA_NTA_2025: StatutoryRule = {
   pensionEmployeeBps: 800,
   pensionEmployerBps: 1000,
   nhfEmployeeBps: 250,
-  nhfEnabled: true,
+  nhfEnabled: false,
   rentReliefBps: 2000, // 20% of annual rent paid
   rentReliefCapKobo: 50_000_000n, // capped at ₦500,000
   exemptMonthlyKobo: 7_000_000n, // national minimum wage, ₦70,000 a month
@@ -80,7 +80,7 @@ export const DEFAULT_NIGERIA_STATUTORY: StatutoryRule = {
   pensionEmployeeBps: 800, // 8% of pensionable pay (B+H+T)
   pensionEmployerBps: 1000, // 10% of pensionable pay (B+H+T)
   nhfEmployeeBps: 250, // 2.5% of basic pay
-  nhfEnabled: true,
+  nhfEnabled: false,
 };
 
 export function divHalfUp(num: bigint, den: bigint): bigint {

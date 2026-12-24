@@ -14,6 +14,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { use } from 'react';
+import { InlineApproveButton } from '@/components/approval-actions';
 import { ApprovalTrail } from '@/components/approval-trail';
 import { Attachments } from '@/components/attachments';
 import { ApprovalBanner } from '@/components/approval-banner';
@@ -49,6 +50,7 @@ export default function PaymentPage({ params }: { params: Promise<{ id: string }
         actions={
           <>
             <StatusBadge status={posted ? 'paid' : (p.approval ?? 'draft')} />
+            {waiting && p.workflowId && <InlineApproveButton workflowId={p.workflowId} />}
             {p.workflowId && !posted && (
               <Link className={buttonClass('secondary')} href={`/approvals/${p.workflowId}`}>
                 {waiting ? 'Open approval request' : 'See approval'}

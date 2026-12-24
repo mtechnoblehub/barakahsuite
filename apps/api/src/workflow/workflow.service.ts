@@ -477,7 +477,17 @@ export class WorkflowService {
 
   async mine(tx: Tx, a: WorkflowActor) {
     const r = await tx.query<Instance>(
-      `SELECT * FROM workflow_instances WHERE created_by=$1 ORDER BY updated_at DESC LIMIT 200`,
+      `SELECT * FROM workflow_instances
+        WHERE created_by=$1
+        ORDER BY
+          CASE state
+            WHEN 'pending_approval' THEN 0
+            WHEN 'changes_requested' THEN 1
+            WHEN 'draft' THEN 2
+            ELSE 3
+          END ASC,
+          updated_at DESC
+        LIMIT 200`,
       [a.userId],
     );
     return {

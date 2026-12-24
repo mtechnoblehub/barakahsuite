@@ -721,7 +721,7 @@ export class PayrollService implements OnModuleInit {
           i.pensionEmployeeBps ?? DEFAULT_NIGERIA_STATUTORY.pensionEmployeeBps,
           i.pensionEmployerBps ?? DEFAULT_NIGERIA_STATUTORY.pensionEmployerBps,
           i.nhfEmployeeBps ?? DEFAULT_NIGERIA_STATUTORY.nhfEmployeeBps,
-          i.nhfEnabled ?? true,
+          i.nhfEnabled ?? false,
           i.notes?.trim() || null,
           i.source?.trim() || null,
           i.rentReliefBps ?? 0,

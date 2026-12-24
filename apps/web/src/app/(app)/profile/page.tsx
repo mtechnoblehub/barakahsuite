@@ -82,7 +82,10 @@ export default function ProfilePage() {
           ...(phone !== null && phone.trim() ? { phone: phone.trim() } : {}),
         },
       });
+      setName(null);
+      setPhone(null);
       await reload();
+      await qc.invalidateQueries();
       toast('Profile saved');
     });
   };

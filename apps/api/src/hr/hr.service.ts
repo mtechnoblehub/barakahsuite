@@ -688,12 +688,17 @@ export class HrService implements OnModuleInit {
             bank.last4,
           ],
         );
+        const nextName = i.fullName?.trim() ?? cur.full_name;
+        const linkedUserId = i.userId !== undefined ? i.userId : cur.user_id;
+        if (i.fullName?.trim() && linkedUserId && linkedUserId === a.userId) {
+          await tx.query(`UPDATE users SET name = $2 WHERE id = $1`, [linkedUserId, nextName]);
+        }
         await this.audit.record(tx, {
           module: 'hr',
           action: 'employee_updated',
           entityType: 'employee',
           entityId: id,
-          summary: `Employee ${i.fullName?.trim() ?? cur.full_name} updated`,
+          summary: `Employee ${nextName} updated`,
         });
         return this.getEmployeeIn(tx, id);
       });
