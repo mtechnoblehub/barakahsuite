@@ -190,3 +190,51 @@ describe('Barakah Amanah Index (BAI) scoring engine', () => {
     expect(res.complianceClassification).toBe('non_compliant');
   });
 });
+
+describe('a score set by a super admin', () => {
+  const weak = (over: Partial<AmanahScoreInput> = {}) =>
+    baseHealthyInput({
+      activeHistoryDays: 10,
+      previousQualifyingStreakDays: 0,
+      incomeQualifyingWeeks: 1,
+      expenditureQualifyingWeeks: 0,
+      vaInflowKobo: 0n,
+      vaOutflowKobo: 0n,
+      reconciledCount: 0,
+      ...over,
+    });
+
+  it('stands in for the calculated score and lifts the score, streak and history locks', () => {
+    const before = calculateAmanahIndex(weak());
+    expect(before.eligibleToApply).toBe(false);
+    const res = calculateAmanahIndex(weak({ scoreOverride: 80 }));
+    expect(res.effectiveScore).toBe(80);
+    expect(res.calculatedScore).toBe(before.effectiveScore);
+    expect(res.scoreOverridden).toBe(true);
+    expect(res.readinessBand).toBe(classifyReadinessBand(80));
+    expect(res.lockReasons).toEqual([]);
+    expect(res.eligibleToApply).toBe(true);
+  });
+
+  it('still locks for missing mandatory KYC, a default, an overdue repayment or a flag', () => {
+    const noKyc = calculateAmanahIndex(weak({ scoreOverride: 90, kyc: [] }));
+    expect(noKyc.eligibleToApply).toBe(false);
+    expect(noKyc.lockReasons.join(' ')).toMatch(/KYC/);
+    const flagged = calculateAmanahIndex(
+      weak({
+        scoreOverride: 90,
+        compliance: {
+          maxActiveOverdueDays: 10,
+          confirmedDefault: false,
+          hasActiveFraudOrComplianceFlag: true,
+          completedOnTimeFacilities: 0,
+          hasActiveFacility: true,
+          recoveryEndsAt: null,
+        },
+      }),
+    );
+    expect(flagged.eligibleToApply).toBe(false);
+    expect(flagged.lockReasons.join(' ')).toMatch(/overdue/i);
+    expect(flagged.lockReasons.join(' ')).toMatch(/flag/i);
+  });
+});

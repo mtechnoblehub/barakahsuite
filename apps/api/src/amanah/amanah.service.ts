@@ -55,6 +55,8 @@ export interface AmanahComplianceStateView {
   manualDeductionOverride: number | null;
   manualOverrideExpiresAt: string | null;
   manualOverrideReason: string | null;
+  /** the last day a score set by Barakah Suite stands in for the calculated one, or null when none is in force */
+  scoreOverrideUntil: string | null;
 }
 
 export interface AmanahSummaryResponse {
@@ -500,10 +502,13 @@ export class AmanahService {
       manual_deduction_override: string | null;
       manual_override_expires_at: string | null;
       manual_override_reason: string | null;
+      score_override: string | null;
+      score_override_until: string | null;
     }>(
       `SELECT recovery_ends_at::text, recovery_reason, has_fraud_or_compliance_flag,
               compliance_flag_reason, manual_deduction_override::text,
-              manual_override_expires_at::text, manual_override_reason
+              manual_override_expires_at::text, manual_override_reason,
+              score_override::text, score_override_until::text
          FROM afcr_compliance_state
         LIMIT 1`,
     );
@@ -530,8 +535,15 @@ export class AmanahService {
       state: afcrState,
     });
 
+    // a score a super admin set counts through its last day, then the calculated one is back on its own
+    const scoreOverrideInForce =
+      rawState?.score_override != null &&
+      rawState.score_override_until != null &&
+      rawState.score_override_until >= asOfDate;
+
     const result = calculateAmanahIndex({
       asOfDate,
+      scoreOverride: scoreOverrideInForce ? Number(rawState!.score_override) : null,
       gate: {
         minScore: this.env.FUNDING_MIN_AMANAH_SCORE,
         minHistoryDays: this.env.FUNDING_MIN_HISTORY_DAYS,
@@ -635,6 +647,7 @@ export class AmanahService {
         manualDeductionOverride: compliance.manualDeductionOverride ?? null,
         manualOverrideExpiresAt: afcrState?.manualOverrideExpiresAt ?? null,
         manualOverrideReason: afcrState?.manualOverrideReason ?? null,
+        scoreOverrideUntil: scoreOverrideInForce ? rawState!.score_override_until : null,
       },
     };
   }

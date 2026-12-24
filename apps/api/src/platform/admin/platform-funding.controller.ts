@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -92,6 +93,16 @@ const supplierReviewSchema = z
   })
   .strict();
 
+/** A score a super admin sets for a business, until a chosen day, with the reason (recorded in the staff log). */
+const scoreOverrideBody = z
+  .object({
+    score: z.number().min(0).max(100),
+    until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Choose a date'),
+    reason: z.string().trim().min(5).max(500),
+  })
+  .strict();
+const clearOverrideBody = z.object({ reason: z.string().trim().min(5).max(500) }).strict();
+
 @Public()
 @UseGuards(PlatformGuard)
 @Controller('admin/funding')
@@ -101,6 +112,38 @@ export class PlatformFundingController {
     @Inject(FundingService) private readonly flow: FundingService,
     @Inject(AttachmentsService) private readonly attachments: AttachmentsService,
   ) {}
+
+  // ---- An Amanah score set by a super admin ----------------------------------
+
+  @Get('amanah/:tenantId')
+  amanahStanding(
+    @Req() req: StaffRequest,
+    @Param('tenantId', new ParseUUIDPipe()) tenantId: string,
+  ) {
+    need(req.staff!, 'funding:review');
+    return this.afcr.amanahStanding(tenantId);
+  }
+
+  @Put('amanah/:tenantId/override')
+  setScoreOverride(
+    @Req() req: StaffRequest,
+    @Param('tenantId', new ParseUUIDPipe()) tenantId: string,
+    @Body(new ZodValidationPipe(scoreOverrideBody)) b: z.infer<typeof scoreOverrideBody>,
+  ) {
+    need(req.staff!, 'funding:approve');
+    return this.afcr.setScoreOverride(req.staff!, tenantId, b, req.ip);
+  }
+
+  @Post('amanah/:tenantId/override/remove')
+  @HttpCode(200)
+  clearScoreOverride(
+    @Req() req: StaffRequest,
+    @Param('tenantId', new ParseUUIDPipe()) tenantId: string,
+    @Body(new ZodValidationPipe(clearOverrideBody)) b: z.infer<typeof clearOverrideBody>,
+  ) {
+    need(req.staff!, 'funding:approve');
+    return this.afcr.clearScoreOverride(req.staff!, tenantId, b.reason, req.ip);
+  }
 
   // ---- 8-Product Funding Flow Queue, Review & Configuration ----------------
 

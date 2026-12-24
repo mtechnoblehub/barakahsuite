@@ -1240,6 +1240,124 @@ export class PlatformFundingService {
       }
     }
   }
+
+  // ---------------------------------------------------------------- Amanah score set by a super admin
+
+  /** A business's Amanah standing as it is now: the calculated score, and any score a super admin set. */
+  async amanahStanding(tenantId: string) {
+    const company = await this.pdb.tx(
+      async (tx) =>
+        (await tx.query(`SELECT name, status FROM tenants WHERE id = $1`, [tenantId])).rows[0],
+    );
+    if (!company) throw fail('NOT_FOUND', 404, 'Business not found.');
+    const summary = await this.amanah.getSummary(tenantId);
+    const set = await this.pdb.tx(
+      async (tx) =>
+        (
+          await tx.query(
+            `SELECT s.score_override::text AS score, s.score_override_until::text AS until,
+                    s.score_override_reason AS reason, s.score_override_set_at AS set_at, u.name AS set_by
+               FROM afcr_compliance_state s LEFT JOIN platform_users u ON u.id = s.score_override_by
+              WHERE s.tenant_id = $1 AND s.score_override IS NOT NULL`,
+            [tenantId],
+          )
+        ).rows[0],
+    );
+    return {
+      company: { id: tenantId, name: company.name as string },
+      calculatedScore: summary.score.calculatedScore,
+      effectiveScore: summary.score.effectiveScore,
+      readinessBand: summary.score.readinessBand,
+      eligibleToApply: summary.score.eligibleToApply,
+      lockReasons: summary.score.lockReasons,
+      override: set
+        ? {
+            score: Number(set.score),
+            until: set.until as string,
+            reason: set.reason as string,
+            setBy: (set.set_by as string | null) ?? null,
+            setAt: (set.set_at as Date).toISOString(),
+            inForce: summary.score.scoreOverridden,
+          }
+        : null,
+    };
+  }
+
+  /**
+   * Sets a business's Amanah score until a chosen day. It takes effect at once: the business's score is the one set,
+   * and the score, streak and history rules count as met for applying. Super admins only; recorded with the reason.
+   */
+  async setScoreOverride(
+    staff: StaffProfile,
+    tenantId: string,
+    input: { score: number; until: string; reason: string },
+    ip?: string,
+  ) {
+    if (staff.role !== 'super_admin')
+      throw fail('FORBIDDEN', 403, 'Only a super admin can set an Amanah score.');
+    const today = new Date().toISOString().slice(0, 10);
+    const latest = new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10);
+    if (input.until < today || input.until > latest)
+      throw new DomainError(
+        'VALIDATION_ERROR',
+        422,
+        'Choose an end date from today to a year ahead',
+        [{ path: 'until', message: 'From today to a year ahead', code: 'OUT_OF_RANGE' }],
+      );
+    await this.pdb.tx(async (tx) => {
+      const t = (await tx.query(`SELECT name, status FROM tenants WHERE id = $1`, [tenantId]))
+        .rows[0];
+      if (!t) throw fail('NOT_FOUND', 404, 'Business not found.');
+      if (t.status === 'deleted' || t.status === 'closed')
+        throw fail('NOT_ACTIVE', 409, 'This business is deleted or closed.');
+      await tx.query(
+        `INSERT INTO afcr_compliance_state (tenant_id, score_override, score_override_until, score_override_reason,
+                                            score_override_by, score_override_set_at, updated_at)
+         VALUES ($1, $2, $3::date, $4, $5, now(), now())
+         ON CONFLICT (tenant_id) DO UPDATE SET
+           score_override = EXCLUDED.score_override,
+           score_override_until = EXCLUDED.score_override_until,
+           score_override_reason = EXCLUDED.score_override_reason,
+           score_override_by = EXCLUDED.score_override_by,
+           score_override_set_at = now(),
+           updated_at = now()`,
+        [tenantId, input.score, input.until, input.reason, staff.id],
+      );
+      await this.audit.record(tx, staff, {
+        action: 'amanah.score_set',
+        entityType: 'company',
+        entityId: tenantId,
+        summary: `Set the Amanah score of ${t.name as string} to ${input.score} until ${input.until}. Reason: ${input.reason}`,
+        ip,
+      });
+    });
+    return this.amanahStanding(tenantId);
+  }
+
+  /** Ends a set score now: the business is back on its calculated score. Super admins only. */
+  async clearScoreOverride(staff: StaffProfile, tenantId: string, reason: string, ip?: string) {
+    if (staff.role !== 'super_admin')
+      throw fail('FORBIDDEN', 403, 'Only a super admin can remove a set Amanah score.');
+    await this.pdb.tx(async (tx) => {
+      const r = await tx.query(
+        `UPDATE afcr_compliance_state
+            SET score_override = NULL, score_override_until = NULL, score_override_reason = NULL,
+                score_override_by = NULL, score_override_set_at = NULL, updated_at = now()
+          WHERE tenant_id = $1 AND score_override IS NOT NULL
+          RETURNING (SELECT name FROM tenants WHERE id = $1) AS name`,
+        [tenantId],
+      );
+      if (!r.rowCount) throw fail('NOT_FOUND', 404, 'This business has no set Amanah score.');
+      await this.audit.record(tx, staff, {
+        action: 'amanah.score_cleared',
+        entityType: 'company',
+        entityId: tenantId,
+        summary: `Removed the set Amanah score of ${r.rows[0].name as string}. Reason: ${reason}`,
+        ip,
+      });
+    });
+    return this.amanahStanding(tenantId);
+  }
 }
 
 /** A page of rows plus how many there are in all, read from the count(*) OVER() column (OPS-04). */

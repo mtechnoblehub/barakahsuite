@@ -81,6 +81,12 @@ export interface AmanahScoreInput {
 
   // AFCR: Financing compliance
   compliance?: ComplianceInput;
+
+  /**
+   * A score a super admin set, still in force on asOfDate. It stands in for the calculated effective score, and the
+   * score, streak and history rules count as met; the hard stops (KYC, default, overdue, flags, recovery) still lock.
+   */
+  scoreOverride?: number | null;
 }
 
 export interface AmanahScoreResult {
@@ -104,6 +110,9 @@ export interface AmanahScoreResult {
   applicationLocked: boolean;
   lockReasons: string[];
   recommendedRecoveryDays: number;
+  /** what the records alone give, before any score a super admin set */
+  calculatedScore: number;
+  scoreOverridden: boolean;
 }
 
 const clamp = (n: number, min: number, max: number): number => Math.min(max, Math.max(min, n));
@@ -214,6 +223,10 @@ export function calculateAmanahIndex(input: AmanahScoreInput): AmanahScoreResult
     effectiveScore = 74;
   }
 
+  const calculatedScore = effectiveScore;
+  const scoreOverridden = input.scoreOverride != null;
+  if (scoreOverridden) effectiveScore = round4(clamp(input.scoreOverride!, 0, 100));
+
   const readinessBand = classifyReadinessBand(effectiveScore);
   const complianceClassification = classifyCompliance(compliance, input.asOfDate);
 
@@ -249,15 +262,16 @@ export function calculateAmanahIndex(input: AmanahScoreInput): AmanahScoreResult
 
   const qualifyingStreakDays = meetsDailyQualification ? input.previousQualifyingStreakDays + 1 : 0;
 
-  if (input.activeHistoryDays < gate.minHistoryDays) {
+  // a set score stands for the score, history and streak rules; the hard stops above still apply
+  if (!scoreOverridden && input.activeHistoryDays < gate.minHistoryDays) {
     lockReasons.push(
       `Minimum ${gate.minHistoryDays} days of genuine activity required (${input.activeHistoryDays}/${gate.minHistoryDays} days).`,
     );
   }
-  if (effectiveScore < gate.minScore) {
+  if (!scoreOverridden && effectiveScore < gate.minScore) {
     lockReasons.push(`Effective Amanah Index must be at least ${gate.minScore}.`);
   }
-  if (qualifyingStreakDays < gate.minStreakDays) {
+  if (!scoreOverridden && qualifyingStreakDays < gate.minStreakDays) {
     lockReasons.push(
       `Must maintain an effective score of ${gate.minScore}+ for ${gate.minStreakDays} consecutive days (${qualifyingStreakDays}/${gate.minStreakDays} days).`,
     );
@@ -287,5 +301,7 @@ export function calculateAmanahIndex(input: AmanahScoreInput): AmanahScoreResult
     applicationLocked,
     lockReasons,
     recommendedRecoveryDays,
+    calculatedScore,
+    scoreOverridden,
   };
 }

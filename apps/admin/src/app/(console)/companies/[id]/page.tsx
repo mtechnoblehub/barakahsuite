@@ -8,6 +8,7 @@ import { ActionBar } from '@/components/company/action-bar';
 import { FinancialRecordsTab } from '@/components/company/financial-records-tab';
 import { NotesTab } from '@/components/company/notes-tab';
 import { PeopleTab } from '@/components/company/people-tab';
+import { AmanahCard } from '@/components/company/amanah-card';
 import { ApiError, get } from '@/lib/api';
 import { ATTENTION_LABEL, day, LIFECYCLE, naira, relative, when } from '@/lib/companies';
 import type { CompanyDetail } from '@/lib/company-detail';
@@ -35,6 +36,8 @@ function CompanyPage() {
   // the tabs and actions follow the staff member's permissions, so a change to their role reloads the page's data
   const { state } = useSession();
   const permsKey = state.status === 'ready' ? (state.staff.permissions ?? []).join(',') : '';
+  const staffPerms = state.status === 'ready' ? (state.staff.permissions ?? []) : [];
+  const staffRole = state.status === 'ready' ? state.staff.role : '';
   useEffect(() => {
     void load();
   }, [load, permsKey]);
@@ -321,6 +324,9 @@ function CompanyPage() {
                 <p className="muted">This business has no subscription.</p>
               )}
             </Card>
+            {staffPerms.includes('funding:review') && (
+              <AmanahCard companyId={c.id} superAdmin={staffRole === 'super_admin'} />
+            )}
           </div>
         </>
       )}

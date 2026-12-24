@@ -73,6 +73,8 @@ interface ComplianceState {
   manualDeductionOverride: number | null;
   manualOverrideExpiresAt: string | null;
   manualOverrideReason: string | null;
+  /** the last day a score set by Barakah Suite applies, or null */
+  scoreOverrideUntil?: string | null;
 }
 
 interface AmanahSummary {
@@ -686,6 +688,14 @@ export default function HalalFinanceFundingPage() {
               {complianceState.recoveryEndsAt}). Your arrears deduction has been lifted, and your
               30-day qualification streak runs concurrently.
               {complianceState.recoveryReason ? ` (${complianceState.recoveryReason})` : ''}
+            </Alert>
+          )}
+
+          {complianceState?.scoreOverrideUntil && (
+            <Alert tone="info">
+              Barakah Suite has set your Amanah Index after reviewing your business. It applies
+              until {complianceState.scoreOverrideUntil}, then your score is worked out from your
+              records again.
             </Alert>
           )}
 
