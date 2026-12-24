@@ -1,4 +1,4 @@
--- 0146_amanah_score_override.sql
+-- 0147_amanah_score_override.sql
 -- A super admin can set a business's Amanah Index until a chosen date. The set score stands in for the calculated
 -- one and unlocks applying for funding (the score, streak and history rules are treated as met); the hard stops
 -- still lock it: overdue repayments, a confirmed default, a fraud or compliance flag, or missing mandatory KYC.
