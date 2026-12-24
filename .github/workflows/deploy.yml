@@ -17,6 +17,8 @@ permissions:
 env:
   AWS_REGION: eu-central-1
   DOMAIN: ${{ vars.DOMAIN }}
+  # the previous domain, redirected to DOMAIN; empty when there is none
+  OLD_DOMAIN: ${{ vars.OLD_DOMAIN }}
   # the commit CI passed, not whatever main is by the time this starts
   SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 jobs:
@@ -85,6 +87,11 @@ jobs:
           set -euo pipefail
           server="ubuntu@${{ secrets.SERVER_HOST }}"
           ssh "$server" "sed -i 's#^IMAGE_PREFIX=.*#IMAGE_PREFIX=$REGISTRY/barakah-suite#' /opt/barakah/.env"
+          # the server serves the same domain the images were just built for: the GitHub variables are the one place to set it
+          ssh "$server" "sed -i -e '/^DOMAIN=/d' -e '/^OLD_DOMAIN=/d' /opt/barakah/.env && printf 'DOMAIN=%s\\n' '$DOMAIN' >> /opt/barakah/.env"
+          if [ -n "$OLD_DOMAIN" ]; then
+            ssh "$server" "printf 'OLD_DOMAIN=%s\\n' '$OLD_DOMAIN' >> /opt/barakah/.env"
+          fi
           # a 12-hour sign-in to the image store, handed to the server for this release only
           aws ecr get-login-password | ssh "$server" "docker login --username AWS --password-stdin $REGISTRY >/dev/null"
           ssh "$server" "/opt/barakah/scripts/deploy.sh $SHA"

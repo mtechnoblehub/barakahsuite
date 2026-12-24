@@ -2,6 +2,8 @@
 # already point at this server in DNS (docs/deploy-aws.md, step 3) before Caddy can get its certificate.
 {
 	email {$ACME_EMAIL}
+	# the stand-in for an unset OLD_DOMAIN is a .localhost name: it gets a local certificate, never one from Let's Encrypt
+	skip_install_trust
 }
 
 (common) {
@@ -35,4 +37,26 @@ admin.{$DOMAIN} {
 partners.{$DOMAIN} {
 	import common
 	reverse_proxy partners:3004
+}
+
+# ---- the address the apps had before (OLD_DOMAIN), kept so links already sent out still work: every page moves,
+# permanently, to the same path on DOMAIN. 308 keeps the method, so a form or webhook posted to the old API still lands.
+{$OLD_DOMAIN}, www.{$OLD_DOMAIN} {
+	redir https://{$DOMAIN}{uri} 308
+}
+
+app.{$OLD_DOMAIN} {
+	redir https://app.{$DOMAIN}{uri} 308
+}
+
+api.{$OLD_DOMAIN} {
+	redir https://api.{$DOMAIN}{uri} 308
+}
+
+admin.{$OLD_DOMAIN} {
+	redir https://admin.{$DOMAIN}{uri} 308
+}
+
+partners.{$OLD_DOMAIN} {
+	redir https://partners.{$DOMAIN}{uri} 308
 }

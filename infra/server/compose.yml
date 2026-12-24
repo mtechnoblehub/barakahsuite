@@ -26,6 +26,8 @@ services:
     ports: ['80:80', '443:443', '443:443/udp']
     environment:
       DOMAIN: ${DOMAIN:?}
+      # the previous domain, redirected to DOMAIN (Caddyfile); unset, a local name that is never looked up
+      OLD_DOMAIN: ${OLD_DOMAIN:-legacy.localhost}
       ACME_EMAIL: ${ACME_EMAIL:?}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

@@ -130,6 +130,25 @@ Do this when hardly anyone is using the platform. Tell users beforehand.
    `./scripts/backup.sh` once to see the backup reach S3.
 7. **Shut the old host down** after a few days without problems. Keep `backups/old-host.dump` somewhere safe first.
 
+## Moving to another domain
+
+The apps take every address from one setting, the GitHub variable `DOMAIN`. Each release copies it, with
+`OLD_DOMAIN`, into the server's `.env`, so the server is never edited by hand for a move.
+
+1. **DNS first.** Point `DOMAIN`, `www.`, `app.`, `api.`, `admin.` and `partners.` at the server's static IP, and wait
+   until `dig +short app.DOMAIN` answers with it. Leave the mail records (MX, SPF, DKIM) as they are.
+2. **E-mail.** The `EMAIL_FROM` address in `api.env` must be on a domain the mail provider has verified. For ZeptoMail,
+   add the domain in ZeptoMail and put its DKIM and SPF records in DNS (merge SPF into the one `v=spf1` record).
+3. **GitHub variables.** Set `OLD_DOMAIN` to the current value of `DOMAIN`, then `DOMAIN` to the new domain. Run the
+   Deploy workflow: it rebuilds the apps for the new addresses, and Caddy gets the new certificates on its own. The
+   old addresses keep answering and send every page to the same path on the new domain.
+4. **Outside services.** Change the addresses in Paystack (webhook), the Mtech dashboard (webhook
+   `https://api.DOMAIN/webhooks/mtech`) and Google Cloud (redirect URI `https://api.DOMAIN/auth/google/callback`,
+   and the new `app.` address as an authorised origin).
+5. **People sign in again** once: a sign-in belongs to the address it was made on.
+
+Remove `OLD_DOMAIN` once old links no longer matter (months, not days: e-mailed invoice links live a long time).
+
 ## Day to day
 
 ```bash
