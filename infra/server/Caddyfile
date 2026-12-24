@@ -41,22 +41,22 @@ partners.{$DOMAIN} {
 
 # ---- the address the apps had before (OLD_DOMAIN), kept so links already sent out still work: every page moves,
 # permanently, to the same path on DOMAIN. 308 keeps the method, so a form or webhook posted to the old API still lands.
-{$OLD_DOMAIN}, www.{$OLD_DOMAIN} {
+{$OLD_DOMAIN:legacy.localhost}, www.{$OLD_DOMAIN:legacy.localhost} {
 	redir https://{$DOMAIN}{uri} 308
 }
 
-app.{$OLD_DOMAIN} {
+app.{$OLD_DOMAIN:legacy.localhost} {
 	redir https://app.{$DOMAIN}{uri} 308
 }
 
-api.{$OLD_DOMAIN} {
+api.{$OLD_DOMAIN:legacy.localhost} {
 	redir https://api.{$DOMAIN}{uri} 308
 }
 
-admin.{$OLD_DOMAIN} {
+admin.{$OLD_DOMAIN:legacy.localhost} {
 	redir https://admin.{$DOMAIN}{uri} 308
 }
 
-partners.{$OLD_DOMAIN} {
+partners.{$OLD_DOMAIN:legacy.localhost} {
 	redir https://partners.{$DOMAIN}{uri} 308
 }
