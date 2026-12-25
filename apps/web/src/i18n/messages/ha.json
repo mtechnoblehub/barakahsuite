@@ -95,6 +95,9 @@
     "twoStepTitle": "Saita tabbatarwa ta matakai biyu don ci gaba",
     "twoStepText": "{company} yana buƙatar kowa ya tabbatar da shiga da manhajar tabbatarwa. Yana ɗaukar kusan minti ɗaya: ɗauki hoton code da manhaja kamar Google Authenticator, sannan ka shigar da lambobi shida da ta nuna.",
     "twoStepAction": "Saita tabbatarwa ta matakai biyu",
+    "twoStepDueAction": "Saita yanzu",
+    "twoStepDue": "Kare asusunka: saita tabbatarwa ta matakai biyu kafin {date}. Masu kasuwanci da masu gudanarwa za su buƙace ta daga lokacin.",
+    "twoStepRoleText": "Masu kasuwanci da masu gudanarwa dole ne su tabbatar da shiga da manhajar tabbatarwa, saboda suna iya motsa kuɗi da canza bayanan ma'aikata da na banki. Yana ɗaukar kusan minti ɗaya: ɗauki hoton code da manhaja kamar Google Authenticator, sannan ka shigar da lambobi shida da ta nuna.",
     "pinnedLabel": "Sanarwa",
     "pinnedRefresh": "Sabunta shafi"
   },

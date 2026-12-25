@@ -14,8 +14,12 @@ export interface Access {
   branchScope: 'all' | string[];
   tenantStatus: string;
   membershipStatus: string;
-  /** the business requires two-step sign-in and this member has not set it up (SEC-09) */
+  /** two-step sign-in is required of this member now and they have not set it up (SEC-09) */
   twoFactorMissing: boolean;
+  /** why it is required: the business asks it of everyone, or the member is an owner or admin */
+  twoFactorReason: 'company' | 'role' | null;
+  /** an owner or admin without two-step sign-in who still has time: the day it becomes required */
+  twoFactorDueAt: string | null;
   /** the business's sign-in rules (FEAT-08) */
   allowedSignIn: 'any' | 'password' | 'google';
   sessionIdleMinutes: number | null;
@@ -23,6 +27,27 @@ export interface Access {
   offlineMode: boolean;
   /** a standalone vendor: only the vendor portal, never the business app */
   vendorOnly: boolean;
+}
+
+/**
+ * Whether two-step sign-in is required of a member now. The business can ask it of everyone; owners and admins must
+ * have it from their due date on, and are reminded until then.
+ */
+export function twoFactor(m: {
+  companyRequires: boolean;
+  enabled: boolean;
+  ownerOrAdmin: boolean;
+  due: boolean;
+  dueAt: Date;
+}): Pick<Access, 'twoFactorMissing' | 'twoFactorReason' | 'twoFactorDueAt'> {
+  if (m.enabled) return { twoFactorMissing: false, twoFactorReason: null, twoFactorDueAt: null };
+  if (m.companyRequires)
+    return { twoFactorMissing: true, twoFactorReason: 'company', twoFactorDueAt: null };
+  if (m.ownerOrAdmin)
+    return m.due
+      ? { twoFactorMissing: true, twoFactorReason: 'role', twoFactorDueAt: null }
+      : { twoFactorMissing: false, twoFactorReason: null, twoFactorDueAt: m.dueAt.toISOString() };
+  return { twoFactorMissing: false, twoFactorReason: null, twoFactorDueAt: null };
 }
 
 @Injectable()
@@ -54,7 +79,8 @@ export class AccessService {
 
   private async resolveInTx(tx: Tx, userId: string, tenantId: string): Promise<Access | undefined> {
     const m = await tx.query(
-      `SELECT tu.id, tu.status, tu.branch_ids, tu.role_id,
+      `SELECT tu.id, tu.status, tu.branch_ids, tu.role_id, tu.two_factor_due_at,
+              (tu.two_factor_due_at <= now()) AS two_factor_due,
               r.key AS role_key, r.name AS role_name, r.is_system AS role_is_system,
               t.status AS tenant_status, t.name AS tenant_name
          FROM tenant_users tu
@@ -107,7 +133,14 @@ export class AccessService {
       branchScope: branches && branches.length ? branches : 'all',
       tenantStatus: row.tenant_status,
       membershipStatus: row.status,
-      twoFactorMissing: tf?.required === true && tf.enabled !== true,
+      ...twoFactor({
+        companyRequires: tf?.required === true,
+        enabled: tf?.enabled === true,
+        // owners and admins hold the money, the staff and the bank details; a vendor-only listing does not
+        ownerOrAdmin: ['owner', 'admin'].includes(row.role_key) && tf?.vendor_only !== true,
+        due: row.two_factor_due === true,
+        dueAt: row.two_factor_due_at as Date,
+      }),
       allowedSignIn: tf?.allowed ?? 'any',
       sessionIdleMinutes: tf?.idle ?? null,
       vendorOnly: tf?.vendor_only === true,

@@ -68,6 +68,8 @@ export class AccessController {
       },
       support: c.support ?? null,
       twoFactorRequired: c.twoFactorMissing === true,
+      twoFactorReason: c.twoFactorReason ?? null,
+      twoFactorDueAt: c.twoFactorDueAt ?? null,
       // FEAT-08: the app shows a sign-in-method screen, and signs people out after the idle limit
       signInMethodRequired: c.signInBlocked ?? null,
       sessionIdleMinutes: c.support ? null : (c.sessionIdleMinutes ?? null),

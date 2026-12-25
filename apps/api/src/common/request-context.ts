@@ -20,6 +20,9 @@ export interface RequestContext {
   signInMethod?: 'password' | 'google';
   /** the member still has to set up the two-step sign-in their business requires (SEC-09) */
   twoFactorMissing?: boolean;
+  twoFactorReason?: 'company' | 'role' | null;
+  /** an owner or admin still has time to set up two-step sign-in, until this day */
+  twoFactorDueAt?: string | null;
   /** set when this sign-in's method is one the business does not allow (FEAT-08) */
   signInBlocked?: 'password' | 'google';
   /** the business's idle limit for the app, in minutes (FEAT-08) */

@@ -8,6 +8,14 @@
 
 (common) {
 	encode zstd gzip
+	header {
+		# browsers that have been here once use HTTPS only, for a year: no one on the same Wi-Fi can move them to plain HTTP.
+		# Left off subdomains and preloading so another barakahsuite.com address can still be added without HTTPS ready.
+		# "?" keeps an app's own, stricter header (the API sends one).
+		?Strict-Transport-Security "max-age=31536000"
+		# no need to tell anyone which web server this is
+		-Server
+	}
 }
 
 {$DOMAIN} {

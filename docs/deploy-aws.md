@@ -165,6 +165,10 @@ free -h && docker stats --no-stream   # memory, overall and per service
   (images from the past week are still there). Migrations only go forward, so this works only while the newer database
   changes are additive.
 - **Back up now:** `./scripts/backup.sh`
+- **Prove the backups restore:** `./scripts/restore-drill.sh` loads the newest backup from S3 into a throwaway database
+  with no network, checks it, and throws it away; the live database is never touched. Cron runs it on the 1st of each
+  month (`backups/restore-drill.log`; its last line says PASSED or why it FAILED). On a server set up before this drill
+  existed, add it once: `echo "0 4 1 * * ubuntu /opt/barakah/scripts/restore-drill.sh >> /opt/barakah/backups/restore-drill.log 2>&1" | sudo tee /etc/cron.d/barakah-restore-drill`
 - **Restore a backup:** copy it into `backups/` (from S3 if needed), then run `./scripts/restore.sh backups/<file>.dump`.
 - **Losing the server:** create a new one (steps 2 and 4, or from a snapshot), move the static IP to it, put back `.env`
   and `api.env`, run the Deploy workflow, then restore the newest backup from S3.

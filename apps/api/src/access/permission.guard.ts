@@ -87,7 +87,9 @@ export class PermissionGuard implements CanActivate {
       throw new DomainError(
         'TWO_FACTOR_REQUIRED',
         403,
-        'This company requires two-step check. Set it up in your profile to continue',
+        a.twoFactorReason === 'role'
+          ? 'Owners and admins must use two-step check. Set it up in your profile to continue'
+          : 'This company requires two-step check. Set it up in your profile to continue',
       );
     // FEAT-08: a business can allow only password or only Google sign-in. Sessions from before the method was
     // recorded carry none and are let through until they next sign in.
@@ -183,6 +185,8 @@ export class PermissionGuard implements CanActivate {
       branchScope: effectiveBranchScope,
       permissions: a.permissions,
       twoFactorMissing: a.twoFactorMissing && !rc.support,
+      twoFactorReason: rc.support ? null : a.twoFactorReason,
+      twoFactorDueAt: rc.support ? null : a.twoFactorDueAt,
       signInBlocked: methodBlocked ? a.allowedSignIn : undefined,
       sessionIdleMinutes: a.sessionIdleMinutes,
     });

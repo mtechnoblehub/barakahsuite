@@ -37,5 +37,10 @@ cat > /etc/cron.d/barakah-backup <<EOF
 0 2 * * * $USER_NAME $DIR/scripts/backup.sh >> $DIR/backups/backup.log 2>&1
 EOF
 
+echo "6. A monthly restore drill, on the 1st at 04:00 UTC: proves the newest backup really restores"
+cat > /etc/cron.d/barakah-restore-drill <<EOF
+0 4 1 * * $USER_NAME $DIR/scripts/restore-drill.sh >> $DIR/backups/restore-drill.log 2>&1
+EOF
+
 echo
 echo "Done. Sign out and back in (so the docker group applies), then put .env and api.env in $DIR (docs/deploy-aws.md, step 5)."

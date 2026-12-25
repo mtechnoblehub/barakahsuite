@@ -1,0 +1,21 @@
+# Secret scanning (gitleaks, run in CI). The built-in rules, minus the fixed test and example values below: they are
+# public on purpose and unlock nothing in production. Never add a real secret's value here; remove the secret instead.
+[extend]
+useDefault = true
+
+[allowlist]   # the single-table form: gitleaks 8.24 ignores [[allowlists]]
+description = "Fixed test and example values"
+regexes = [
+  '''Harmattan-wind-20\d\d''',                        # the test suites' passwords
+  '''Savannah-dusk-20\d\d''',
+  '''[Ww]rong-pass(word)?-1(23)?''',
+  '''sk_test_12345678''',                             # made-up Paystack and Mtech keys in tests
+  '''sk_test_jaiz_654321''',
+  '''GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ''',             # base32 of 1234567890, a test two-step secret
+  '''dBjftJeZ4CVPmB92K27uhbUJU1p1rwW3-PL04GuGl8s''',  # the jwt.io sample token
+  '''k-blank-1-0123456789abcdef''',                   # a test idempotency key
+  '''bk_your_key''',                                  # the developers page's placeholder API key
+  '''MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=''', # the example TOTP_ENC_KEY (base64 of 0123456789abcdef twice)
+  '''rehearsal-jwt-secret''',                         # infra/scripts/rehearse.sh
+  '''ci0123456789abcdef''',                           # CI's throwaway database passwords
+]

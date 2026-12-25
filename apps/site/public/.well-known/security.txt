@@ -1,0 +1,6 @@
+# How to tell Barakah Suite about a security problem (RFC 9116).
+# Please do not test against other customers' data, and give us a reasonable time to fix a problem before sharing it.
+Contact: mailto:support@barakahsuite.com
+Expires: 2027-12-31T23:00:00.000Z
+Preferred-Languages: en
+Canonical: https://barakahsuite.com/.well-known/security.txt

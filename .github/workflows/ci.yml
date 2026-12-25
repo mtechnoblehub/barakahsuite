@@ -9,6 +9,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # No password, key or token committed: the whole history is scanned, so one pushed and then deleted is still found.
+  # Fixed test values are listed in .gitleaks.toml. If this fails on a real secret, change that secret at its
+  # provider first: deleting it from the code does not take it back out of the history.
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Scan for committed secrets (gitleaks)
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.3 \
+            git /repo --config /repo/.gitleaks.toml --redact --no-banner --verbose
+
   # Format, types and the unit and API tests. The apps' production builds are checked by the image builds in
   # `infrastructure`, and the browser tests build them again, so a separate `pnpm build` here only cost time.
   checks:

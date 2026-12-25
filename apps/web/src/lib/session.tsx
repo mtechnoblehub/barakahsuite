@@ -71,6 +71,10 @@ export interface Access {
   };
   /** the company requires two-step sign-in and this person has not set it up yet (SEC-09) */
   twoFactorRequired?: boolean;
+  /** why: the company asks it of everyone, or this person is an owner or admin */
+  twoFactorReason?: 'company' | 'role' | null;
+  /** an owner or admin without two-step sign-in still has until this day to set it up */
+  twoFactorDueAt?: string | null;
   /** the company allows only another way to sign in; this sign-in must start again (FEAT-08) */
   signInMethodRequired?: 'password' | 'google' | null;
   /** sign out after this many minutes without activity (FEAT-08) */

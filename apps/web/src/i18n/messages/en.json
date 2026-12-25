@@ -95,6 +95,9 @@
     "twoStepTitle": "Set up two-step check to continue",
     "twoStepText": "{company} requires everyone to confirm sign-in with an authenticator app. It takes about a minute: scan a code with an app such as Google Authenticator, then enter the six digits it shows.",
     "twoStepAction": "Set up two-step check",
+    "twoStepDueAction": "Set it up now",
+    "twoStepDue": "Protect your account: set up two-step check by {date}. Owners and admins need it from then on.",
+    "twoStepRoleText": "Owners and admins must confirm sign-in with an authenticator app, because they can move money and change staff and bank details. It takes about a minute: scan a code with an app such as Google Authenticator, then enter the six digits it shows.",
     "pinnedLabel": "Announcements",
     "pinnedRefresh": "Refresh page"
   },

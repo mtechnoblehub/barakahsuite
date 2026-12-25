@@ -18,7 +18,7 @@ export function DashboardMockup({ compact = false }: DashboardMockupProps) {
           <span className="lock-icon">
             <Icon name="lock" size="sm" />
           </span>
-          <span>app.barakahsuite.ng/dashboard</span>
+          <span>app.barakahsuite.com/dashboard</span>
         </div>
         <div className="dash-window-actions">
           <span className="dash-badge-trial">Free Trial: 14 Days</span>

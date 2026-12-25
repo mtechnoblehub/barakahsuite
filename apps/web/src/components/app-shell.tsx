@@ -592,6 +592,14 @@ export function AppShell({ children }: { children: ReactNode }) {
                 )}
               </Alert>
             )}
+            {access?.twoFactorDueAt && !me.support && !path.startsWith('/profile') && (
+              <Alert tone="info">
+                {t('twoStepDue', { date: formatLagosDay(access.twoFactorDueAt) })}{' '}
+                <Link className="link" href="/profile#two-step">
+                  {t('twoStepDueAction')}
+                </Link>
+              </Alert>
+            )}
             {!me.support && <IdleWatch minutes={access?.sessionIdleMinutes} onIdle={signOutIdle} />}
             {me.credentialsChangeRequired && !me.support ? (
               // onboarded by staff with a password they chose and e-mailed: replace it before anything else
@@ -677,7 +685,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Icon name="shield-check" />
                 </span>
                 <h1 id="tf-gate-title">{t('twoStepTitle')}</h1>
-                <p className="muted">{t('twoStepText', { company: access.company.name })}</p>
+                <p className="muted">
+                  {access.twoFactorReason === 'role'
+                    ? t('twoStepRoleText')
+                    : t('twoStepText', { company: access.company.name })}
+                </p>
                 <div className="actions">
                   <Link className="btn btn-primary" href="/profile#two-step">
                     {t('twoStepAction')}

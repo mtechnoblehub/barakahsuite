@@ -161,6 +161,8 @@ export class AuthController {
                 // the same gates /me/access reports (SEC-09, FEAT-08), so a reload shows them at once
                 support: null,
                 twoFactorRequired: resolved.access.twoFactorMissing,
+                twoFactorReason: resolved.access.twoFactorReason,
+                twoFactorDueAt: resolved.access.twoFactorDueAt,
                 signInMethodRequired:
                   resolved.access.allowedSignIn !== 'any' &&
                   r.signInMethod &&
