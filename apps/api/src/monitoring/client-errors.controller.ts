@@ -30,6 +30,9 @@ export class ClientErrorsController {
     @Body(new ZodValidationPipe(clientError)) b: z.infer<typeof clientError>,
     @Req() req: Request,
   ) {
+    // what a browser reports when a script from another site fails: no detail to act on, so no alert
+    // (pages still running an older app that sent them anyway)
+    if (/^Script error\.?$/i.test(b.message.trim())) return;
     let path: string | undefined;
     try {
       path = b.url ? new URL(b.url).pathname : undefined;

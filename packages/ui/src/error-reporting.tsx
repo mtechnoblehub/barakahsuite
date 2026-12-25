@@ -21,7 +21,8 @@ export function reportError(err: unknown, extra: { digest?: string } = {}): void
     if (!target || typeof window === 'undefined') return;
     const e = err instanceof Error ? err : new Error(String(err));
     const text = `${e.name}: ${e.message}\n${e.stack ?? ''}`;
-    if (IGNORE.some((r) => r.test(text))) return;
+    // the message on its own too: "Script error." only matches as the whole message, never inside the text above
+    if (IGNORE.some((r) => r.test(e.message) || r.test(text))) return;
     const key = `${e.name}|${e.message}`.slice(0, 300);
     if (sent.has(key) || sent.size >= 10) return;
     sent.add(key);

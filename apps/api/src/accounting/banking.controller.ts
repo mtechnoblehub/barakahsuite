@@ -8,6 +8,7 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  Put,
   Post,
   Query,
   Res,
@@ -23,6 +24,7 @@ import {
   reconciliationSchema,
   transferSchema,
   updateBankAccountSchema,
+  bankOpeningBalanceSchema,
   updateReconciliationSchema,
   verifyBankAccountSchema,
 } from '@barakah/contracts';
@@ -118,6 +120,23 @@ export class BankingController {
     b: z.infer<typeof updateBankAccountSchema>,
   ) {
     return this.banking.updateAccount(actor(), id, b);
+  }
+
+  /** The opening balance in force, and its corrections. */
+  @Get('bank-accounts/:id/opening-balance')
+  @RequirePermission('accounting:bank_reconciliation:read')
+  openingBalance(@Param('id', uuid) id: string) {
+    return this.banking.getOpeningBalance(actor(), id);
+  }
+  /** Corrects the opening balance: the old opening entry is reversed and the new one posted. */
+  @Put('bank-accounts/:id/opening-balance')
+  @RequirePermission('accounting:account:edit')
+  setOpeningBalance(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(bankOpeningBalanceSchema))
+    b: z.infer<typeof bankOpeningBalanceSchema>,
+  ) {
+    return this.banking.setOpeningBalance(actor(), id, b);
   }
 
   // ---- statements and matching

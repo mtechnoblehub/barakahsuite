@@ -8,6 +8,7 @@ import type {
   reconciliationSchema,
   transferSchema,
   updateBankAccountSchema,
+  bankOpeningBalanceSchema,
   updateReconciliationSchema,
 } from '@barakah/contracts';
 import { AuditService } from '../audit/audit.service.js';
@@ -299,6 +300,165 @@ export class BankingService {
         entityType: 'bank_account',
         entityId: id,
         summary: `Bank account ${i.name.trim()} added`,
+      });
+      return this.summary(tx, await this.load(tx, id));
+    });
+  }
+
+  /**
+   * The opening entry in force for a bank account: the one posted when it was added, or by its last correction, and
+   * not reversed since. Its amount is what it put into the account (negative when overdrawn).
+   */
+  private async currentOpening(
+    tx: Tx,
+    b: { id: string; ledger_account_id: string },
+  ): Promise<{ entryId: string; date: string; amount: bigint } | null> {
+    const r = (
+      await tx.query(
+        `SELECT je.id, je.entry_date::text AS date,
+                COALESCE(SUM(jl.debit - jl.credit) FILTER (WHERE jl.account_id = $2), 0)::text AS amount
+           FROM journal_entries je
+           JOIN journal_lines jl ON jl.entry_id = je.id AND jl.tenant_id = je.tenant_id
+          WHERE je.source_type = 'bank_opening_balance' AND je.reversal_of_id IS NULL
+            AND (je.source_id = $1
+                 OR je.source_id IN (SELECT id FROM bank_opening_adjustments WHERE bank_account_id = $1))
+            AND NOT EXISTS (SELECT 1 FROM journal_entries rv
+                             WHERE rv.tenant_id = je.tenant_id AND rv.reversal_of_id = je.id)
+          GROUP BY je.id
+          ORDER BY je.entry_no DESC
+          LIMIT 1`,
+        [b.id, b.ledger_account_id],
+      )
+    ).rows[0];
+    return r ? { entryId: r.id as string, date: r.date as string, amount: BigInt(r.amount) } : null;
+  }
+
+  /** The opening balance in force, and the corrections made to it, newest first. */
+  async getOpeningBalance(a: Actor, id: string) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const b = await this.load(tx, id);
+      const cur = await this.currentOpening(tx, b);
+      const history = (
+        await tx.query(
+          `SELECT o.previous_amount::text, o.previous_date::text, o.amount::text, o.as_of::text, o.reason,
+                  o.created_at, u.name AS by_name
+             FROM bank_opening_adjustments o LEFT JOIN users u ON u.id = o.created_by
+            WHERE o.bank_account_id = $1
+            ORDER BY o.created_at DESC`,
+          [id],
+        )
+      ).rows;
+      return {
+        amount: (cur?.amount ?? 0n).toString(),
+        date: cur?.date ?? null,
+        corrections: history.map((h) => ({
+          from: {
+            amount: h.previous_amount as string,
+            date: (h.previous_date as string | null) ?? null,
+          },
+          to: { amount: h.amount as string, date: h.as_of as string },
+          reason: h.reason as string,
+          by: (h.by_name as string | null) ?? null,
+          at: (h.created_at as Date).toISOString(),
+        })),
+      };
+    });
+  }
+
+  /**
+   * Corrects a bank account's opening balance: the opening entry in force is reversed on its own date and the new
+   * amount posted on the date given, so the books show both and nothing is edited. A finished reconciliation on or
+   * after either date relied on the old figure, so it must be reopened first.
+   */
+  async setOpeningBalance(a: Actor, id: string, i: z.infer<typeof bankOpeningBalanceSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const b = await this.load(tx, id, true);
+      if (i.date > this.today())
+        throw fail('FUTURE_DATE', 422, 'The opening balance cannot be dated in the future');
+      const amount = BigInt(i.amount);
+      const cur = await this.currentOpening(tx, b);
+      if (cur && cur.amount === amount && cur.date === i.date)
+        throw fail('NOTHING_TO_CHANGE', 422, 'That is the opening balance already');
+      if (!cur && amount === 0n)
+        throw fail('NOTHING_TO_CHANGE', 422, 'This account has no opening balance to remove');
+      const earliest = cur && cur.date < i.date ? cur.date : i.date;
+      const reconciled = (
+        await tx.query(
+          `SELECT as_of::text AS d FROM bank_reconciliations
+            WHERE bank_account_id = $1 AND status = 'finished' AND as_of >= $2::date
+            ORDER BY as_of LIMIT 1`,
+          [id, earliest],
+        )
+      ).rows[0];
+      if (reconciled)
+        throw fail(
+          'RECONCILED',
+          409,
+          `A finished reconciliation on ${reconciled.d as string} relies on the current opening balance. Reopen it first, then correct the opening balance`,
+        );
+
+      const adjustmentId = randomUUID();
+      let reversalId: string | null = null;
+      if (cur) {
+        const rv = await this.posting.reverse(tx, a.tenantId, cur.entryId, {
+          entryDate: cur.date,
+          memo: `Opening balance corrected: ${b.name as string}`,
+          postedBy: a.userId,
+        });
+        reversalId = rv.id;
+      }
+      let entryId: string | null = null;
+      if (amount !== 0n) {
+        const value = amount > 0n ? amount : -amount;
+        const posted = await this.posting.post(tx, a.tenantId, {
+          entryDate: i.date,
+          sourceType: 'bank_opening_balance',
+          sourceId: adjustmentId,
+          currency: 'NGN',
+          memo: `Opening balance: ${b.name as string} (corrected)`,
+          postedBy: a.userId,
+          lines:
+            amount > 0n
+              ? [
+                  { accountCode: b.ledger_code as string, debit: value },
+                  { accountCode: '3100', credit: value },
+                ]
+              : [
+                  { accountCode: '3100', debit: value },
+                  { accountCode: b.ledger_code as string, credit: value },
+                ],
+        });
+        entryId = posted.id;
+      }
+      await tx.query(
+        `INSERT INTO bank_opening_adjustments (id, tenant_id, bank_account_id, previous_amount, previous_date, amount,
+                                               as_of, reason, entry_id, reversal_entry_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [
+          adjustmentId,
+          a.tenantId,
+          id,
+          (cur?.amount ?? 0n).toString(),
+          cur?.date ?? null,
+          amount.toString(),
+          i.date,
+          i.reason,
+          entryId,
+          reversalId,
+          a.userId,
+        ],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'bank_opening_balance_corrected',
+        category: 'financial',
+        entityType: 'bank_account',
+        entityId: id,
+        summary: `Opening balance of ${b.name as string} corrected. Reason: ${i.reason}`,
+        changes: {
+          openingBalance: { from: (cur?.amount ?? 0n).toString(), to: amount.toString() },
+          openingDate: { from: cur?.date ?? null, to: i.date },
+        },
       });
       return this.summary(tx, await this.load(tx, id));
     });

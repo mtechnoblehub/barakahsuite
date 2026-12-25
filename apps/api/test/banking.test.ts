@@ -1140,3 +1140,108 @@ describe('transfers, cash and bank books', () => {
     ).toBe('SUBSCRIPTION_READ_ONLY');
   });
 });
+
+describe('correcting a bank account’s opening balance', () => {
+  const yesterday = lagosDate(new Date(Date.now() - 86_400_000));
+  async function accountWithOpening(c: Co, opening: string) {
+    return (
+      await http
+        .post('/accounting/bank-accounts')
+        .set(bearer(c.token))
+        .send({ name: `Opening ${++n}`, openingBalance: opening, openingDate: yesterday })
+        .expect(201)
+    ).body as { id: string; ledgerBalance: string };
+  }
+  const put = (c: Co, id: string, body: object) =>
+    http.put(`/accounting/bank-accounts/${id}/opening-balance`).set(bearer(c.token)).send(body);
+
+  it('reverses the old opening entry and posts the new one, keeping who changed it and why', async () => {
+    const c = await company();
+    const acct = await accountWithOpening(c, '5000000');
+    expect(acct.ledgerBalance).toBe('5000000');
+
+    const r = await put(c, acct.id, {
+      amount: '7500000',
+      date: TODAY,
+      reason: 'The bank statement showed 75,000',
+    }).expect(200);
+    expect(r.body.ledgerBalance).toBe('7500000');
+
+    const o = (
+      await http
+        .get(`/accounting/bank-accounts/${acct.id}/opening-balance`)
+        .set(bearer(c.token))
+        .expect(200)
+    ).body;
+    expect(o).toMatchObject({ amount: '7500000', date: TODAY });
+    expect(o.corrections[0]).toMatchObject({
+      from: { amount: '5000000', date: yesterday },
+      to: { amount: '7500000', date: TODAY },
+      reason: 'The bank statement showed 75,000',
+    });
+    // the books keep the old entry and its reversal: nothing was edited
+    const entries = await db.run({ tenantId: c.tenantId, userId: c.userId }, (tx) =>
+      tx.query(
+        `SELECT count(*)::int AS n FROM journal_entries WHERE source_type = 'bank_opening_balance'`,
+      ),
+    );
+    expect(entries.rows[0].n).toBe(3);
+
+    // an overdrawn start, then none at all
+    expect(
+      (
+        await put(c, acct.id, {
+          amount: '-200000',
+          date: TODAY,
+          reason: 'It was overdrawn',
+        }).expect(200)
+      ).body.ledgerBalance,
+    ).toBe('-200000');
+    expect(
+      (
+        await put(c, acct.id, {
+          amount: '0',
+          date: TODAY,
+          reason: 'No opening balance after all',
+        }).expect(200)
+      ).body.ledgerBalance,
+    ).toBe('0');
+    await put(c, acct.id, { amount: '0', date: TODAY, reason: 'Nothing left to remove' }).expect(
+      422,
+    );
+  });
+
+  it('refuses a future date, no reason, and a change a finished reconciliation relies on', async () => {
+    const c = await company();
+    const acct = await accountWithOpening(c, '1000000');
+    const tomorrow = lagosDate(new Date(Date.now() + 86_400_000));
+    await put(c, acct.id, {
+      amount: '2000000',
+      date: tomorrow,
+      reason: 'Wrong day entirely',
+    }).expect(422);
+    await put(c, acct.id, { amount: '2000000', date: TODAY, reason: '' }).expect(422);
+    await put(c, acct.id, { amount: '1000000', date: yesterday, reason: 'Same as it was' }).expect(
+      422,
+    );
+
+    await db.run({ tenantId: c.tenantId, userId: c.userId }, (tx) =>
+      tx.query(
+        `INSERT INTO bank_reconciliations (id, tenant_id, bank_account_id, as_of, statement_balance, status, finished_at)
+         VALUES ($1, $2, $3, $4, 1000000, 'finished', now())`,
+        [randomUUID(), c.tenantId, acct.id, TODAY],
+      ),
+    );
+    const r = await put(c, acct.id, {
+      amount: '2000000',
+      date: TODAY,
+      reason: 'After reconciling',
+    }).expect(409);
+    expect(r.body.code).toBe('RECONCILED');
+
+    const sales = await person(c, 'sales');
+    await put(sales, acct.id, { amount: '2000000', date: TODAY, reason: 'Not allowed to' }).expect(
+      403,
+    );
+  });
+});

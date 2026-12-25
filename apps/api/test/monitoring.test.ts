@@ -116,6 +116,27 @@ describe('recording and alerts [OPS-02]', () => {
     expect(d.body.events[0].path).toBe('/accounting/invoices/:id');
   });
 
+  it('drops "Script error.": a browser hides what failed in another site’s script, so there is nothing to act on', async () => {
+    const { token } = await P.staff('super_admin', 'Ops Noise');
+    const count = async () =>
+      (
+        (
+          await P.get(
+            token,
+            `/admin/monitoring/errors?source=web&search=${encodeURIComponent('Script error')}`,
+          )
+        ).body.errors ?? []
+      ).length as number;
+    const before = await count();
+    for (const message of ['Script error.', 'Script error', ' Script error. '])
+      await P.http
+        .post('/monitoring/client-errors')
+        .send({ app: 'web', name: 'Error', message, url: 'https://app.example.ng/dashboard' })
+        .expect(204);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await count()).toBe(before);
+  });
+
   it('only staff who may see system health can, and only managers can change an error', async () => {
     const support = await P.staff('support', 'Support Person');
     await P.get(support.token, '/admin/monitoring/summary').expect(403);

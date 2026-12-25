@@ -22,6 +22,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { use, useState } from 'react';
 import { EditBankAccount } from '@/components/bank-account-edit';
+import { BankOpeningBalance } from '@/components/bank-opening-balance';
 import { api } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
@@ -134,6 +135,7 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
           }
         />
       </div>
+      <BankOpeningBalance accountId={b.id} canEdit={can('accounting:account:edit')} />
       <nav className="tabs" aria-label="Bank account sections">
         {(['statement', 'reconcile'] as const).map((s) => (
           <button

@@ -37,6 +37,18 @@ export const bankAccountSchema = z
     path: ['accountNumber'],
   });
 
+/**
+ * A corrected opening balance for a bank account: the amount it held on the day the business started recording it
+ * (negative when overdrawn), and why it changes. 0 removes the opening balance.
+ */
+export const bankOpeningBalanceSchema = z
+  .object({
+    amount: signedKobo,
+    date,
+    reason: text(300).min(5, 'Say why the opening balance changes'),
+  })
+  .strict();
+
 export const verifyBankAccountSchema = z
   .object({
     bankCode: z.string().regex(/^[0-9]{2,6}$/),
