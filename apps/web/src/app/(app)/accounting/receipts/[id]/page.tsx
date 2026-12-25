@@ -2,9 +2,11 @@
 import { methodName } from '@/components/payment-method-select';
 import {
   Alert,
+  Badge,
   Button,
   Card,
   formatNaira,
+  Modal,
   Money,
   PageHead,
   parseNairaToKobo,
@@ -30,7 +32,8 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
   const qc = useQueryClient();
   const { can } = useSession();
   const q = useApi<Receipt>(`/accounting/receipts/${id}`);
-  const hasLeft = q.data ? q.data.unallocated !== '0' : false;
+  const isReversed = q.data?.status === 'reversed';
+  const hasLeft = q.data ? !isReversed && q.data.unallocated !== '0' : false;
   const open = useApi<{ invoices: InvoiceRow[] }>(
     '/accounting/invoices',
     { contactId: q.data?.contact.id, limit: 100 },
@@ -38,6 +41,8 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
   );
   const [invoiceId, setInvoiceId] = useState('');
   const [amount, setAmount] = useState('');
+  const [reverseOpen, setReverseOpen] = useState(false);
+  const [reverseReason, setReverseReason] = useState('');
   const act = useSubmit();
   if (q.isPending) return <Skeleton lines={5} />;
   if (q.isError)
@@ -76,47 +81,77 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
         title={`Receipt ${r.number}`}
         sub={r.contact.name}
         actions={
-          canExportReceipt && (
-            <>
+          <>
+            {isReversed && <Badge tone="danger">Reversed</Badge>}
+            {canExportReceipt && (
+              <>
+                <Button
+                  allowReadOnly
+                  variant="secondary"
+                  onClick={() =>
+                    void act.run(async () => {
+                      const f = await apiFile(`/accounting/receipts/${r.id}/pdf`);
+                      saveFile(f.blob, f.fileName);
+                    })
+                  }
+                >
+                  Download PDF
+                </Button>
+                {!isReversed && (
+                  <>
+                    <Button
+                      variant="secondary"
+                      loading={act.pending}
+                      onClick={() =>
+                        void act.run(async () => {
+                          const res = await api<{ sentTo: string }>(
+                            `/accounting/receipts/${r.id}/send`,
+                            {
+                              method: 'POST',
+                              body: {},
+                            },
+                          );
+                          toast(`Receipt emailed to ${res.sentTo}`, 'success');
+                        })
+                      }
+                    >
+                      E-mail receipt
+                    </Button>
+                    <a
+                      className="btn btn-secondary"
+                      href={receiptWhatsAppHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Send via WhatsApp
+                    </a>
+                  </>
+                )}
+              </>
+            )}
+            {!isReversed && can('accounting:payment:approve') && (
               <Button
-                allowReadOnly
-                variant="secondary"
-                onClick={() =>
-                  void act.run(async () => {
-                    const f = await apiFile(`/accounting/receipts/${r.id}/pdf`);
-                    saveFile(f.blob, f.fileName);
-                  })
-                }
+                variant="danger"
+                onClick={() => {
+                  setReverseReason('');
+                  setReverseOpen(true);
+                }}
               >
-                Download PDF
+                Reverse receipt
               </Button>
-              <Button
-                variant="secondary"
-                loading={act.pending}
-                onClick={() =>
-                  void act.run(async () => {
-                    const res = await api<{ sentTo: string }>(`/accounting/receipts/${r.id}/send`, {
-                      method: 'POST',
-                      body: {},
-                    });
-                    toast(`Receipt emailed to ${res.sentTo}`, 'success');
-                  })
-                }
-              >
-                E-mail receipt
-              </Button>
-              <a
-                className="btn btn-secondary"
-                href={receiptWhatsAppHref}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Send via WhatsApp
-              </a>
-            </>
-          )
+            )}
+          </>
         }
       />
+      {isReversed && (
+        <Alert tone="warning">
+          <strong>This receipt has been reversed</strong>
+          {r.reversedAt ? ` on ${showDate(r.reversedAt)}` : ''}
+          {r.reversedBy ? ` by ${r.reversedBy}` : ''}.
+          {r.reversalReason ? ` Reason: ${r.reversalReason}` : ''} Its journal entry has been
+          reversed in the ledger and any linked invoice balances have been restored.
+        </Alert>
+      )}
       <section className="approval-summary" aria-label="Summary">
         <div>
           <span className="muted small">Amount received</span>
@@ -240,6 +275,48 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
           )}
         </Card>
       )}
+      <Modal
+        open={reverseOpen}
+        onClose={() => setReverseOpen(false)}
+        title={`Reverse receipt ${r.number}`}
+      >
+        <div className="stack">
+          <p className="small muted">
+            This keeps <strong>{r.number}</strong> in your history as reversed, posts a reversing
+            journal entry in your books, and restores the unpaid balance on any invoice it settled.
+          </p>
+          <TextField
+            label="Reason for reversal"
+            value={reverseReason}
+            onChange={(e) => setReverseReason(e.target.value)}
+            placeholder="e.g. Duplicate payment entry"
+            required
+          />
+          <div className="actions" style={{ justifyContent: 'flex-end' }}>
+            <Button variant="ghost" onClick={() => setReverseOpen(false)}>
+              Keep receipt
+            </Button>
+            <Button
+              variant="danger"
+              loading={act.pending}
+              disabled={reverseReason.trim().length < 2}
+              onClick={() =>
+                void act.run(async () => {
+                  await api(`/accounting/receipts/${r.id}/reverse`, {
+                    method: 'POST',
+                    body: { reason: reverseReason.trim() },
+                  });
+                  await qc.invalidateQueries();
+                  setReverseOpen(false);
+                  toast('Receipt reversed and ledger updated', 'success');
+                })
+              }
+            >
+              Confirm reversal
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </>
   );
 }

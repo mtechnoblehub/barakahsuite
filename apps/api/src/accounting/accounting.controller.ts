@@ -466,6 +466,15 @@ export class AccountingController {
   ) {
     return this.sales.applyCredit(actor(), 'receipt', id, b.allocations);
   }
+  @Post('receipts/:id/reverse')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:approve')
+  reverseReceipt(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(cancelSchema)) b: z.infer<typeof cancelSchema>,
+  ) {
+    return this.sales.reverseReceipt(actor(), id, b.reason);
+  }
 
   // ---- credit notes: anyone with create may draft; issuing (which posts) needs approve
   @Post('credit-notes')

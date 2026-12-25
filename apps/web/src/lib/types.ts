@@ -507,6 +507,7 @@ export interface DeliveryStatus {
 export interface ReceiptRow {
   id: string;
   number: string;
+  status?: 'posted' | 'reversed';
   date: string;
   method: string;
   methodName?: string | null;
@@ -521,6 +522,11 @@ export interface Receipt extends Omit<ReceiptRow, 'bank'> {
   bank?: { id: string; name: string } | null;
   reference: string | null;
   allocations: Array<{ invoiceId: string; invoice: string; amount: string }>;
+  reversedAt?: string | null;
+  reversedBy?: string | null;
+  reversalReason?: string | null;
+  reversalEntryId?: string | null;
+  entryId?: string;
 }
 export interface CreditNote {
   id: string;

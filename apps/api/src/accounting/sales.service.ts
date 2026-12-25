@@ -962,7 +962,7 @@ export class SalesService implements OnModuleInit {
   private async receiptIn(tx: Tx, id: string) {
     const r = (
       await tx.query(
-        `SELECT r.*, r.received_date::text AS d, c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, ba.id AS bank_id, ba.name AS bank_name, su.name AS sales_person_name FROM receipts r LEFT JOIN users su ON su.id = r.sales_person_id JOIN contacts c ON c.id=r.contact_id AND c.tenant_id=r.tenant_id LEFT JOIN bank_accounts ba ON ba.tenant_id=r.tenant_id AND r.method <> 'cash' AND ((r.bank_account_id IS NOT NULL AND ba.id = r.bank_account_id) OR (r.bank_account_id IS NULL AND ba.is_default)) WHERE r.id=$1`,
+        `SELECT r.*, r.received_date::text AS d, c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, ba.id AS bank_id, ba.name AS bank_name, su.name AS sales_person_name, ru.name AS reversed_by_name FROM receipts r LEFT JOIN users su ON su.id = r.sales_person_id LEFT JOIN users ru ON ru.id = r.reversed_by JOIN contacts c ON c.id=r.contact_id AND c.tenant_id=r.tenant_id LEFT JOIN bank_accounts ba ON ba.tenant_id=r.tenant_id AND r.method <> 'cash' AND ((r.bank_account_id IS NOT NULL AND ba.id = r.bank_account_id) OR (r.bank_account_id IS NULL AND ba.is_default)) WHERE r.id=$1`,
         [id],
       )
     ).rows[0];
@@ -974,9 +974,15 @@ export class SalesService implements OnModuleInit {
       )
     ).rows;
     const applied = al.reduce((s, x) => s + BigInt(x.amount), 0n);
+    const reversed = r.status === 'reversed';
     return {
       id: r.id,
       number: r.number,
+      status: (r.status as 'posted' | 'reversed') ?? 'posted',
+      reversedAt: r.reversed_at ? new Date(r.reversed_at).toISOString() : null,
+      reversedBy: (r.reversed_by_name as string | null) ?? null,
+      reversalReason: (r.reversal_reason as string | null) ?? null,
+      reversalEntryId: (r.reversal_entry_id as string | null) ?? null,
       contact: {
         id: r.contact_id,
         name: r.contact_name,
@@ -1001,12 +1007,43 @@ export class SalesService implements OnModuleInit {
         invoice: x.number,
         amount: String(x.amount),
       })),
-      unallocated: (BigInt(r.amount) - applied).toString(),
+      unallocated: reversed ? '0' : (BigInt(r.amount) - applied).toString(),
       entryId: r.entry_id,
     };
   }
   getReceipt(tenantId: string, id: string) {
     return this.db.forTenant(tenantId, (tx) => this.receiptIn(tx, id));
+  }
+  async reverseReceipt(a: Actor, id: string, reason: string) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const pre = (await tx.query(`SELECT contact_id FROM receipts WHERE id=$1`, [id])).rows[0];
+      if (!pre) throw fail('RECEIPT_NOT_FOUND', 404, 'Receipt not found');
+      await this.lockContact(tx, pre.contact_id, 'any');
+      const r = (await tx.query(`SELECT * FROM receipts WHERE id=$1 FOR UPDATE`, [id])).rows[0];
+      if (r.status === 'reversed')
+        throw fail('ALREADY_REVERSED', 409, 'This receipt has already been reversed');
+      const rev = await this.posting.reverse(tx, a.tenantId, r.entry_id, {
+        entryDate: this.today(),
+        memo: `Reversal of ${r.number}: ${reason}`,
+        postedBy: a.userId,
+      });
+      await tx.query(`DELETE FROM allocations WHERE source_type='receipt' AND source_id=$1`, [id]);
+      await tx.query(
+        `UPDATE receipts
+            SET status='reversed', reversed_at=$2, reversed_by=$3, reversal_reason=$4, reversal_entry_id=$5
+          WHERE id=$1`,
+        [id, this.clock.now().toISOString(), a.userId, reason, rev.id],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'receipt_reversed',
+        category: 'financial',
+        entityType: 'receipt',
+        entityId: id,
+        summary: `Receipt ${r.number} reversed: ${reason}`,
+      });
+      return this.receiptIn(tx, id);
+    });
   }
   async listReceipts(
     tenantId: string,
@@ -1014,7 +1051,7 @@ export class SalesService implements OnModuleInit {
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const r = await tx.query(
-        `SELECT COUNT(*) OVER()::int AS _total, r.id, r.number, r.received_date::text AS d, r.method, r.method_name, r.amount, r.contact_id, c.name AS contact_name, ba.name AS bank_name,
+        `SELECT COUNT(*) OVER()::int AS _total, r.id, r.number, r.status, r.received_date::text AS d, r.method, r.method_name, r.amount, r.contact_id, c.name AS contact_name, ba.name AS bank_name,
                 r.amount - COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='receipt' AND a.source_id=r.id),0) AS unallocated
            FROM receipts r JOIN contacts c ON c.id=r.contact_id AND c.tenant_id=r.tenant_id LEFT JOIN bank_accounts ba ON ba.tenant_id=r.tenant_id AND r.method <> 'cash' AND ((r.bank_account_id IS NOT NULL AND ba.id = r.bank_account_id) OR (r.bank_account_id IS NULL AND ba.is_default)) WHERE ($1::uuid IS NULL OR r.contact_id=$1) AND ($4::text IS NULL OR r.number ILIKE $4 OR c.name ILIKE $4) ORDER BY r.received_date DESC, r.created_at DESC LIMIT $2 OFFSET $3`,
         [q.contactId ?? null, Math.min(q.limit ?? 50, 200), q.offset ?? 0, likePattern(q.search)],
@@ -1024,12 +1061,13 @@ export class SalesService implements OnModuleInit {
         receipts: r.rows.map((x) => ({
           id: x.id,
           number: x.number,
+          status: (x.status as 'posted' | 'reversed') ?? 'posted',
           date: x.d,
           method: x.method,
           methodName: (x.method_name as string | null) ?? null,
           bank: (x.bank_name as string | null) ?? null,
           amount: String(x.amount),
-          unallocated: String(x.unallocated),
+          unallocated: x.status === 'reversed' ? '0' : String(x.unallocated),
           contact: { id: x.contact_id, name: x.contact_name },
         })),
       };
@@ -1046,12 +1084,14 @@ export class SalesService implements OnModuleInit {
       const src = (
         await tx.query(
           sourceType === 'receipt'
-            ? `SELECT contact_id, amount FROM receipts WHERE id=$1`
-            : `SELECT contact_id, total AS amount FROM credit_notes WHERE id=$1 AND status='issued'`,
+            ? `SELECT contact_id, amount, status FROM receipts WHERE id=$1`
+            : `SELECT contact_id, total AS amount, status FROM credit_notes WHERE id=$1 AND status='issued'`,
           [sourceId],
         )
       ).rows[0];
       if (!src) throw fail('SOURCE_NOT_FOUND', 404, 'Nothing to apply was found');
+      if (sourceType === 'receipt' && src.status === 'reversed')
+        throw fail('RECEIPT_REVERSED', 409, 'A reversed receipt cannot be applied to an invoice');
       await this.lockContact(tx, src.contact_id, 'any');
       const used = BigInt(
         (
@@ -1364,7 +1404,7 @@ export class SalesService implements OnModuleInit {
       const credit = (
         await tx.query(
           `SELECT s.contact_id, c.name, SUM(s.amount - s.applied) AS credit FROM (
-              SELECT r.contact_id, r.amount, COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='receipt' AND a.source_id=r.id AND a.created_at::date <= $1::date),0) AS applied FROM receipts r WHERE r.received_date <= $1::date
+              SELECT r.contact_id, r.amount, COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='receipt' AND a.source_id=r.id AND a.created_at::date <= $1::date),0) AS applied FROM receipts r WHERE r.status = 'posted' AND r.received_date <= $1::date
               UNION ALL
               SELECT n.contact_id, n.total, COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='credit_note' AND a.source_id=n.id AND a.created_at::date <= $1::date),0) FROM credit_notes n WHERE n.status='issued' AND n.issued_at::date <= $1::date
            ) s JOIN contacts c ON c.id = s.contact_id GROUP BY s.contact_id, c.name HAVING SUM(s.amount - s.applied) <> 0`,

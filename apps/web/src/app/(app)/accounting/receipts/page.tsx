@@ -2,7 +2,7 @@
 import { methodName } from '@/components/payment-method-select';
 import { ImportCsv } from '@/components/csv-import';
 import { ExportCsv } from '@/components/list-export';
-import { Alert, buttonClass, EmptyState, Money, PageHead, Skeleton } from '@barakah/ui';
+import { Alert, Badge, buttonClass, EmptyState, Money, PageHead, Skeleton } from '@barakah/ui';
 import Link from 'next/link';
 import { useState } from 'react';
 import { showDate } from '@/lib/invoice-form';
@@ -88,6 +88,12 @@ export default function ReceiptsPage() {
                       <Link className="link" href={`/accounting/receipts/${r.id}`}>
                         {r.number}
                       </Link>
+                      {r.status === 'reversed' && (
+                        <>
+                          {' '}
+                          <Badge tone="danger">Reversed</Badge>
+                        </>
+                      )}
                     </td>
                     <td>
                       <Link className="link" href={`/accounting/customers/${r.contact.id}`}>
