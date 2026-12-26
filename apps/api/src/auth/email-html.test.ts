@@ -45,4 +45,25 @@ describe('renderEmailHtml', () => {
     expect(html).toContain('mailto:hello@barakahsuite.com');
     expect(html).toContain('If you weren’t expecting this email, you can safely ignore it.');
   });
+  it('renders key-value summary cards, dual-tone accent, and tenant attribution for invoice emails', () => {
+    const html = renderEmailHtml(
+      {
+        kind: 'document_share',
+        subject: 'Invoice INV-00188 from A Yawuri Nigeria limited',
+        brand: { name: 'A Yawuri Nigeria limited' },
+        text: [
+          'Hello Yusuf,',
+          'Invoice number: INV-00188\nDue date: 09 Jan 2027\nAmount due: ₦11,000,000.00',
+          'https://app.barakahsuite.com/p/inv/123',
+        ].join('\n\n'),
+      },
+      'https://app.barakahsuite.com',
+    );
+    expect(html).toContain('INVOICE READY');
+    expect(html).toContain('On behalf of A Yawuri Nigeria limited');
+    expect(html).toContain('bs-panel');
+    expect(html).toContain('bs-amount');
+    expect(html).toContain('INV-00188');
+    expect(html).toContain('#d4a024');
+  });
 });
