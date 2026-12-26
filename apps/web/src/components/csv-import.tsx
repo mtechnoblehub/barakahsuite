@@ -94,8 +94,12 @@ const KINDS = {
     title: 'Import expenses',
     noun: ['expense', 'expenses'],
     template: TEMPLATES.expenses,
-    finalise: null,
-    note: 'Put each expense account code (e.g. 6100) or category name from your Chart of Accounts in the Category column — each row routes directly to that category. Expenses come in as drafts ready for approval. Duplicate rows are skipped.',
+    finalise: {
+      label: 'Approve and post them now: they go straight into the books',
+      permission: 'accounting:expense:approve',
+      hint: 'For importing already-approved expenses. Left unticked, they come in as drafts ready for approval.',
+    },
+    note: 'Put each expense account code (e.g. 6100) or category name from your Chart of Accounts in the Category column — each row routes directly to that category. Duplicate rows are skipped.',
   },
   warehouses: {
     endpoint: '/inventory/warehouses/import',

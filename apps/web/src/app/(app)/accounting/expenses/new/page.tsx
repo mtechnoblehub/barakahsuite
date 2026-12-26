@@ -11,7 +11,7 @@ export default function NewExpensePage() {
     <>
       <PageHead
         title="New expense"
-        sub="Say what it cost and what it was for. You then attach the receipt and send it for approval."
+        sub="Say what it cost and what it was for. You can optionally attach a receipt before sending it for approval."
       />
       <ExpenseForm />
     </>

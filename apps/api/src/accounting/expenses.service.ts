@@ -9,7 +9,7 @@ import { Clock } from '../common/clock.js';
 import { retryOnKeyRace } from '../common/idempotency.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
-import { WorkflowService } from '../workflow/workflow.service.js';
+import { type WorkflowActor, WorkflowService } from '../workflow/workflow.service.js';
 import {
   bankCodeFor,
   costAccount,
@@ -75,18 +75,6 @@ export class ExpensesService implements OnModuleInit {
     // Approval puts the expense in the books, whoever paid: from cash or bank if the company paid, owed to the employee if they did.
     this.wf.registerApprovedHook('expense', async (tx, d) => {
       await this.postIn(tx, { tenantId: d.tenantId, userId: d.actorId ?? '' }, d.docId);
-    });
-    this.wf.registerGuard('expense', 'submit', async (tx, d) => {
-      const n = await tx.query(
-        `SELECT 1 FROM attachments WHERE entity_type='expense' AND entity_id=$1 LIMIT 1`,
-        [d.docId],
-      );
-      if (!n.rowCount)
-        throw fail(
-          'DOCUMENT_REQUIRED',
-          422,
-          'Attach the receipt or other proof before submitting this expense',
-        );
     });
   }
 
@@ -387,13 +375,195 @@ export class ExpensesService implements OnModuleInit {
     return this.db.forTenant(a.tenantId, (tx) => this.getIn(tx, a, id));
   }
 
+  private static readonly APPROVABLE_STATES = [
+    'draft',
+    'changes_requested',
+    'pending_approval',
+    'under_review',
+  ] as const;
+
+  async postImported(a: { tenantId: string; userId: string }, id: string) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const e = (
+        await tx.query(
+          `SELECT e.id, e.status, e.workflow_id, w.state
+             FROM expense_claims e
+             JOIN workflow_instances w ON w.id = e.workflow_id
+            WHERE e.id = $1 FOR UPDATE OF e`,
+          [id],
+        )
+      ).rows[0];
+      if (!e) throw fail('EXPENSE_NOT_FOUND', 404, 'Expense not found');
+      if (e.status === 'posted' || e.state === 'posted') {
+        return { id, number: null as string | null };
+      }
+      if (e.state === 'draft' || e.state === 'changes_requested') {
+        await this.wf.transitionSystem(
+          tx,
+          a.tenantId,
+          e.workflow_id,
+          'submit',
+          'Imported & posted',
+        );
+      }
+      let approved = await this.wf.transitionSystem(
+        tx,
+        a.tenantId,
+        e.workflow_id,
+        'approve',
+        'Imported & posted',
+      );
+      if (approved.state !== 'approved') {
+        approved = await this.wf.transitionSystem(
+          tx,
+          a.tenantId,
+          e.workflow_id,
+          'approve',
+          'Imported & posted',
+        );
+      }
+      await this.postIn(tx, a, id);
+      const updated = (await tx.query(`SELECT number FROM expense_claims WHERE id = $1`, [id]))
+        .rows[0];
+      return { id, number: (updated?.number as string | null) ?? null };
+    });
+  }
+
+  private async approveOne(wfActor: WorkflowActor, id: string) {
+    return this.db.forTenant(wfActor.tenantId, async (tx) => {
+      const e = (
+        await tx.query(
+          `SELECT e.id, e.status, e.workflow_id, w.state
+             FROM expense_claims e
+             JOIN workflow_instances w ON w.id = e.workflow_id
+            WHERE e.id = $1 FOR UPDATE OF e`,
+          [id],
+        )
+      ).rows[0];
+      if (!e) throw fail('EXPENSE_NOT_FOUND', 404, 'Expense not found');
+      if (e.status !== 'draft' || e.state === 'posted' || e.state === 'approved') {
+        return { skipped: true };
+      }
+      if (e.state === 'rejected' || e.state === 'cancelled') {
+        return { skipped: true };
+      }
+      if (e.state === 'draft' || e.state === 'changes_requested') {
+        await this.wf.transitionSystem(
+          tx,
+          wfActor.tenantId,
+          e.workflow_id,
+          'submit',
+          'Submitted for bulk approval',
+        );
+      }
+      await this.wf.transition(tx, wfActor, e.workflow_id, 'approve', {
+        comment: 'Bulk approved',
+      });
+      return { skipped: false };
+    });
+  }
+
+  async bulkApprove(
+    wfActor: WorkflowActor,
+    opts: {
+      ids?: string[];
+      allPending?: boolean;
+      state?: string;
+      excludeIds?: string[];
+      limit?: number;
+    },
+  ) {
+    const batchSize = Math.min(opts.limit ?? 100, 200);
+    const exclude = opts.excludeIds ?? [];
+    let targetIds: string[] = [];
+
+    if (opts.ids && opts.ids.length > 0) {
+      targetIds = Array.from(new Set(opts.ids)).slice(0, 200);
+    } else if (opts.allPending) {
+      const states =
+        opts.state && (ExpensesService.APPROVABLE_STATES as readonly string[]).includes(opts.state)
+          ? [opts.state]
+          : [...ExpensesService.APPROVABLE_STATES];
+      targetIds = await this.db.forTenant(wfActor.tenantId, async (tx) => {
+        const r = await tx.query(
+          `SELECT e.id
+             FROM expense_claims e
+             JOIN workflow_instances w ON w.id = e.workflow_id
+            WHERE e.status = 'draft'
+              AND w.state = ANY($1::text[])
+              AND (cardinality($2::uuid[]) = 0 OR NOT (e.id = ANY($2::uuid[])))
+            ORDER BY e.created_at ASC, e.id
+            LIMIT $3`,
+          [states, exclude, batchSize],
+        );
+        return r.rows.map((x) => x.id as string);
+      });
+    }
+
+    let approved = 0;
+    let skipped = 0;
+    const failedIds: string[] = [];
+    const errors: Array<{ id: string; error: string }> = [];
+
+    for (const id of targetIds) {
+      try {
+        const res = await this.approveOne(wfActor, id);
+        if (res.skipped) skipped++;
+        else approved++;
+      } catch (err) {
+        failedIds.push(id);
+        if (errors.length < 20) {
+          errors.push({ id, error: (err as Error).message });
+        }
+      }
+    }
+
+    let remaining = 0;
+    if (opts.allPending) {
+      const states =
+        opts.state && (ExpensesService.APPROVABLE_STATES as readonly string[]).includes(opts.state)
+          ? [opts.state]
+          : [...ExpensesService.APPROVABLE_STATES];
+      const allExcluded = [...exclude, ...failedIds];
+      remaining = await this.db.forTenant(wfActor.tenantId, async (tx) => {
+        const r = await tx.query(
+          `SELECT COUNT(*)::int AS c
+             FROM expense_claims e
+             JOIN workflow_instances w ON w.id = e.workflow_id
+            WHERE e.status = 'draft'
+              AND w.state = ANY($1::text[])
+              AND (cardinality($2::uuid[]) = 0 OR NOT (e.id = ANY($2::uuid[])))`,
+          [states, allExcluded],
+        );
+        return Number(r.rows[0]?.c ?? 0);
+      });
+    }
+
+    return {
+      approved,
+      skipped,
+      failed: failedIds.length,
+      failedIds,
+      errors,
+      remaining,
+    };
+  }
+
   async list(a: ExpenseActor, q: { state?: string; limit?: number; offset?: number }) {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const r = await tx.query(
-        `${SELECT.replace(/^SELECT\s+/i, 'SELECT COUNT(*) OVER()::int AS _total, ')} WHERE ($1::boolean OR e.claimant_id = $2) AND ($3::text IS NULL OR w.state = $3) ORDER BY e.created_at DESC, e.id LIMIT $4 OFFSET $5`,
+        `${SELECT.replace(
+          /^SELECT\s+/i,
+          `SELECT COUNT(*) OVER()::int AS _total,
+            COUNT(*) FILTER (WHERE e.status = 'draft' AND w.state IN ('draft','changes_requested','pending_approval','under_review')) OVER()::int AS _approvable, `,
+        )} WHERE ($1::boolean OR e.claimant_id = $2) AND ($3::text IS NULL OR w.state = $3) ORDER BY e.created_at DESC, e.id LIMIT $4 OFFSET $5`,
         [a.seeAll, a.userId, q.state ?? null, Math.min(q.limit ?? 50, 200), q.offset ?? 0],
       );
-      return { total: Number(r.rows[0]?._total ?? 0), expenses: r.rows.map(view) };
+      return {
+        total: Number(r.rows[0]?._total ?? 0),
+        approvableCount: Number(r.rows[0]?._approvable ?? 0),
+        expenses: r.rows.map(view),
+      };
     });
   }
 }

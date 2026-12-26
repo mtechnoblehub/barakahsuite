@@ -247,13 +247,11 @@ describe('expense approval', () => {
     );
   });
 
-  it('company-paid: receipt required, approved by someone else, posted on approval', async () => {
+  it('company-paid: receipt optional, approved by someone else, posted on approval', async () => {
     const c = await company();
     const sales = await person(c, 'sales');
     const e = await claim(sales);
     expect(e).toMatchObject({ state: 'draft', number: null });
-    expect((await act(sales, e.workflowId, 'submit')).body.code).toBe('DOCUMENT_REQUIRED');
-    await attach(sales, 'expense', e.id).expect(201);
     await act(sales, e.workflowId, 'submit').expect(200);
 
     // the claimant cannot approve; a sales colleague without the permission cannot either

@@ -920,7 +920,7 @@ export class ImportsService {
 
   // -------------------------------------------------------------------------------------------- expenses
 
-  async expenses(a: Actor, csv: string, commit: boolean): Promise<ImportResult> {
+  async expenses(a: Actor, csv: string, commit: boolean, post = false): Promise<ImportResult> {
     let t;
     try {
       t = readTable(
@@ -1124,7 +1124,15 @@ export class ImportsService {
       for (const item of ready) {
         try {
           const made = await this.expensesSvc.create(expActor, item.input, item.idemKey);
-          out.results.push({ ref: item.ref, id: made.id, number: made.number ?? null });
+          let number: string | null = made.number ?? null;
+          if (post) {
+            const posted = await this.expensesSvc.postImported(
+              { tenantId: a.tenantId, userId: a.userId },
+              made.id,
+            );
+            number = posted.number ?? number;
+          }
+          out.results.push({ ref: item.ref, id: made.id, number });
         } catch (e) {
           out.results.push({ ref: item.ref, error: (e as Error).message });
         }

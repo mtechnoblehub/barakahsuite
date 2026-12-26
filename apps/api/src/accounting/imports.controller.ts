@@ -88,6 +88,7 @@ export class ImportsController {
   @RequirePermission('accounting:expense:create')
   @RateLimit(LIMIT)
   expenses(@Body(new ZodValidationPipe(body)) b: Body) {
-    return this.imports.expenses(actor(), b.csv, b.commit);
+    if (b.finalise) need('accounting:expense:approve', 'approve and post them straight away');
+    return this.imports.expenses(actor(), b.csv, b.commit, Boolean(b.finalise));
   }
 }

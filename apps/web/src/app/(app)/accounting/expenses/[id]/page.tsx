@@ -195,7 +195,7 @@ export default function ExpensePage({ params }: { params: Promise<{ id: string }
           <Attachments
             type="expense"
             id={e.id}
-            title="Receipt and documents"
+            title="Receipt and documents (optional)"
             canAdd={mine && withAuthor}
           />
           <ApprovalTrail workflowId={e.workflowId} />
