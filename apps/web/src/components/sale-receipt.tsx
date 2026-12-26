@@ -1,8 +1,10 @@
 'use client';
 import { formatNaira } from '@barakah/ui';
+import { apiFile } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import type { QuickSaleResult } from '@/lib/types';
+import { useBlobUrl } from '@/lib/use-blob-url';
 
 const qty = (milli: string) => {
   const v = BigInt(milli);
@@ -17,7 +19,16 @@ export function SaleReceipt({
   sale: QuickSaleResult;
   methodLabel: Record<string, string>;
 }) {
-  const { state } = useSession();
+  const { state, can } = useSession();
+  const profile = useApi<{ hasLogo: boolean }>('/org/profile', undefined, {
+    enabled: can('org:settings:read'),
+    staleTime: 5 * 60_000,
+  });
+  const hasLogo = Boolean(profile.data?.hasLogo);
+  const logoUrl = useBlobUrl(
+    hasLogo ? async () => (await apiFile('/org/logo')).blob : null,
+    hasLogo,
+  );
   const brandQ = useApi<{ showBranding: boolean }>('/org/document-branding', undefined, {
     enabled: state.status === 'ready',
   });
@@ -32,6 +43,7 @@ export function SaleReceipt({
   return (
     <section className="sale-receipt" aria-label="Receipt to print">
       <header>
+        {logoUrl && <img className="sale-receipt-logo" src={logoUrl} alt={company} />}
         <strong className="sale-receipt-company">{company}</strong>
         <div>Receipt {sale.receipt.number}</div>
         <div>{when}</div>

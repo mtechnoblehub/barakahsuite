@@ -116,6 +116,13 @@
     text-align: center;
     margin-block: 6px;
   }
+  .sale-receipt-logo {
+    display: block;
+    margin: 0 auto 6px;
+    max-block-size: 40px;
+    max-inline-size: 120px;
+    object-fit: contain;
+  }
   .sale-receipt-company {
     font-size: 14px;
   }
@@ -149,6 +156,10 @@
     inline-size: 58mm;
     font-size: 10px;
   }
+  body.printing-receipt .sale-receipt.sale-receipt-58 .sale-receipt-logo {
+    max-block-size: 32px;
+    max-inline-size: 96px;
+  }
   body.printing-receipt .sale-receipt.sale-receipt-a4 {
     inline-size: 100%;
     max-inline-size: 170mm;
@@ -156,6 +167,11 @@
     transform: translateX(-50%);
     font-size: 13px;
     padding-block-start: 10mm;
+  }
+  body.printing-receipt .sale-receipt.sale-receipt-a4 .sale-receipt-logo {
+    max-block-size: 64px;
+    max-inline-size: 180px;
+    margin-block-end: 10px;
   }
   body.printing-receipt .sale-receipt.sale-receipt-a4 .sale-receipt-company {
     font-size: 20px;

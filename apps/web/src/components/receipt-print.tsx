@@ -3,10 +3,12 @@ import { Button, formatNaira, Modal } from '@barakah/ui';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { methodName } from '@/components/payment-method-select';
+import { apiFile } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import type { Invoice, Receipt } from '@/lib/types';
+import { useBlobUrl } from '@/lib/use-blob-url';
 
 /** The paper a receipt is printed on: a till roll (80 or 58 mm wide) or a full page. */
 export type PrintSize = '80' | '58' | 'a4';
@@ -36,6 +38,7 @@ const qty = (milli: string) => {
  * is remembered on this device. When the receipt paid one invoice (a quick sale does), its items are printed too.
  */
 export function ReceiptPrintButton({ receipt }: { receipt: Receipt }) {
+  const { can } = useSession();
   const [choosing, setChoosing] = useState(false);
   const [size, setSize] = useState<PrintSize | null>(null);
   const [last, setLast] = useState<PrintSize>('80');
@@ -43,6 +46,15 @@ export function ReceiptPrintButton({ receipt }: { receipt: Receipt }) {
     const saved = localStorage.getItem(LAST);
     if (saved === '80' || saved === '58' || saved === 'a4') setLast(saved);
   }, []);
+  const profile = useApi<{ hasLogo: boolean }>('/org/profile', undefined, {
+    enabled: can('org:settings:read'),
+    staleTime: 5 * 60_000,
+  });
+  const hasLogo = Boolean(profile.data?.hasLogo);
+  const logoUrl = useBlobUrl(
+    hasLogo ? async () => (await apiFile('/org/logo')).blob : null,
+    hasLogo,
+  );
   const single = receipt.allocations.length === 1 ? receipt.allocations[0]!.invoiceId : null;
   // fetched ahead, so the items are there by the time the print dialog opens
   const inv = useApi<Invoice>(`/accounting/invoices/${single}`, undefined, { enabled: !!single });
@@ -100,7 +112,12 @@ export function ReceiptPrintButton({ receipt }: { receipt: Receipt }) {
       {/* straight under <body>: the page header it is opened from is not printed at all */}
       {size &&
         createPortal(
-          <ReceiptSlip receipt={receipt} invoice={inv.data ?? null} size={size} />,
+          <ReceiptSlip
+            receipt={receipt}
+            invoice={inv.data ?? null}
+            size={size}
+            logoUrl={logoUrl}
+          />,
           document.body,
         )}
     </>
@@ -111,10 +128,12 @@ function ReceiptSlip({
   receipt: r,
   invoice,
   size,
+  logoUrl,
 }: {
   receipt: Receipt;
   invoice: Invoice | null;
   size: PrintSize;
+  logoUrl: string | null;
 }) {
   const { state } = useSession();
   const brandQ = useApi<{ showBranding: boolean }>('/org/document-branding', undefined, {
@@ -127,6 +146,7 @@ function ReceiptSlip({
       aria-label="Receipt to print"
     >
       <header>
+        {logoUrl && <img className="sale-receipt-logo" src={logoUrl} alt={company} />}
         <strong className="sale-receipt-company">{company}</strong>
         <div>Receipt {r.number}</div>
         <div>{showDate(r.date)}</div>
