@@ -44,6 +44,10 @@ const base = z.object({
 
   CRON_SECRET: z.string().min(32).optional(),
 
+  // Where the web apps leave their production source maps (never served to visitors): browser errors are reported
+  // with the real file and line instead of the compressed code's. Unset, they are reported as they arrive.
+  SOURCE_MAPS_DIR: z.string().min(1).optional(),
+
   // Browser push for the engagement nudges (web-push VAPID keys: npx web-push generate-vapid-keys). Without them the
   // nudges still reach the in-app bell; only the phone and desktop notifications are off.
   VAPID_PUBLIC_KEY: z.string().min(40).optional(),

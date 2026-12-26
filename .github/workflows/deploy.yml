@@ -95,3 +95,18 @@ jobs:
           # a 12-hour sign-in to the image store, handed to the server for this release only
           aws ecr get-login-password | ssh "$server" "docker login --username AWS --password-stdin $REGISTRY >/dev/null"
           ssh "$server" "/opt/barakah/scripts/deploy.sh $SHA"
+      # The release as a customer meets it: signs in as the demo account, loads the main screens' data, records a ₦1
+      # quick sale and undoes it. A failure raises the usual error alert and marks this run failed. Skipped until the
+      # secrets CHECK_EMAIL and CHECK_PASSWORD (and CHECK_TOTP_SECRET, once the demo uses two-step sign-in) are set.
+      - name: Check the live release
+        env:
+          CHECK_API_URL: https://api.${{ env.DOMAIN }}
+          CHECK_EMAIL: ${{ secrets.CHECK_EMAIL }}
+          CHECK_PASSWORD: ${{ secrets.CHECK_PASSWORD }}
+          CHECK_TOTP_SECRET: ${{ secrets.CHECK_TOTP_SECRET }}
+        run: |
+          if [ -z "$CHECK_EMAIL" ] || [ -z "$CHECK_PASSWORD" ]; then
+            echo "::notice::The live check is off: set the CHECK_EMAIL and CHECK_PASSWORD secrets (the demo account) to turn it on."
+            exit 0
+          fi
+          node infra/server/scripts/production-check.mjs --save

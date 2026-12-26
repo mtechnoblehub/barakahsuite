@@ -10,6 +10,14 @@ const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   output: 'standalone',
+  // Source maps for the browser code, so production errors can be read as real files and lines. "hidden": the code
+  // does not point to them, and the image build moves them out of what is served (infra/docker/*.Dockerfile); only
+  // the API reads them, to turn a reported stack trace back into source (apps/api/src/monitoring/source-maps.ts).
+  productionBrowserSourceMaps: true,
+  webpack(config, { dev, isServer }) {
+    if (!dev && !isServer) config.devtool = 'hidden-source-map';
+    return config;
+  },
   outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url)),
   transpilePackages: ['@barakah/ui'],
   typedRoutes: false,

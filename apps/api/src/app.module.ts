@@ -1,5 +1,5 @@
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ReportsModule } from './reports/reports.module.js';
 import { AccountingModule } from './accounting/accounting.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
@@ -27,6 +27,7 @@ import { RequestContextMiddleware } from './common/request-context.middleware.js
 import { IpRateLimitGuard, PrincipalRateLimitGuard } from './security/rate-limit.guards.js';
 import { RateLimiter } from './security/rate-limiter.js';
 import { RequireJsonMiddleware } from './security/http.js';
+import { EmptyReplyInterceptor } from './common/empty-reply.interceptor.js';
 import { ProblemFilter } from './common/problem.js';
 import { ConfigModule } from './config/config.module.js';
 import { LedgerModule } from './core/ledger/ledger.module.js';
@@ -91,6 +92,8 @@ import { ProfessionalServicesModule } from './professional-services/professional
   controllers: [HealthController],
   providers: [
     { provide: APP_FILTER, useClass: ProblemFilter },
+    // nothing to say is a 204, never an empty 200 or 201 (src/common/empty-reply.interceptor.ts)
+    { provide: APP_INTERCEPTOR, useClass: EmptyReplyInterceptor },
     RateLimiter,
     { provide: APP_GUARD, useClass: IpRateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },

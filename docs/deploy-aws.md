@@ -169,6 +169,16 @@ free -h && docker stats --no-stream   # memory, overall and per service
   with no network, checks it, and throws it away; the live database is never touched. Cron runs it on the 1st of each
   month (`backups/restore-drill.log`; its last line says PASSED or why it FAILED). On a server set up before this drill
   existed, add it once: `echo "0 4 1 * * ubuntu /opt/barakah/scripts/restore-drill.sh >> /opt/barakah/backups/restore-drill.log 2>&1" | sudo tee /etc/cron.d/barakah-restore-drill`
+- **Live checks (as the demo account):** `scripts/production-check.mjs` signs in as the demo account, loads what the
+  main screens load and, with `--save`, records a ₦1 sale named "Automatic check: please ignore" and undoes it. Any
+  failure raises the usual "[Barakah production] A new error" e-mail. It runs read-only every hour from cron
+  (`backups/production-check.log`) and with `--save` after every deploy. To turn it on:
+  1. GitHub secrets `CHECK_EMAIL` and `CHECK_PASSWORD` (the demo account), plus `CHECK_TOTP_SECRET` once the demo uses
+     two-step sign-in (the base32 secret shown when it is set up).
+  2. On the server, `/opt/barakah/check.env` (chmod 600) with `CHECK_API_URL=https://api.<domain>` and the same three
+     values. On a server set up before these checks existed, add the cron line once:
+     `echo "17 * * * * ubuntu /opt/barakah/scripts/production-check.sh >> /opt/barakah/backups/production-check.log 2>&1" | sudo tee /etc/cron.d/barakah-production-check`
+  Changing the demo account's password means changing it in both places.
 - **Restore a backup:** copy it into `backups/` (from S3 if needed), then run `./scripts/restore.sh backups/<file>.dump`.
 - **Losing the server:** create a new one (steps 2 and 4, or from a snapshot), move the static IP to it, put back `.env`
   and `api.env`, run the Deploy workflow, then restore the newest backup from S3.

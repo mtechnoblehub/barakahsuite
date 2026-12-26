@@ -14,6 +14,10 @@ ARG NEXT_PUBLIC_SITE_URL
 ARG NEXT_PUBLIC_LOCALE_COOKIE_DOMAIN=
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_PUBLIC_APP_URL=$NEXT_PUBLIC_APP_URL NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_LOCALE_COOKIE_DOMAIN=$NEXT_PUBLIC_LOCALE_COOKIE_DOMAIN NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter @barakah/contracts build && pnpm --filter @barakah/web build
+# The source maps leave what is served: the API reads them (from the shared /sourcemaps volume) to turn a browser
+# error's stack trace back into real files and lines. Nobody can download them from the site.
+RUN mkdir -p /maps && cd apps/web/.next && find static -name '*.map' | while read -r f; do \
+      mkdir -p "/maps/$(dirname "$f")" && mv "$f" "/maps/$f"; done
 
 FROM node:24-slim
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3001 HOSTNAME=0.0.0.0
@@ -22,6 +26,9 @@ COPY --from=build /repo/apps/web/.next/standalone ./
 COPY --from=build /repo/apps/web/.next/static ./apps/web/.next/static
 # Next's standalone output leaves public/ behind: the theme script, service worker, offline page, manifest and icons live there.
 COPY --from=build /repo/apps/web/public ./apps/web/public
+COPY --from=build /maps /app/sourcemaps
+RUN mkdir -p /sourcemaps && chown node:node /sourcemaps
 USER node
 EXPOSE 3001
-CMD ["node", "apps/web/server.js"]
+# this release's maps replace the last one's in the shared volume, then the app starts
+CMD ["sh", "-c", "rm -rf /sourcemaps/web && mkdir -p /sourcemaps/web && cp -r /app/sourcemaps/. /sourcemaps/web/ ; exec node apps/web/server.js"]

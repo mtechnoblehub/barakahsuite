@@ -113,6 +113,10 @@ services:
       SITE_BASE_URL: https://${DOMAIN}
       ADMIN_BASE_URL: https://admin.${DOMAIN}
       PARTNER_BASE_URL: https://partners.${DOMAIN}
+      # the web apps' source maps, so browser errors are recorded with the real file and line
+      SOURCE_MAPS_DIR: /sourcemaps
+    volumes:
+      - sourcemaps:/sourcemaps:ro
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -135,6 +139,7 @@ services:
     <<: *app
     image: ${IMAGE_PREFIX:?}/web:${TAG:?}
     environment: { NODE_OPTIONS: --max-old-space-size=256 }
+    volumes: ['sourcemaps:/sourcemaps'] # it leaves its source maps here for the API; never served
     mem_limit: 384m
   site:
     <<: *app
@@ -145,6 +150,7 @@ services:
     <<: *app
     image: ${IMAGE_PREFIX:?}/admin:${TAG:?}
     environment: { NODE_OPTIONS: --max-old-space-size=192 }
+    volumes: ['sourcemaps:/sourcemaps']
     mem_limit: 320m
   partners:
     <<: *app
@@ -158,3 +164,4 @@ volumes:
   clamav-db:
   caddy-data:
   caddy-config:
+  sourcemaps:

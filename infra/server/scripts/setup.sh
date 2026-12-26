@@ -42,5 +42,10 @@ cat > /etc/cron.d/barakah-restore-drill <<EOF
 0 4 1 * * $USER_NAME $DIR/scripts/restore-drill.sh >> $DIR/backups/restore-drill.log 2>&1
 EOF
 
+echo "7. An hourly read-only check of the live platform, signed in as the demo account (needs $DIR/check.env)"
+cat > /etc/cron.d/barakah-production-check <<EOF
+17 * * * * $USER_NAME $DIR/scripts/production-check.sh >> $DIR/backups/production-check.log 2>&1
+EOF
+
 echo
 echo "Done. Sign out and back in (so the docker group applies), then put .env and api.env in $DIR (docs/deploy-aws.md, step 5)."
