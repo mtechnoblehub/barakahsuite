@@ -15,6 +15,7 @@ import {
   TextField,
   useToast,
 } from '@barakah/ui';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { act, ApiError, get, qs } from '@/lib/api';
@@ -28,6 +29,7 @@ import {
 
 interface AdminFundingAppRow {
   id: string;
+  tenantId: string;
   reference: string | null;
   companyName: string | null;
   submittingUserName: string | null;
@@ -44,6 +46,7 @@ interface AdminFundingAppRow {
 
 interface SupplierReqRow {
   id: string;
+  tenant_id?: string;
   company_name: string;
   supplier_name: string;
   contact_person: string | null;
@@ -295,7 +298,13 @@ export function FundingApplicationsWorkbench() {
                         </td>
                         <td>
                           <div>
-                            <strong>{a.companyName || '—'}</strong>
+                            {a.tenantId ? (
+                              <Link className="link" href={`/companies/${a.tenantId}`}>
+                                <strong>{a.companyName || '—'}</strong>
+                              </Link>
+                            ) : (
+                              <strong>{a.companyName || '—'}</strong>
+                            )}
                           </div>
                           <div className="small muted">
                             {a.submittingUserName || a.submittingUserEmail || '—'}
@@ -333,6 +342,15 @@ export function FundingApplicationsWorkbench() {
                                 icon: 'eye',
                                 onSelect: () => router.push(`/funding/${a.id}`),
                               },
+                              ...(a.tenantId
+                                ? [
+                                    {
+                                      label: 'View company',
+                                      icon: 'building' as const,
+                                      onSelect: () => router.push(`/companies/${a.tenantId}`),
+                                    },
+                                  ]
+                                : []),
                             ]}
                           />
                         </td>
@@ -383,7 +401,15 @@ export function FundingApplicationsWorkbench() {
                         <strong>{r.supplier_name}</strong>
                         {r.notes && <div className="small muted">{r.notes}</div>}
                       </td>
-                      <td>{r.company_name}</td>
+                      <td>
+                        {r.tenant_id ? (
+                          <Link className="link" href={`/companies/${r.tenant_id}`}>
+                            {r.company_name}
+                          </Link>
+                        ) : (
+                          r.company_name
+                        )}
+                      </td>
                       <td>
                         {r.category}
                         {r.location ? ` · ${r.location}` : ''}

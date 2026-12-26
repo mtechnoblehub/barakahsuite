@@ -14,9 +14,7 @@ import {
   useToast,
 } from '@barakah/ui';
 import {
-  FUNDING_CATEGORIES,
   FUNDING_DISCRETION_NOTICE,
-  FUNDING_PRODUCTS,
   type FundingApplicationStatus,
   type FundingProductKey,
 } from '@barakah/contracts';
@@ -56,19 +54,14 @@ export function FundingCatalogueModal({ open, onClose }: { open: boolean; onClos
   const toast = useToast();
   const qc = useQueryClient();
   const router = useRouter();
-  const [expandedCat, setExpandedCat] = useState<string>('asset_trade');
-  const [selectedProduct, setSelectedProduct] = useState<FundingProductKey | null>('murabaha');
   const [starting, setStarting] = useState(false);
 
-  const pickedMeta = FUNDING_PRODUCTS.find((p) => p.key === selectedProduct) ?? null;
-
   const startApplication = async () => {
-    if (!selectedProduct) return;
     setStarting(true);
     try {
       const res = await api<{ application: { id: string } }>('/funding/applications', {
         method: 'POST',
-        body: { productKey: selectedProduct },
+        body: { productKey: 'murabaha' as FundingProductKey },
       });
       await invalidateApi(qc, '/funding/applications');
       onClose();
@@ -81,92 +74,21 @@ export function FundingCatalogueModal({ open, onClose }: { open: boolean; onClos
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Halal Finance Catalogue">
+    <Modal open={open} onClose={onClose} title="Apply for Financing">
       <div style={{ display: 'grid', gap: 16 }}>
         <Alert tone="info">{FUNDING_DISCRETION_NOTICE}</Alert>
-
-        {FUNDING_CATEGORIES.map((cat) => {
-          const catProducts = FUNDING_PRODUCTS.filter((p) => p.categoryKey === cat.key);
-          const isOpen = expandedCat === cat.key;
-          return (
-            <div
-              key={cat.key}
-              style={{ border: '1px solid var(--line)', borderRadius: 8, overflow: 'hidden' }}
-            >
-              <button
-                type="button"
-                onClick={() => setExpandedCat(isOpen ? '' : cat.key)}
-                style={{
-                  width: '100%',
-                  padding: '12px 14px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  background: 'var(--bg-muted)',
-                  border: 0,
-                  cursor: 'pointer',
-                  textAlign: 'start',
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600 }}>{cat.name}</div>
-                  <div className="small muted">{cat.description}</div>
-                </div>
-                <Icon name={isOpen ? 'chevron-up' : 'chevron-down'} size="sm" />
-              </button>
-              {isOpen && (
-                <div style={{ padding: 12, display: 'grid', gap: 8 }}>
-                  {catProducts.map((prod) => {
-                    const active = selectedProduct === prod.key;
-                    return (
-                      <button
-                        key={prod.key}
-                        type="button"
-                        onClick={() => setSelectedProduct(prod.key)}
-                        style={{
-                          padding: '10px 12px',
-                          borderRadius: 6,
-                          border: active ? '2px solid var(--primary)' : '1px solid var(--line)',
-                          background: 'transparent',
-                          textAlign: 'start',
-                          cursor: 'pointer',
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                        }}
-                      >
-                        <span style={{ fontWeight: active ? 700 : 500 }}>{prod.name}</span>
-                        {active && <Badge tone="success">Selected</Badge>}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })}
-
-        {pickedMeta && (
-          <Card>
-            <div style={{ display: 'grid', gap: 8 }}>
-              <div
-                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-              >
-                <h3>{pickedMeta.name}</h3>
-                {pickedMeta.supplierBased && <Badge tone="info">Verified Supplier</Badge>}
-              </div>
-              <p className="small muted">{pickedMeta.shortDescription}</p>
-              <div className="actions" style={{ justifyContent: 'flex-end', marginBlockStart: 6 }}>
-                <Button type="button" variant="secondary" onClick={onClose}>
-                  Close
-                </Button>
-                <Button type="button" loading={starting} onClick={startApplication}>
-                  Start Application
-                </Button>
-              </div>
-            </div>
-          </Card>
-        )}
+        <p className="small muted" style={{ margin: 0 }}>
+          Complete the financing application form and our team will review your submission and
+          recommend the most suitable Shari’ah-compliant financing option for your business.
+        </p>
+        <div className="actions" style={{ justifyContent: 'flex-end', marginBlockStart: 4 }}>
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+          <Button type="button" loading={starting} onClick={startApplication}>
+            Start Application
+          </Button>
+        </div>
       </div>
     </Modal>
   );
@@ -203,7 +125,7 @@ export function MyFundingApplicationsCard({
       ) : appsQ.data.applications.length === 0 ? (
         <EmptyState icon="hand-coins" title="No financing applications yet">
           {canApply
-            ? 'Click Apply for Funding to browse available Shari’ah-compliant products.'
+            ? 'Click Apply for Funding to start a financing application.'
             : 'Meet the funding eligibility requirements (see your Amanah Index) to apply.'}
         </EmptyState>
       ) : (

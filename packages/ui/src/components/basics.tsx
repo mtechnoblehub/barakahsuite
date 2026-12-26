@@ -37,7 +37,7 @@ export function PageHead({
   actions,
 }: {
   title: string;
-  sub?: string;
+  sub?: ReactNode;
   actions?: ReactNode;
 }) {
   return (

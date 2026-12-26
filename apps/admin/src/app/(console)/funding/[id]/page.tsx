@@ -24,6 +24,7 @@ import { act, ApiError, download, get } from '@/lib/api';
 interface AdminAppDetail {
   application: {
     id: string;
+    tenantId: string;
     reference: string | null;
     companyName: string | null;
     productKey: FundingProductKey;
@@ -184,7 +185,18 @@ export default function AdminFundingDetailPage() {
 
       <PageHead
         title={`${app.reference ?? 'Draft'} · ${app.productName}`}
-        sub={`${app.companyName ?? profile.businessName ?? 'Business'} · Submitted by ${app.submittingUserName ?? profile.applicantName ?? '—'}`}
+        sub={
+          <>
+            {app.tenantId ? (
+              <Link className="link" href={`/companies/${app.tenantId}`}>
+                {app.companyName ?? profile.businessName ?? 'Business'}
+              </Link>
+            ) : (
+              (app.companyName ?? profile.businessName ?? 'Business')
+            )}
+            {` · Submitted by ${app.submittingUserName ?? profile.applicantName ?? '—'}`}
+          </>
+        }
         actions={
           <div className="actions">
             <Badge tone={STATUS_TONE[app.status]}>{app.status.replace(/_/g, ' ')}</Badge>
@@ -245,7 +257,15 @@ export default function AdminFundingDetailPage() {
           </div>
           <dl className="kv compact">
             <dt>Business</dt>
-            <dd>{app.companyName || profile.businessName || '—'}</dd>
+            <dd>
+              {app.tenantId ? (
+                <Link className="link" href={`/companies/${app.tenantId}`}>
+                  {app.companyName || profile.businessName || '—'}
+                </Link>
+              ) : (
+                app.companyName || profile.businessName || '—'
+              )}
+            </dd>
             <dt>Category</dt>
             <dd>{profile.businessCategory || '—'}</dd>
             <dt>State / Address</dt>
