@@ -47,6 +47,22 @@ describe('api', () => {
     expect(init.credentials).toBe('include');
   });
 
+  it('reads a successful reply with an empty body as nothing, not as an error', async () => {
+    setAccessToken('tok');
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 200 }));
+    await expect(
+      api('/inventory/stock-entries', { method: 'POST', body: {} }),
+    ).resolves.toBeUndefined();
+    fetchMock.mockResolvedValueOnce(new Response('', { status: 201 }));
+    await expect(api('/inventory/items', { method: 'POST', body: {} })).resolves.toBeUndefined();
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await expect(api('/org/profile', { method: 'PATCH', body: {} })).resolves.toBeUndefined();
+    fetchMock.mockResolvedValueOnce(json({ id: 'x' }, 201));
+    await expect(api('/inventory/items', { method: 'POST', body: {} })).resolves.toEqual({
+      id: 'x',
+    });
+  });
+
   it('puts query values in the address and leaves empty ones out', async () => {
     fetchMock.mockResolvedValue(json({}));
     await api('/accounting/invoices', {

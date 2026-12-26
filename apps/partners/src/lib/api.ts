@@ -150,6 +150,16 @@ async function safeFetch(url: string, init?: RequestInit, retryable = false): Pr
   throw new ApiError(0, 'NETWORK_ERROR', say('NETWORK_ERROR', NETWORK_MSG));
 }
 
+/**
+ * A successful reply's data: nothing for a 204 or an empty body. Reading an empty body as JSON throws "Unexpected
+ * end of JSON input", which turned a saved action into "Something went wrong".
+ */
+async function bodyOf<T>(res: Response): Promise<T> {
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
 export async function postPublic<T>(path: string, body: unknown, withCookie = true): Promise<T> {
   const res = await safeFetch(`${API_URL}${path}`, {
     method: 'POST',
@@ -158,8 +168,7 @@ export async function postPublic<T>(path: string, body: unknown, withCookie = tr
     body: JSON.stringify(body),
   });
   if (!res.ok) throw await fail(res);
-  if (res.status === 204) return undefined as T; // done, nothing to say (e.g. a password reset)
-  return (await res.json()) as T;
+  return bodyOf<T>(res); // nothing to say for a 204 (e.g. a password reset)
 }
 
 async function authed<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -184,7 +193,7 @@ async function authed<T>(method: string, path: string, body?: unknown): Promise<
     if (renewed) res = await run();
   }
   if (!res.ok) throw await fail(res);
-  return (await res.json()) as T;
+  return bodyOf<T>(res);
 }
 
 /**

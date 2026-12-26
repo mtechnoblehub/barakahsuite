@@ -238,10 +238,19 @@ async function execute(path: string, o: RequestOptions): Promise<Response> {
   return res;
 }
 
+/**
+ * A successful reply's data: nothing for a 204 or an empty body. Reading an empty body as JSON throws "Unexpected
+ * end of JSON input", which turned a saved action into "Something went wrong".
+ */
+async function bodyOf<T>(res: Response): Promise<T> {
+  if (res.status === 204) return undefined as T;
+  const text = await res.text();
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
 export async function api<T = unknown>(path: string, o: RequestOptions = {}): Promise<T> {
   const res = await execute(path, o);
-  if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  return bodyOf<T>(res);
 }
 
 export async function apiFile(
