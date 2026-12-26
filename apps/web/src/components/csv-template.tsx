@@ -75,6 +75,48 @@ export const TEMPLATES = {
       ['Mama Nkechi Provisions', '', '0812 555 0101', '', 'Shop 4, Oja Oba, Ilorin', '', '14'],
     ],
   }),
+  expenses: {
+    fileName: 'expenses-template.csv',
+    columns: [
+      { title: 'Date', required: true, note: '(YYYY-MM-DD)' },
+      {
+        title: 'Category',
+        required: true,
+        note: '(expense account code e.g. 6100, or category name)',
+      },
+      { title: 'Description', required: true },
+      { title: 'Amount', required: true, note: '(in Naira)' },
+      { title: 'Merchant' },
+      { title: 'Paid By', note: '(company or employee; defaults to company)' },
+      { title: 'Method', note: '(cash, bank_transfer, card, pos, cheque, mobile_money)' },
+      { title: 'Bank', note: '(bank account name for non-cash)' },
+      { title: 'Ref', note: '(optional reference to avoid duplicates)' },
+    ],
+    example: [
+      [
+        '2026-10-01',
+        '6100',
+        'Office stationery and printing',
+        '18500',
+        'CSS Bookshop',
+        'company',
+        'cash',
+        '',
+        'EXP-001',
+      ],
+      [
+        '2026-10-03',
+        '6200',
+        'Generator diesel',
+        '45000',
+        'NNPC Station',
+        'company',
+        'bank_transfer',
+        '',
+        'EXP-002',
+      ],
+    ],
+  },
   crmContacts: {
     fileName: 'crm-contacts-template.csv',
     columns: [

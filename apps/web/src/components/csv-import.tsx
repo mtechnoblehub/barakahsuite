@@ -88,6 +88,15 @@ const KINDS = {
     finalise: null,
     note: 'They come in as drafts and go through approval like any payment; nothing reaches the books until someone who may approve payments posts them. Suppliers must already exist. A row naming a bill is applied to it. Payment Refs imported before are skipped.',
   },
+  expenses: {
+    endpoint: '/accounting/imports/expenses',
+    permission: 'accounting:expense:create',
+    title: 'Import expenses',
+    noun: ['expense', 'expenses'],
+    template: TEMPLATES.expenses,
+    finalise: null,
+    note: 'Put each expense account code (e.g. 6100) or category name from your Chart of Accounts in the Category column — each row routes directly to that category. Expenses come in as drafts ready for approval. Duplicate rows are skipped.',
+  },
   warehouses: {
     endpoint: '/inventory/warehouses/import',
     permission: 'inventory:warehouse:create',

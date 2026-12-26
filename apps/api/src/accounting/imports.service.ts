@@ -17,6 +17,7 @@ import {
   type ImportResult,
 } from './imports.logic.js';
 export type { ImportResult } from './imports.logic.js';
+import { ExpensesService } from './expenses.service.js';
 import { ItemsService } from './items.service.js';
 import { JournalsService } from './journals.service.js';
 import { PurchasesService } from './purchases.service.js';
@@ -37,6 +38,7 @@ export class ImportsService {
     @Inject(SalesService) private readonly sales: SalesService,
     @Inject(PurchasesService) private readonly purchases: PurchasesService,
     @Inject(JournalsService) private readonly journalsSvc: JournalsService,
+    @Inject(ExpensesService) private readonly expensesSvc: ExpensesService,
   ) {}
 
   // -------------------------------------------------------------------------------------------- the price list
@@ -909,6 +911,222 @@ export class ImportsService {
           out.results.push({ ref: d.ref, id: made.id, number: made.number ?? null });
         } catch (e) {
           out.results.push({ ref: d.ref, error: (e as Error).message });
+        }
+      }
+      out.committed = true;
+    }
+    return finish(out);
+  }
+
+  // -------------------------------------------------------------------------------------------- expenses
+
+  async expenses(a: Actor, csv: string, commit: boolean): Promise<ImportResult> {
+    let t;
+    try {
+      t = readTable(
+        csv,
+        {
+          date: ['Date', 'Expense Date', 'Expense date'],
+          category: [
+            'Category',
+            'Category Code',
+            'Account',
+            'Account Code',
+            'Expense Category',
+            'Expense Account',
+            'Code',
+          ],
+          description: ['Description', 'Details', 'Narration', 'Memo'],
+          amount: ['Amount', 'Total', 'Amount (NGN)'],
+          merchant: ['Merchant', 'Vendor', 'Payee', 'Supplier'],
+          paidBy: ['Paid By', 'Paid by', 'Payer'],
+          method: ['Method', 'Payment Method', 'Payment method'],
+          bank: ['Bank', 'Bank Account', 'Bank account'],
+          ref: ['Ref', 'Reference', 'Expense Ref', 'Receipt Ref'],
+        },
+        ['date', 'category', 'description', 'amount'],
+      );
+    } catch (e) {
+      throw bad(e);
+    }
+
+    const { byCode, byCatName, banks, existingKeys } = await this.db.forTenant(
+      a.tenantId,
+      async (tx) => {
+        const accts = (
+          await tx.query<{ id: string; code: string; name: string }>(
+            `SELECT id, code, name FROM accounts
+              WHERE type = 'expense' AND is_active
+                AND subtype IS DISTINCT FROM 'header'
+                AND NOT COALESCE((flags->>'header')::boolean, false)`,
+          )
+        ).rows;
+        const byCode = new Map<string, { id: string; code: string; name: string }>();
+        const byCatName = new Map<string, { id: string; code: string; name: string }>();
+        for (const ac of accts) {
+          byCode.set(ac.code.trim().toLowerCase(), ac);
+          byCatName.set(ac.name.trim().toLowerCase(), ac);
+        }
+        const banks = new Map<string, string>(
+          (
+            await tx.query<{ id: string; name: string }>(
+              `SELECT id, lower(btrim(name)) AS name FROM bank_accounts WHERE is_active`,
+            )
+          ).rows.map((b) => [b.name, b.id]),
+        );
+        const existingKeys = new Set<string>(
+          (
+            await tx.query<{ idempotency_key: string }>(
+              `SELECT idempotency_key FROM expense_claims WHERE idempotency_key LIKE 'import-exp:%'`,
+            )
+          ).rows.map((x) => x.idempotency_key),
+        );
+        return { byCode, byCatName, banks, existingKeys };
+      },
+    );
+
+    const METHODS = new Set(['cash', 'bank_transfer', 'cheque', 'card', 'pos', 'mobile_money']);
+    const out = empty();
+    out.ignoredColumns = t.ignored;
+    const seen = new Set<string>();
+    const ready: Array<{
+      ref: string;
+      idemKey: string;
+      input: Parameters<ExpensesService['create']>[1];
+    }> = [];
+
+    for (const r of t.rows) {
+      const problems: string[] = [];
+      const d = day(r.get('date'), 'Date');
+      if (d.error) problems.push(d.error);
+      else if (!d.date) problems.push('Date is required');
+
+      const catRaw = r.get('category').trim();
+      const cat = byCode.get(catRaw.toLowerCase()) ?? byCatName.get(catRaw.toLowerCase());
+      if (!catRaw) problems.push('Category (account code or name) is required');
+      else if (!cat)
+        problems.push(
+          `No expense category matches "${catRaw}" — use an expense account code (e.g. 6100) or name from Chart of Accounts`,
+        );
+
+      const desc = r.get('description').trim();
+      if (desc.length < 2 || desc.length > 300)
+        problems.push('Description must be 2 to 300 characters');
+
+      const amt = money(r.get('amount'), 'Amount');
+      if (amt.error) problems.push(amt.error);
+      else if (amt.kobo === null || amt.kobo <= 0n) problems.push('Amount must be greater than 0');
+
+      const paidByRaw = r.get('paidBy').trim().toLowerCase();
+      const paidBy: 'company' | 'employee' =
+        paidByRaw === 'employee' || paidByRaw === 'staff' ? 'employee' : 'company';
+      if (paidByRaw && !['company', 'business', 'employee', 'staff'].includes(paidByRaw))
+        problems.push('Paid By must be company or employee');
+
+      const methodRaw = r.get('method').trim().toLowerCase().replace(/\s+/g, '_');
+      const method = (methodRaw || 'cash') as
+        | 'cash'
+        | 'bank_transfer'
+        | 'cheque'
+        | 'card'
+        | 'pos'
+        | 'mobile_money';
+      if (methodRaw && !METHODS.has(methodRaw))
+        problems.push('Method must be cash, bank_transfer, card, pos, cheque, or mobile_money');
+
+      const bankRaw = r.get('bank').trim();
+      let bankAccountId: string | undefined;
+      if (bankRaw) {
+        if (method === 'cash') {
+          problems.push('Cash expenses cannot specify a bank account');
+        } else {
+          bankAccountId = banks.get(bankRaw.toLowerCase());
+          if (!bankAccountId) problems.push(`No active bank account named "${bankRaw}"`);
+        }
+      }
+
+      const refRaw = r.get('ref').trim();
+      const refLabel = refRaw || `Row ${r.line}`;
+      const label = `${cat ? `${cat.code} ${cat.name}` : catRaw || '(no category)'} · ${desc || '(no description)'}`;
+
+      if (problems.length) {
+        out.rows.push({
+          line: r.line,
+          label,
+          status: 'invalid',
+          reason: problems.join('; '),
+        });
+        out.documents.push({
+          ref: refLabel,
+          label,
+          lines: 1,
+          total: amt.kobo?.toString() ?? '0',
+          status: 'invalid',
+        });
+        continue;
+      }
+
+      const idemKey = refRaw
+        ? `import-exp:${refRaw.toLowerCase()}`
+        : `import-exp:${d.date}|${cat!.id}|${desc.toLowerCase()}|${amt.kobo!.toString()}`;
+
+      if (existingKeys.has(idemKey) || seen.has(idemKey)) {
+        out.rows.push({
+          line: r.line,
+          label,
+          status: 'duplicate',
+          reason: 'Already imported',
+        });
+        out.documents.push({
+          ref: refLabel,
+          label,
+          lines: 1,
+          total: amt.kobo!.toString(),
+          status: 'duplicate',
+        });
+        continue;
+      }
+      seen.add(idemKey);
+      out.rows.push({ line: r.line, label, status: 'ok', reason: null });
+      out.documents.push({
+        ref: refLabel,
+        label,
+        lines: 1,
+        total: amt.kobo!.toString(),
+        status: 'ok',
+      });
+      ready.push({
+        ref: refLabel,
+        idemKey,
+        input: {
+          categoryId: cat!.id,
+          amount: amt.kobo!.toString(),
+          expenseDate: d.date!,
+          description: desc,
+          merchant: r.get('merchant').trim() || undefined,
+          paidBy,
+          method,
+          ...(bankAccountId ? { bankAccountId } : {}),
+        },
+      });
+    }
+
+    if (ready.length > IMPORT_MAX_DOCUMENTS) {
+      throw new DomainError(
+        'TOO_MANY_ROWS',
+        422,
+        `Import at most ${IMPORT_MAX_DOCUMENTS} expenses at once`,
+      );
+    }
+
+    if (commit) {
+      const expActor = { tenantId: a.tenantId, userId: a.userId, seeAll: true };
+      for (const item of ready) {
+        try {
+          const made = await this.expensesSvc.create(expActor, item.input, item.idemKey);
+          out.results.push({ ref: item.ref, id: made.id, number: made.number ?? null });
+        } catch (e) {
+          out.results.push({ ref: item.ref, error: (e as Error).message });
         }
       }
       out.committed = true;

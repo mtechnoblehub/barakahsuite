@@ -82,4 +82,12 @@ export class ImportsController {
   journals(@Body(new ZodValidationPipe(body)) b: Body) {
     return this.imports.journals(actor(), b.csv, b.commit);
   }
+
+  @Post('expenses')
+  @HttpCode(200)
+  @RequirePermission('accounting:expense:create')
+  @RateLimit(LIMIT)
+  expenses(@Body(new ZodValidationPipe(body)) b: Body) {
+    return this.imports.expenses(actor(), b.csv, b.commit);
+  }
 }

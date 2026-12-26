@@ -1,4 +1,5 @@
 'use client';
+import { ImportCsv } from '@/components/csv-import';
 import { ExportCsv } from '@/components/list-export';
 import {
   Alert,
@@ -48,6 +49,7 @@ export default function ExpensesPage() {
         actions={
           <div className="actions">
             <ExportCsv preset="expenses" query={{ state }} />
+            <ImportCsv kind="expenses" />
             {can('accounting:expense:create') && (
               <Link className={buttonClass('primary')} href="/accounting/expenses/new">
                 New expense
