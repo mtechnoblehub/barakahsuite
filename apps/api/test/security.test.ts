@@ -114,7 +114,7 @@ describe('rate limits on the API', () => {
   let db: DbService;
   let tokens: TokenService;
   let n = 0;
-  // Scale 0.1: login 10/min per e-mail becomes 1, 30/min per address becomes 3, register 20/hour becomes 2, per user 300/min becomes 30.
+  // Scale 0.1: login 10/min per e-mail becomes 1, 30/min per address becomes 3, register 5/hour becomes 1, per user 300/min becomes 30.
   beforeAll(async () => {
     ({ app, http } = await boot({
       RATE_LIMIT_SCALE: '0.1',
@@ -191,8 +191,7 @@ describe('rate limits on the API', () => {
           password: PASSWORD,
         });
     expect((await reg(1)).status).toBe(201);
-    expect((await reg(2)).status).toBe(201);
-    expect((await reg(3)).status).toBe(429);
+    expect((await reg(2)).status).toBe(429);
   });
 
   it('limits each signed-in person, and each company, separately from other people', async () => {

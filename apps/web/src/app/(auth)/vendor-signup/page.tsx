@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useRef, useState } from 'react';
 import { AuthLayout } from '@/components/auth-layout';
+import { Honeypot } from '@/components/honeypot';
 import { PasswordRules } from '@/components/password-rules';
 import { api, ApiError, newIdempotencyKey } from '@/lib/api';
 import { passwordProblems } from '@/lib/messages';
@@ -48,6 +49,7 @@ function VendorSignupForm() {
     password: '',
   });
   const key = useRef(newIdempotencyKey());
+  const [website, setWebsite] = useState('');
   const s = useSubmit();
   const hydrated = useHydrated();
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) =>
@@ -71,6 +73,7 @@ function VendorSignupForm() {
           vendorCategory: f.vendorCategory,
           ...(f.vendorState.trim() ? { vendorState: f.vendorState.trim() } : {}),
           ...(ref ? { referralCode: ref } : {}),
+          ...(website ? { website } : {}),
         },
       });
       router.push(`/verify-email?sent=1&email=${encodeURIComponent(f.email.trim())}`);
@@ -180,6 +183,7 @@ function VendorSignupForm() {
             {err.message}
           </p>
         )}
+        <Honeypot value={website} onChange={setWebsite} />
         <Button type="submit" loading={s.pending} disabled={!hydrated} style={{ width: '100%' }}>
           Create Vendor Account
         </Button>

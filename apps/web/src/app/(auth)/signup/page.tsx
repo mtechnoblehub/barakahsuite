@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, type ReactNode, Suspense, useRef, useState } from 'react';
+import { Honeypot } from '@/components/honeypot';
 import { PasswordRules } from '@/components/password-rules';
 import { AuthLayout } from '@/components/auth-layout';
 import { GoogleSignIn } from '@/components/google-button';
@@ -38,6 +39,7 @@ function SignupForm() {
   const [bank, setBank] = useState('');
   const [place, setPlace] = useState({ state: '', lga: '' });
   const key = useRef(newIdempotencyKey()); // a double tap sends the same key, so one company is made, not two
+  const [website, setWebsite] = useState('');
   const s = useSubmit();
   const hydrated = useHydrated();
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) =>
@@ -59,6 +61,7 @@ function SignupForm() {
           ...place,
           ...(referralCode.trim() ? { referralCode: referralCode.trim().toUpperCase() } : {}),
           ...(bank ? { virtualAccountBank: bank } : {}),
+          ...(website ? { website } : {}),
         },
       });
       router.push(`/verify-email?sent=1&email=${encodeURIComponent(f.email.trim())}`);
@@ -153,6 +156,7 @@ function SignupForm() {
           autoComplete="off"
           error={field('referralCode')}
         />
+        <Honeypot value={website} onChange={setWebsite} />
         <Button type="submit" loading={s.pending} disabled={!hydrated}>
           {t('createAccount')}
         </Button>

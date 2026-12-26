@@ -25,7 +25,7 @@ import { AuthModule } from './auth/auth.module.js';
 import { MailModule } from './auth/mail.module.js';
 import { RequestContextMiddleware } from './common/request-context.middleware.js';
 import { IpRateLimitGuard, PrincipalRateLimitGuard } from './security/rate-limit.guards.js';
-import { RateLimiter } from './security/rate-limiter.js';
+import { RateLimiterModule } from './security/rate-limiter.module.js';
 import { RequireJsonMiddleware } from './security/http.js';
 import { EmptyReplyInterceptor } from './common/empty-reply.interceptor.js';
 import { ProblemFilter } from './common/problem.js';
@@ -57,6 +57,7 @@ import { ProfessionalServicesModule } from './professional-services/professional
     AuditModule,
     PrivacyModule,
     LedgerModule,
+    RateLimiterModule,
     AuthModule,
     OrgModule,
     WorkflowModule,
@@ -94,7 +95,6 @@ import { ProfessionalServicesModule } from './professional-services/professional
     { provide: APP_FILTER, useClass: ProblemFilter },
     // nothing to say is a 204, never an empty 200 or 201 (src/common/empty-reply.interceptor.ts)
     { provide: APP_INTERCEPTOR, useClass: EmptyReplyInterceptor },
-    RateLimiter,
     { provide: APP_GUARD, useClass: IpRateLimitGuard },
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: PermissionGuard },

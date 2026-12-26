@@ -18,6 +18,8 @@ import { Logger } from '../logger/logger.js';
 import { ProvisioningService } from '../platform/provisioning/provisioning.service.js';
 import { VirtualAccountsService } from '../virtual-accounts/virtual-accounts.service.js';
 import type { GoogleProfile } from './google.service.js';
+import { RateLimiter } from '../security/rate-limiter.js';
+import { gmailInbox } from './signup-inbox.js';
 import { decrypt, encrypt, randomToken, sha256Hex } from './crypto.js';
 import { MailService } from '../notifications/email.service.js';
 import { checkPasswordPolicy, DUMMY_HASH, hashPassword, verifyPassword } from './password.js';
@@ -32,6 +34,8 @@ const REFRESH_DAYS = 30;
 const REFRESH_RACE_SECONDS = 30;
 /** How long a request to delete an account waits, so it can be cancelled (SEC-10). */
 export const ACCOUNT_DELETION_DAYS = 14;
+/** Sign-ups one Gmail inbox may make in a day, however its address is written. */
+const SIGNUPS_PER_INBOX = 3;
 const VERIFY_HOURS = 24;
 const RESET_MINUTES = 30;
 const addMs = (d: Date, ms: number) => new Date(d.getTime() + ms);
@@ -89,6 +93,7 @@ export class AuthService {
     @Inject(ENV) private readonly env: Env,
     @Inject(AuditService) private readonly audits: AuditService,
     @Inject(VirtualAccountsService) private readonly virtualAccounts: VirtualAccountsService,
+    @Inject(RateLimiter) private readonly limiter: RateLimiter,
   ) {
     this.totpKey = Buffer.from(env.TOTP_ENC_KEY, 'base64');
   }
@@ -99,7 +104,7 @@ export class AuthService {
     input: RegisterInput,
     requestId: string,
     /** staff onboarding sends its own welcome e-mail instead of the confirmation link */
-    opts: { sendVerification?: boolean } = {},
+    opts: { sendVerification?: boolean; /** public sign-up only */ limitInbox?: boolean } = {},
   ): Promise<{ userId: string; tenantId: string; replayed: boolean }> {
     const issues = checkPasswordPolicy(input.password, input.email);
     if (issues.length) {
@@ -122,6 +127,8 @@ export class AuthService {
         409,
         'An account with this e-mail already exists. Try logging in',
       );
+    // counted here, not in the rate-limit guard, so a mistake on the form does not use up the day's sign-ups
+    if (opts.limitInbox) await this.limitInbox(input.email);
 
     const userId = randomUUID();
     const tenantId = randomUUID();
@@ -230,6 +237,35 @@ export class AuthService {
     if (opts.sendVerification !== false)
       await this.sendVerification(input.email, input.ownerName, input.businessName, verifyToken);
     return { userId, tenantId, replayed: false };
+  }
+
+  /** A bot filled in the hidden field: the reply looks like a real sign-up, but nothing is created or sent. */
+  async blockedSignup(
+    email: string,
+  ): Promise<{ userId: string; tenantId: string; replayed: boolean }> {
+    await this.audits.recordStandalone({
+      tenantId: null,
+      actorType: 'anonymous',
+      actorId: null,
+      module: 'auth',
+      action: 'user.register_blocked',
+      category: 'security',
+      summary: 'Sign-up blocked: the hidden field was filled in',
+      changes: { email },
+    });
+    return { userId: randomUUID(), tenantId: randomUUID(), replayed: false };
+  }
+
+  private async limitInbox(email: string): Promise<void> {
+    const inbox = gmailInbox(email);
+    if (!inbox) return;
+    const hit = await this.limiter.hit(
+      `register:inbox:${sha256Hex(inbox)}`,
+      SIGNUPS_PER_INBOX,
+      86_400,
+    );
+    if (!hit.allowed)
+      throw fail('RATE_LIMITED', 429, 'Too many sign-ups with this e-mail. Try again tomorrow');
   }
 
   /**

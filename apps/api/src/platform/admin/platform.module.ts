@@ -48,6 +48,8 @@ import { PlatformPromotionsController } from './platform-promotions.controller.j
 import { PlatformFreeTimeController } from './platform-free-time.controller.js';
 import { VirtualAccountsModule } from '../../virtual-accounts/virtual-accounts.module.js';
 import { FundingTermsService } from './funding-terms.service.js';
+import { PlatformUnverifiedController } from './platform-unverified.controller.js';
+import { PlatformUnverifiedService } from './platform-unverified.service.js';
 import { PlatformGuard } from './platform.guard.js';
 import { PlatformStaffPerformanceController } from './platform-staff-performance.controller.js';
 import { PlatformStaffPerformanceService } from './platform-staff-performance.service.js';
@@ -90,6 +92,7 @@ import { PlatformBlogService } from './platform-blog.service.js';
     PlatformPinnedAnnouncementsController,
     PlatformPromotionsController,
     PlatformFreeTimeController,
+    PlatformUnverifiedController,
   ],
   providers: [
     PlatformDbService,
@@ -117,6 +120,7 @@ import { PlatformBlogService } from './platform-blog.service.js';
     PlatformBlogService,
     FundingTermsService,
     FoundationListingService,
+    PlatformUnverifiedService,
   ],
   exports: [
     PlatformDbService,

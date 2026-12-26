@@ -167,6 +167,13 @@ export class CompanyOperations {
         staff.id,
       ],
     );
+    // an unconfirmed account removed with its business comes back with it
+    await tx.query(
+      `UPDATE users SET unverified_removed_at = NULL
+        WHERE unverified_removed_at IS NOT NULL AND deleted_at IS NULL
+          AND id IN (SELECT user_id FROM tenant_users WHERE tenant_id = $1)`,
+      [companyId],
+    );
     await this.audit.record(tx, staff, {
       action: 'company_restored',
       entityType: 'company',

@@ -183,6 +183,40 @@ export class PlatformAuthService {
     };
   }
 
+  /** Asks a signed-in member of staff for a fresh code before something serious. Wrong codes count towards the lock. */
+  async confirmCode(staffId: string, code: string, meta: Meta): Promise<void> {
+    const now = this.clock.now();
+    const ok = await this.db.tx(async (tx) => {
+      const u = (await tx.query(`SELECT * FROM platform_users WHERE id=$1 FOR UPDATE`, [staffId]))
+        .rows[0];
+      if (!u || u.status !== 'active') throw BAD();
+      if (u.locked_until && new Date(u.locked_until) > now)
+        throw fail('ACCOUNT_LOCKED', 423, 'Too many wrong attempts. Try again in a few minutes');
+      const step = verifyTotp(
+        base32Decode(decrypt(u.totp_secret_enc, this.totpKey)),
+        code.trim(),
+        Math.floor(now.getTime() / 1000),
+        u.totp_last_step === null ? null : Number(u.totp_last_step),
+      );
+      if (step === null) {
+        await this.recordFailure(tx, u, now, meta, 'The code was wrong or already used');
+        return false; // returned, not thrown, so the failure is kept
+      }
+      await tx.query(`UPDATE platform_users SET totp_last_step=$2, failed_attempts=0 WHERE id=$1`, [
+        u.id,
+        step,
+      ]);
+      return true;
+    });
+    // not a 401: the person is still signed in
+    if (!ok)
+      throw fail(
+        'INVALID_CODE',
+        422,
+        'That code is not right, or has already been used. Wait for the next one',
+      );
+  }
+
   async refresh(refreshToken: string, meta: Meta) {
     this.enabled();
     const now = this.clock.now();

@@ -35,7 +35,7 @@ export class AuthController {
     @Inject(ENV) private readonly env: Env,
   ) {}
 
-  @RateLimit({ name: 'register', limit: 20, windowSeconds: 3600, by: 'ip' })
+  @RateLimit({ name: 'register', limit: 5, windowSeconds: 3600, by: 'ip' })
   @Post('register')
   async register(
     @Body(new ZodValidationPipe(registerSchema)) body: z.infer<typeof registerSchema>,
@@ -43,7 +43,11 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const key = req.header('idempotency-key');
-    const out = await this.auth.register(body, key && IDEMPOTENCY.test(key) ? key : randomUUID());
+    const out = body.website?.trim()
+      ? await this.auth.blockedSignup(body.email)
+      : await this.auth.register(body, key && IDEMPOTENCY.test(key) ? key : randomUUID(), {
+          limitInbox: true,
+        });
     res.status(out.replayed ? 200 : 201);
     return {
       userId: out.userId,

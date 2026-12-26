@@ -6,6 +6,7 @@ import { csvRow } from '../common/csv.js';
 import { type Env, ENV } from '../config/env.js';
 import { DbService } from '../db/db.service.js';
 import { Logger } from '../logger/logger.js';
+import { RESTORE_DAYS } from '../platform/admin/company-operations.js';
 import { PlatformDbService } from '../platform/admin/platform-db.service.js';
 
 /** Columns never put in a business export: secrets, token hashes, encrypted values and file bytes. */
@@ -223,15 +224,22 @@ export class PrivacyService implements OnApplicationBootstrap, OnModuleDestroy {
     try {
       const due = (
         await this.platform.tx((tx) =>
-          tx.query<{ id: string }>(
-            `SELECT id FROM users WHERE deletion_due_at <= $1 AND deleted_at IS NULL LIMIT 200`,
-            [this.clock.now().toISOString()],
+          tx.query<{ id: string; removed: boolean }>(
+            // an unconfirmed account staff removed goes too, once its business can no longer be restored,
+            // unless the person has confirmed their e-mail since
+            `SELECT id, (deletion_due_at IS NULL OR deletion_due_at > $1) AS removed FROM users
+              WHERE deleted_at IS NULL
+                AND (deletion_due_at <= $1
+                  OR (email_verified_at IS NULL
+                    AND unverified_removed_at <= $1::timestamptz - make_interval(days => $2)))
+              LIMIT 200`,
+            [this.clock.now().toISOString(), RESTORE_DAYS],
           ),
         )
       ).rows;
-      for (const { id } of due) {
+      for (const { id, removed } of due) {
         try {
-          await this.anonymise(id);
+          await this.anonymise(id, removed);
           anonymised += 1;
         } catch (err) {
           this.log.error({ err, userId: id }, 'could not anonymise an account');
@@ -243,7 +251,7 @@ export class PrivacyService implements OnApplicationBootstrap, OnModuleDestroy {
     return { anonymised };
   }
 
-  private async anonymise(userId: string): Promise<void> {
+  private async anonymise(userId: string, removedByStaff: boolean): Promise<void> {
     const memberships = (
       await this.db.forUser(userId, (tx) =>
         tx.query<{ tenant_id: string }>(
@@ -260,6 +268,22 @@ export class PrivacyService implements OnApplicationBootstrap, OnModuleDestroy {
             `UPDATE tenant_users SET status = 'deactivated' WHERE user_id = $1 AND tenant_id = $2`,
             [userId, m.tenant_id],
           );
+          if (removedByStaff) {
+            // nobody else is in this business, so its contact details are the person's own
+            await tx.query(`UPDATE tenants SET email = NULL, phone = NULL WHERE id = $1`, [
+              m.tenant_id,
+            ]);
+            await tx.query(
+              `UPDATE vendor_profiles SET contact_email = NULL, contact_phone = NULL, whatsapp_phone = NULL
+                WHERE tenant_id = $1`,
+              [m.tenant_id],
+            );
+            await tx.query(
+              `UPDATE employees SET full_name = 'Deleted user', email = NULL, phone = NULL
+                WHERE tenant_id = $1 AND user_id = $2`,
+              [m.tenant_id, userId],
+            );
+          }
           await this.audits.record(tx, {
             tenantId: m.tenant_id,
             module: 'org',
@@ -268,8 +292,9 @@ export class PrivacyService implements OnApplicationBootstrap, OnModuleDestroy {
             entityType: 'user',
             entityId: userId,
             actorType: 'system',
-            summary:
-              'A member deleted their account; their access ended and their name was removed',
+            summary: removedByStaff
+              ? 'Staff removed an account whose e-mail was never confirmed; its details were erased'
+              : 'A member deleted their account; their access ended and their name was removed',
           });
         },
         { job: true },

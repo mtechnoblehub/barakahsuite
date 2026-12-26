@@ -26,6 +26,8 @@ export const registerSchema = z
       .enum(['manufacturer', 'wholesaler', 'distributor', 'retailer', 'service_provider'])
       .optional(),
     vendorState: z.string().trim().max(80).optional(),
+    /** hidden on the form, so only a bot fills it in: such a sign-up is answered as usual but creates nothing */
+    website: z.string().max(2000).optional(),
     /** the partner bank the business's virtual account is opened with (required when any bank is offered) */
     virtualAccountBank: z
       .string()

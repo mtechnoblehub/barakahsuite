@@ -230,6 +230,11 @@ function CompaniesList() {
             <Link className="btn btn-secondary" href="/companies/locations">
               <Icon name="map-pin" size="sm" /> By location
             </Link>
+            {data?.permissions.includes('companies:close') && (
+              <Link className="btn btn-secondary" href="/companies/unverified">
+                <Icon name="users" size="sm" /> Unverified accounts
+              </Link>
+            )}
             {data?.permissions.includes('subscriptions:manage') && (
               <Button variant="secondary" onClick={() => setFreeAllOpen(true)}>
                 <Icon name="calendar" size="sm" /> Free time for everyone
