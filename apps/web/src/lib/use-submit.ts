@@ -1,6 +1,7 @@
 'use client';
-import { useDismissToast, useToast } from '@barakah/ui';
+import { reportError, useDismissToast, useToast } from '@barakah/ui';
 import { useCallback, useRef, useState } from 'react';
+import { ApiError } from './api';
 import { messageFor } from './messages';
 
 /**
@@ -41,6 +42,9 @@ export function useSubmit() {
       } catch (e) {
         setError(e);
         say(messageFor(e));
+        // not a refusal from the server and not a lost connection: a fault in the page itself, which the person only
+        // sees as "Something went wrong". Reported, so it reaches the error alerts with what actually failed.
+        if (!(e instanceof ApiError) && !(e instanceof TypeError)) reportError(e);
       } finally {
         busy.current = false;
         setPending(false);

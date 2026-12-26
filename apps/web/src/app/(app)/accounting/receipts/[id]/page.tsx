@@ -25,6 +25,7 @@ import { useSession } from '@/lib/session';
 import type { InvoiceRow, Receipt } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
 import { whatsappUrl } from '@/lib/whatsapp';
+import { ReceiptPrintButton } from '@/components/receipt-print';
 
 export default function ReceiptPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -83,6 +84,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
         actions={
           <>
             {isReversed && <Badge tone="danger">Reversed</Badge>}
+            <ReceiptPrintButton receipt={r} />
             {canExportReceipt && (
               <>
                 <Button

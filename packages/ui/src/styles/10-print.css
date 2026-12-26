@@ -144,6 +144,22 @@
     margin: 0;
     text-align: end;
   }
+  /* a narrow 58 mm roll, and a full page */
+  body.printing-receipt .sale-receipt.sale-receipt-58 {
+    inline-size: 58mm;
+    font-size: 10px;
+  }
+  body.printing-receipt .sale-receipt.sale-receipt-a4 {
+    inline-size: 100%;
+    max-inline-size: 170mm;
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    font-size: 13px;
+    padding-block-start: 10mm;
+  }
+  body.printing-receipt .sale-receipt.sale-receipt-a4 .sale-receipt-company {
+    font-size: 20px;
+  }
 }
 
 .print-brand {
