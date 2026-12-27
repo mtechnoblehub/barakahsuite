@@ -214,9 +214,11 @@ function CharityDashboard() {
       banner={
         <>
           <BroadcastBanners />
-          {sub?.status === 'trialing' && sub.daysLeft !== null && (
-            <TrialBanner daysLeft={sub.daysLeft} canChoose={can('billing:subscription:create')} />
-          )}
+          {can('billing:subscription:read') &&
+            sub?.status === 'trialing' &&
+            sub.daysLeft !== null && (
+              <TrialBanner daysLeft={sub.daysLeft} canChoose={can('billing:subscription:create')} />
+            )}
         </>
       }
     />
@@ -381,7 +383,7 @@ function BusinessDashboard() {
         <QuickActions can={can} hasModule={hasModule} />
       </DashboardHero>
       <BroadcastBanners />
-      {sub?.status === 'trialing' && sub.daysLeft !== null && (
+      {can('billing:subscription:read') && sub?.status === 'trialing' && sub.daysLeft !== null && (
         <TrialBanner daysLeft={sub.daysLeft} canChoose={can('billing:subscription:create')} />
       )}
       <ExpiryAlert from="/dashboard" />

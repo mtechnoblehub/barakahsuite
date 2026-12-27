@@ -108,8 +108,8 @@ export function trackUpgradeEvent(area: UpgradeArea, eventType: 'impression' | '
 
 /** True when the current business is on Free Bookkeeping. */
 export function useIsFreeBookkeeping(): boolean {
-  const { hasModule } = useSession();
-  return !hasModule('foundation') && !hasModule('hr');
+  const { hasModule, can } = useSession();
+  return can('billing:subscription:read') && !hasModule('foundation') && !hasModule('hr');
 }
 
 /**

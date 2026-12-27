@@ -264,7 +264,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   const sub = access?.subscription;
   const isVendorOnly = Boolean(access?.vendorOnly);
-  const isFreeBookkeeping = !isVendorOnly && !hasModule('foundation') && !hasModule('hr');
+  const canSeePlan = can('billing:subscription:read');
+  const isFreeBookkeeping =
+    canSeePlan && !isVendorOnly && !hasModule('foundation') && !hasModule('hr');
   const locked = Boolean(sub?.readOnly) && !VIEW_ONLY_EXEMPT.some((p) => path.startsWith(p));
   // a lapsed paid plan: everything but billing (and the person's own profile) waits until it is renewed
   const paused =
@@ -458,35 +460,21 @@ export function AppShell({ children }: { children: ReactNode }) {
             {isVendorOnly && vendorPlan.data?.subscription && (
               <VendorPlanCard plan={vendorPlan.data.subscription} />
             )}
-            {!isVendorOnly &&
-              sub?.status === 'trialing' &&
-              (can('billing:subscription:read') ? (
-                <Link href="/billing" className="side-card" style={{ marginBlockStart: 0 }}>
-                  <b>{t('freeTrial')}</b>
-                  <span>
-                    {t('daysLeft', { count: sub.daysLeft ?? 0 })} · {t('chooseAPlan')}
-                  </span>
-                  <div className="bar">
-                    <i
-                      style={{
-                        inlineSize: `${Math.max(4, Math.min(100, ((sub.daysLeft ?? 0) / 14) * 100))}%`,
-                      }}
-                    />
-                  </div>
-                </Link>
-              ) : (
-                <div className="side-card" style={{ marginBlockStart: 0 }}>
-                  <b>{t('freeTrial')}</b>
-                  <span>{t('daysLeft', { count: sub.daysLeft ?? 0 })}</span>
-                  <div className="bar">
-                    <i
-                      style={{
-                        inlineSize: `${Math.max(4, Math.min(100, ((sub.daysLeft ?? 0) / 14) * 100))}%`,
-                      }}
-                    />
-                  </div>
+            {!isVendorOnly && sub?.status === 'trialing' && canSeePlan && (
+              <Link href="/billing" className="side-card" style={{ marginBlockStart: 0 }}>
+                <b>{t('freeTrial')}</b>
+                <span>
+                  {t('daysLeft', { count: sub.daysLeft ?? 0 })} · {t('chooseAPlan')}
+                </span>
+                <div className="bar">
+                  <i
+                    style={{
+                      inlineSize: `${Math.max(4, Math.min(100, ((sub.daysLeft ?? 0) / 14) * 100))}%`,
+                    }}
+                  />
                 </div>
-              ))}
+              </Link>
+            )}
           </div>
         </aside>
         <div style={{ minInlineSize: 0 }}>
