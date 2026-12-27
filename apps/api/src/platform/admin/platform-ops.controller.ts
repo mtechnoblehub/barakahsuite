@@ -27,6 +27,14 @@ import { RateLimit } from '../../security/rate-limit.decorator.js';
 
 const uuid = new ParseUUIDPipe();
 
+const vendorRevenueQuery = z
+  .object({
+    year: z.coerce.number().int().min(2024).max(2100).optional(),
+    month: z.coerce.number().int().min(1).max(12).optional(),
+    status: z.enum(['all', 'pending', 'paid', 'failed', 'rejected']).optional(),
+  })
+  .strict();
+
 const periodQuery = z
   .object({
     year: z.coerce
@@ -246,6 +254,19 @@ export class PlatformOpsController {
     res.setHeader('Content-Disposition', `attachment; filename="settlement-${label}.csv"`);
     res.setHeader('Cache-Control', 'no-store');
     return csv;
+  }
+
+  @Get('finance/vendor-revenue')
+  getVendorRevenue(
+    @Req() req: StaffRequest,
+    @Query(new ZodValidationPipe(vendorRevenueQuery)) q: z.infer<typeof vendorRevenueQuery>,
+  ) {
+    need(req.staff!, 'finance:read');
+    return this.ops.getVendorRevenue({
+      year: q.year,
+      month: q.month,
+      status: q.status === 'all' ? undefined : q.status,
+    });
   }
 
   @Get('finance/company/:tenantId')

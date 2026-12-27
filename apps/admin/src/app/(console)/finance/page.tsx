@@ -129,6 +129,51 @@ interface TenantInvoicesPayload {
   }>;
 }
 
+interface VendorRevenuePayload {
+  period: { year: number; month: number } | null;
+  summary: {
+    allTimePaidKobo: string;
+    allTimePaidCount: number;
+    periodPaidKobo: string;
+    periodPaidCount: number;
+    pendingKobo: string;
+    pendingCount: number;
+    failedCount: number;
+    activeVendors: number;
+    trialingVendors: number;
+    graceVendors: number;
+    expiredVendors: number;
+    mrrKobo: string;
+  };
+  tiers: Array<{
+    tier: string;
+    name: string;
+    monthlyPriceKobo: string;
+    activeCount: number;
+    trialingCount: number;
+    paidCount: number;
+    revenueKobo: string;
+  }>;
+  payments: Array<{
+    id: string;
+    tenantId: string;
+    companyName: string;
+    vendorName: string | null;
+    vendorCode: string | null;
+    tier: string;
+    tierName: string;
+    reference: string;
+    providerRef: string | null;
+    amountKobo: string;
+    discountBps: number;
+    payerEmail: string;
+    status: string;
+    note: string | null;
+    createdAt: string;
+    settledAt: string | null;
+  }>;
+}
+
 export default function AdminFinancePage() {
   const toast = useToast();
   const now = new Date();
@@ -142,8 +187,14 @@ export default function AdminFinancePage() {
   const [lookupId, setLookupId] = useState('');
   const [companyFin, setCompanyFin] = useState<CompanyFinance | null>(null);
 
-  // Tenant operational invoices tab
-  const [finTab, setFinTab] = useState<'settlements' | 'tenantInvoices'>('settlements');
+  // Finance tabs
+  const [finTab, setFinTab] = useState<'settlements' | 'vendorRevenue' | 'tenantInvoices'>(
+    'settlements',
+  );
+  const [vrScope, setVrScope] = useState<'all' | 'month'>('all');
+  const [vrStatus, setVrStatus] = useState('all');
+  const [vrData, setVrData] = useState<VendorRevenuePayload | null>(null);
+  const [vrError, setVrError] = useState<string | null>(null);
   const [tiTenantId, setTiTenantId] = useState('');
   const [tiInterval, setTiInterval] = useState('all');
   const [tiStatus, setTiStatus] = useState('all');
@@ -224,6 +275,40 @@ export default function AdminFinancePage() {
   }, [tiTenantId, tiInterval, tiStatus, tiFrom, tiTo, toast]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get('tab');
+    if (tab === 'vendorRevenue' || tab === 'tenantInvoices' || tab === 'settlements') {
+      setFinTab(tab);
+    }
+  }, []);
+
+  const loadVendorRevenue = useCallback(async () => {
+    try {
+      const res = await get<VendorRevenuePayload>(
+        `/admin/finance/vendor-revenue${qs({
+          year: vrScope === 'month' ? year : undefined,
+          month: vrScope === 'month' ? month : undefined,
+          status: vrStatus,
+        })}`,
+      );
+      setVrData(res);
+      setVrError(null);
+    } catch (e) {
+      setVrError(
+        e instanceof ApiError && e.status === 403
+          ? 'Your role cannot view vendor network revenue.'
+          : (e as Error).message,
+      );
+    }
+  }, [vrScope, year, month, vrStatus]);
+
+  useEffect(() => {
+    if (finTab === 'vendorRevenue') {
+      void loadVendorRevenue();
+    }
+  }, [finTab, loadVendorRevenue]);
+
+  useEffect(() => {
     if (finTab === 'tenantInvoices' && !tiData) {
       void loadTenantInvoices();
     }
@@ -233,7 +318,7 @@ export default function AdminFinancePage() {
     <>
       <PageHead
         title="Finance & Partner Settlement"
-        sub="Monthly subscription revenue, partner revenue shares frozen at payment time, price-integrity verification, and read-only company billing inspection."
+        sub="Monthly subscription revenue, vendor network revenue, partner revenue shares, price-integrity verification, and read-only company billing inspection."
       />
 
       <SectionTabs
@@ -242,9 +327,209 @@ export default function AdminFinancePage() {
         onChange={setFinTab}
         items={[
           { key: 'settlements', label: 'SaaS & settlements', icon: 'landmark' },
+          { key: 'vendorRevenue', label: 'Vendor network', icon: 'store' },
           { key: 'tenantInvoices', label: 'Tenant invoices', icon: 'receipt' },
         ]}
       />
+
+      {finTab === 'vendorRevenue' && (
+        <div style={{ display: 'grid', gap: 16 }}>
+          <Toolbar label="Vendor revenue filters">
+            <SelectField
+              label="Range"
+              value={vrScope}
+              onChange={(e) => setVrScope(e.target.value as 'all' | 'month')}
+            >
+              <option value="all">All time</option>
+              <option value="month">Selected month</option>
+            </SelectField>
+            {vrScope === 'month' && (
+              <>
+                <SelectField label="Month" value={month} onChange={(e) => setMonth(e.target.value)}>
+                  {Array.from({ length: 12 }, (_, i) => (
+                    <option key={i + 1} value={String(i + 1)}>
+                      {new Date(Date.UTC(2026, i, 1)).toLocaleString('en-US', { month: 'long' })}
+                    </option>
+                  ))}
+                </SelectField>
+                <SelectField label="Year" value={year} onChange={(e) => setYear(e.target.value)}>
+                  {Array.from({ length: now.getUTCFullYear() - 2023 }, (_, i) => 2025 + i).map(
+                    (y) => (
+                      <option key={y} value={String(y)}>
+                        {y}
+                      </option>
+                    ),
+                  )}
+                </SelectField>
+              </>
+            )}
+            <SelectField
+              label="Payment status"
+              value={vrStatus}
+              onChange={(e) => setVrStatus(e.target.value)}
+            >
+              <option value="all">All statuses</option>
+              <option value="paid">Paid</option>
+              <option value="pending">Pending</option>
+              <option value="failed">Failed</option>
+              <option value="rejected">Rejected</option>
+            </SelectField>
+            <div className="toolbar-end">
+              <Button variant="secondary" onClick={() => void loadVendorRevenue()}>
+                Refresh
+              </Button>
+            </div>
+          </Toolbar>
+
+          {vrError && <Alert tone="danger">{vrError}</Alert>}
+
+          {!vrData && !vrError ? (
+            <Card>
+              <Skeleton lines={5} />
+            </Card>
+          ) : vrData ? (
+            <>
+              <div className="metrics">
+                <Stat
+                  icon="wallet"
+                  label="All-Time Vendor Revenue"
+                  value={formatNaira(vrData.summary.allTimePaidKobo)}
+                  hint={`${vrData.summary.allTimePaidCount.toLocaleString()} paid ${vrData.summary.allTimePaidCount === 1 ? 'payment' : 'payments'}`}
+                />
+                <Stat
+                  icon="trending-up"
+                  label={
+                    vrScope === 'month'
+                      ? `Revenue (${year}-${month.padStart(2, '0')})`
+                      : 'Vendor MRR'
+                  }
+                  value={formatNaira(
+                    vrScope === 'month' ? vrData.summary.periodPaidKobo : vrData.summary.mrrKobo,
+                  )}
+                  hint={
+                    vrScope === 'month'
+                      ? `${vrData.summary.periodPaidCount.toLocaleString()} paid in period`
+                      : 'Active recurring vendor plans'
+                  }
+                />
+                <Stat
+                  icon="store"
+                  label="Active Paid Vendors"
+                  value={vrData.summary.activeVendors.toLocaleString()}
+                  hint={`${vrData.summary.trialingVendors} trialing · ${vrData.summary.graceVendors} grace`}
+                />
+                <Stat
+                  icon="clock"
+                  label="Pending Payments"
+                  value={formatNaira(vrData.summary.pendingKobo)}
+                  hint={`${vrData.summary.pendingCount} pending · ${vrData.summary.failedCount} failed`}
+                />
+              </div>
+
+              <Card title="Revenue by Vendor Tier">
+                {vrData.tiers.length === 0 ? (
+                  <EmptyState icon="store" title="No vendor tiers configured" />
+                ) : (
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Tier</th>
+                          <th className="num-col">Monthly price</th>
+                          <th className="num-col">Active vendors</th>
+                          <th className="num-col">Trialing</th>
+                          <th className="num-col">Paid payments</th>
+                          <th className="num-col">Revenue collected</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {vrData.tiers.map((t) => (
+                          <tr key={t.tier}>
+                            <td>
+                              <strong>{t.name}</strong>{' '}
+                              <span className="small muted">({t.tier})</span>
+                            </td>
+                            <td className="num-col money">{formatNaira(t.monthlyPriceKobo)}</td>
+                            <td className="num-col num">{t.activeCount}</td>
+                            <td className="num-col num">{t.trialingCount}</td>
+                            <td className="num-col num">{t.paidCount}</td>
+                            <td className="num-col money">
+                              <strong>{formatNaira(t.revenueKobo)}</strong>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+
+              <Card title="Vendor Subscription Payments">
+                {vrData.payments.length === 0 ? (
+                  <EmptyState
+                    icon="receipt"
+                    title="No vendor payments yet"
+                    children="Vendor subscription payments confirmed through the payment gateway will appear here."
+                  />
+                ) : (
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Vendor / Company</th>
+                          <th>Tier</th>
+                          <th>Reference</th>
+                          <th className="num-col">ERP discount</th>
+                          <th>Status</th>
+                          <th className="num-col">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {vrData.payments.map((p) => (
+                          <tr key={p.id}>
+                            <td className="num">
+                              {new Date(p.settledAt ?? p.createdAt).toLocaleDateString('en-NG')}
+                            </td>
+                            <td>
+                              <div>
+                                <Link className="link" href={`/companies/${p.tenantId}`}>
+                                  <strong>{p.vendorName || p.companyName}</strong>
+                                </Link>
+                              </div>
+                              <div className="small muted">
+                                {p.vendorCode ? `${p.vendorCode} · ` : ''}
+                                {p.payerEmail}
+                              </div>
+                            </td>
+                            <td>
+                              <Badge tone="info">{p.tierName}</Badge>
+                            </td>
+                            <td className="mono small">
+                              <div>{p.reference}</div>
+                              {p.providerRef && <div className="muted">{p.providerRef}</div>}
+                            </td>
+                            <td className="num-col num">
+                              {p.discountBps > 0 ? `${(p.discountBps / 100).toFixed(0)}%` : '—'}
+                            </td>
+                            <td>
+                              <StatusBadge status={p.status} />
+                              {p.note && <div className="small muted">{p.note}</div>}
+                            </td>
+                            <td className="num-col money">
+                              <strong>{formatNaira(p.amountKobo)}</strong>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+            </>
+          ) : null}
+        </div>
+      )}
 
       {finTab === 'settlements' && (
         <Toolbar label="Settlement period">

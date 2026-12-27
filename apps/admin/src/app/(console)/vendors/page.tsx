@@ -4,6 +4,7 @@ import {
   Alert,
   Badge,
   Button,
+  buttonClass,
   Card,
   EmptyState,
   formatNaira,
@@ -599,7 +600,14 @@ export default function AdminVendorsPage() {
       <PageHead
         title="Vendor Management"
         sub="Approve, feature, investigate complaints, moderate reviews, and tune Barakah Vendor Network ranking."
-        actions={<Button onClick={() => setAddOpen(true)}>Add vendor</Button>}
+        actions={
+          <div className="actions">
+            <Link className={buttonClass('secondary')} href="/finance?tab=vendorRevenue">
+              Vendor revenue
+            </Link>
+            <Button onClick={() => setAddOpen(true)}>Add vendor</Button>
+          </div>
+        }
       />
 
       <SectionTabs

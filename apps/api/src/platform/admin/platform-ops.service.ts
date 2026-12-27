@@ -510,6 +510,200 @@ export class PlatformOpsService {
     return this.db.tx((tx) => this.querySettlementPeriod(tx, year, month));
   }
 
+  async getVendorRevenue(opts: { year?: number; month?: number; status?: string }) {
+    return this.db.tx(async (tx) => {
+      const hasPeriod = typeof opts.year === 'number' && typeof opts.month === 'number';
+      const periodStart = hasPeriod
+        ? new Date(Date.UTC(opts.year!, opts.month! - 1, 1)).toISOString()
+        : null;
+      const periodEnd = hasPeriod
+        ? new Date(Date.UTC(opts.year!, opts.month!, 1)).toISOString()
+        : null;
+      const statusFilter =
+        opts.status && ['pending', 'paid', 'failed', 'rejected'].includes(opts.status)
+          ? opts.status
+          : null;
+
+      const [totalsRes, subsRes, tiersRes, paymentsRes] = await Promise.all([
+        tx.query<{
+          all_time_paid_kobo: string;
+          all_time_paid_count: number;
+          period_paid_kobo: string;
+          period_paid_count: number;
+          pending_kobo: string;
+          pending_count: number;
+          failed_count: number;
+        }>(
+          `SELECT
+             COALESCE(SUM(amount) FILTER (WHERE status = 'paid'), 0)::text AS all_time_paid_kobo,
+             COUNT(*) FILTER (WHERE status = 'paid')::int AS all_time_paid_count,
+             COALESCE(SUM(amount) FILTER (
+               WHERE status = 'paid'
+                 AND ($1::timestamptz IS NULL OR COALESCE(settled_at, created_at) >= $1)
+                 AND ($2::timestamptz IS NULL OR COALESCE(settled_at, created_at) < $2)
+             ), 0)::text AS period_paid_kobo,
+             COUNT(*) FILTER (
+               WHERE status = 'paid'
+                 AND ($1::timestamptz IS NULL OR COALESCE(settled_at, created_at) >= $1)
+                 AND ($2::timestamptz IS NULL OR COALESCE(settled_at, created_at) < $2)
+             )::int AS period_paid_count,
+             COALESCE(SUM(amount) FILTER (WHERE status = 'pending'), 0)::text AS pending_kobo,
+             COUNT(*) FILTER (WHERE status = 'pending')::int AS pending_count,
+             COUNT(*) FILTER (WHERE status IN ('failed', 'rejected'))::int AS failed_count
+           FROM vendor_subscription_payments`,
+          [periodStart, periodEnd],
+        ),
+        tx.query<{
+          active_vendors: number;
+          trialing_vendors: number;
+          grace_vendors: number;
+          expired_vendors: number;
+          mrr_kobo: string;
+        }>(
+          `SELECT
+             COUNT(*) FILTER (WHERE s.status = 'active')::int AS active_vendors,
+             COUNT(*) FILTER (WHERE s.status = 'trialing')::int AS trialing_vendors,
+             COUNT(*) FILTER (WHERE s.status = 'grace')::int AS grace_vendors,
+             COUNT(*) FILTER (WHERE s.status = 'expired')::int AS expired_vendors,
+             COALESCE(SUM(pl.monthly_price_kobo) FILTER (WHERE s.status = 'active'), 0)::text AS mrr_kobo
+           FROM vendor_subscriptions s
+           JOIN vendor_subscription_plans pl ON pl.tier = s.tier`,
+        ),
+        tx.query<{
+          tier: string;
+          name: string;
+          monthly_price_kobo: string;
+          active_count: number;
+          trialing_count: number;
+          paid_count: number;
+          revenue_kobo: string;
+        }>(
+          `SELECT
+             pl.tier,
+             pl.name,
+             pl.monthly_price_kobo::text AS monthly_price_kobo,
+             COALESCE(sub.active_count, 0)::int AS active_count,
+             COALESCE(sub.trialing_count, 0)::int AS trialing_count,
+             COALESCE(pay.paid_count, 0)::int AS paid_count,
+             COALESCE(pay.revenue_kobo, 0)::text AS revenue_kobo
+           FROM vendor_subscription_plans pl
+           LEFT JOIN (
+             SELECT tier,
+                    COUNT(*) FILTER (WHERE status = 'active')::int AS active_count,
+                    COUNT(*) FILTER (WHERE status = 'trialing')::int AS trialing_count
+               FROM vendor_subscriptions
+              GROUP BY tier
+           ) sub ON sub.tier = pl.tier
+           LEFT JOIN (
+             SELECT tier,
+                    COUNT(*) FILTER (WHERE status = 'paid')::int AS paid_count,
+                    COALESCE(SUM(amount) FILTER (WHERE status = 'paid'), 0) AS revenue_kobo
+               FROM vendor_subscription_payments
+              WHERE ($1::timestamptz IS NULL OR COALESCE(settled_at, created_at) >= $1)
+                AND ($2::timestamptz IS NULL OR COALESCE(settled_at, created_at) < $2)
+              GROUP BY tier
+           ) pay ON pay.tier = pl.tier
+           ORDER BY pl.monthly_price_kobo ASC`,
+          [periodStart, periodEnd],
+        ),
+        tx.query<{
+          id: string;
+          tenant_id: string;
+          company_name: string;
+          vendor_name: string | null;
+          vendor_code: string | null;
+          tier: string;
+          tier_name: string;
+          reference: string;
+          provider_ref: string | null;
+          amount: string;
+          discount_bps: number;
+          payer_email: string;
+          status: string;
+          note: string | null;
+          created_at: string;
+          settled_at: string | null;
+        }>(
+          `SELECT
+             p.id,
+             p.tenant_id,
+             t.name AS company_name,
+             vp.trading_name AS vendor_name,
+             vp.vendor_code,
+             p.tier,
+             pl.name AS tier_name,
+             p.reference,
+             p.provider_ref,
+             p.amount::text AS amount,
+             p.discount_bps,
+             p.payer_email,
+             p.status,
+             p.note,
+             p.created_at,
+             p.settled_at
+           FROM vendor_subscription_payments p
+           JOIN tenants t ON t.id = p.tenant_id
+           JOIN vendor_subscription_plans pl ON pl.tier = p.tier
+           LEFT JOIN vendor_profiles vp ON vp.tenant_id = p.tenant_id
+           WHERE ($1::text IS NULL OR p.status = $1)
+             AND ($2::timestamptz IS NULL OR COALESCE(p.settled_at, p.created_at) >= $2)
+             AND ($3::timestamptz IS NULL OR COALESCE(p.settled_at, p.created_at) < $3)
+           ORDER BY COALESCE(p.settled_at, p.created_at) DESC, p.created_at DESC
+           LIMIT 200`,
+          [statusFilter, periodStart, periodEnd],
+        ),
+      ]);
+
+      const t = totalsRes.rows[0];
+      const s = subsRes.rows[0];
+
+      return {
+        period: hasPeriod ? { year: opts.year!, month: opts.month! } : null,
+        summary: {
+          allTimePaidKobo: t?.all_time_paid_kobo ?? '0',
+          allTimePaidCount: t?.all_time_paid_count ?? 0,
+          periodPaidKobo: t?.period_paid_kobo ?? '0',
+          periodPaidCount: t?.period_paid_count ?? 0,
+          pendingKobo: t?.pending_kobo ?? '0',
+          pendingCount: t?.pending_count ?? 0,
+          failedCount: t?.failed_count ?? 0,
+          activeVendors: s?.active_vendors ?? 0,
+          trialingVendors: s?.trialing_vendors ?? 0,
+          graceVendors: s?.grace_vendors ?? 0,
+          expiredVendors: s?.expired_vendors ?? 0,
+          mrrKobo: s?.mrr_kobo ?? '0',
+        },
+        tiers: tiersRes.rows.map((r) => ({
+          tier: r.tier,
+          name: r.name,
+          monthlyPriceKobo: r.monthly_price_kobo,
+          activeCount: r.active_count,
+          trialingCount: r.trialing_count,
+          paidCount: r.paid_count,
+          revenueKobo: r.revenue_kobo,
+        })),
+        payments: paymentsRes.rows.map((p) => ({
+          id: p.id,
+          tenantId: p.tenant_id,
+          companyName: p.company_name,
+          vendorName: p.vendor_name,
+          vendorCode: p.vendor_code,
+          tier: p.tier,
+          tierName: p.tier_name,
+          reference: p.reference,
+          providerRef: p.provider_ref,
+          amountKobo: p.amount,
+          discountBps: p.discount_bps,
+          payerEmail: p.payer_email,
+          status: p.status,
+          note: p.note,
+          createdAt: p.created_at,
+          settledAt: p.settled_at,
+        })),
+      };
+    });
+  }
+
   async approveSettlementBatch(
     staff: StaffProfile,
     input: { year: number; month: number; notes?: string },
