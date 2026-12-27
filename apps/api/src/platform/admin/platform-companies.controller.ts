@@ -118,6 +118,20 @@ export class PlatformCompaniesController {
     return this.companies.activityPage(req.staff!, id, section, rest);
   }
 
+  @Get('companies/:id/financial-records/export.csv')
+  async exportFinancialRecordsCsv(
+    @Param('id', uuid) id: string,
+    @Req() req: StaffRequest,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    need(req.staff!, 'companies:read');
+    const out = await this.companies.exportFinancialRecordsCsv(req.staff!, id, req.ip);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    return out.csv;
+  }
+
   @Get('companies/:id/financial-records')
   financialRecords(@Param('id', uuid) id: string, @Req() req: StaffRequest) {
     need(req.staff!, 'companies:read');

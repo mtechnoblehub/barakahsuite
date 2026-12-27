@@ -19,6 +19,8 @@ import type { FundingApplicationStatus, FundingProductKey } from '@/lib/funding-
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { FinancialRecordsTab } from '@/components/company/financial-records-tab';
+import { SectionTabs } from '@/components/console';
 import { act, ApiError, download, get } from '@/lib/api';
 
 interface AdminAppDetail {
@@ -106,6 +108,7 @@ export default function AdminFundingDetailPage() {
   const [data, setData] = useState<AdminAppDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [viewTab, setViewTab] = useState<'review' | 'financials'>('review');
 
   const [infoOpen, setInfoOpen] = useState(false);
   const [infoMsg, setInfoMsg] = useState('');
@@ -245,268 +248,294 @@ export default function AdminFundingDetailPage() {
         </Alert>
       )}
 
-      <div className="cols-2">
-        <Card>
-          <div className="card-head">
-            <h2>Business Profile & Eligibility</h2>
-            {app.eligibilityScore !== null && (
-              <Badge tone="success">
-                BAI {app.eligibilityScore.toFixed(1)} ({app.eligibilityBand})
-              </Badge>
-            )}
-          </div>
-          <dl className="kv compact">
-            <dt>Business</dt>
-            <dd>
-              {app.tenantId ? (
-                <Link className="link" href={`/companies/${app.tenantId}`}>
-                  {app.companyName || profile.businessName || '—'}
-                </Link>
-              ) : (
-                app.companyName || profile.businessName || '—'
-              )}
-            </dd>
-            <dt>Category</dt>
-            <dd>{profile.businessCategory || '—'}</dd>
-            <dt>State / Address</dt>
-            <dd>{[profile.address, profile.state].filter(Boolean).join(', ') || '—'}</dd>
-            <dt>Contact</dt>
-            <dd>{[profile.phone, profile.email].filter(Boolean).join(' · ') || '—'}</dd>
-            <dt>Eligibility check time</dt>
-            <dd>
-              {app.eligibilityCheckedAt
-                ? new Date(app.eligibilityCheckedAt).toLocaleString('en-NG')
-                : '—'}
-            </dd>
-          </dl>
-        </Card>
+      <SectionTabs
+        label="Application view"
+        value={viewTab}
+        onChange={setViewTab}
+        items={[
+          { key: 'review', label: 'Application review', icon: 'file-text' },
+          { key: 'financials', label: 'Financial records & reports', icon: 'landmark' },
+        ]}
+      />
 
-        <Card>
-          <div className="card-head">
-            <h2>Calculations & Summary</h2>
-          </div>
-          <dl className="kv compact">
-            <dt>Requested / Estimated</dt>
-            <dd className="money">{formatNaira(String(app.requestedAmountKobo))}</dd>
-            {calculations.kind === 'murabaha_cost' && (
-              <>
-                <dt>Quantity × Unit price</dt>
+      {viewTab === 'financials' && app.tenantId ? (
+        <FinancialRecordsTab companyId={app.tenantId} />
+      ) : (
+        <>
+          <div className="cols-2">
+            <Card>
+              <div className="card-head">
+                <h2>Business Profile & Eligibility</h2>
+                {app.eligibilityScore !== null && (
+                  <Badge tone="success">
+                    BAI {app.eligibilityScore.toFixed(1)} ({app.eligibilityBand})
+                  </Badge>
+                )}
+              </div>
+              <dl className="kv compact">
+                <dt>Business</dt>
                 <dd>
-                  {String(calculations.quantity)} ×{' '}
-                  {formatNaira(String(calculations.unitPriceKobo))} ={' '}
-                  <strong>{formatNaira(String(calculations.estimatedCostKobo))}</strong>
+                  {app.tenantId ? (
+                    <Link className="link" href={`/companies/${app.tenantId}`}>
+                      {app.companyName || profile.businessName || '—'}
+                    </Link>
+                  ) : (
+                    app.companyName || profile.businessName || '—'
+                  )}
                 </dd>
-                <dt>Price source</dt>
-                <dd>{String(calculations.priceSource).replace(/_/g, ' ')}</dd>
-              </>
-            )}
-            {calculations.kind === 'musharakah_split' && (
-              <>
-                <dt>Total project cost</dt>
-                <dd className="money">{formatNaira(String(calculations.totalProjectCostKobo))}</dd>
-                <dt>Applicant / Financier ratio</dt>
+                <dt>Category</dt>
+                <dd>{profile.businessCategory || '—'}</dd>
+                <dt>State / Address</dt>
+                <dd>{[profile.address, profile.state].filter(Boolean).join(', ') || '—'}</dd>
+                <dt>Contact</dt>
+                <dd>{[profile.phone, profile.email].filter(Boolean).join(' · ') || '—'}</dd>
+                <dt>Eligibility check time</dt>
                 <dd>
-                  {String(calculations.applicantSharePercent)}% /{' '}
-                  {String(calculations.bankSharePercent)}%
+                  {app.eligibilityCheckedAt
+                    ? new Date(app.eligibilityCheckedAt).toLocaleString('en-NG')
+                    : '—'}
                 </dd>
-              </>
-            )}
-          </dl>
-        </Card>
-      </div>
+              </dl>
+            </Card>
 
-      {isMurabaha && (
-        <Card>
-          <div className="card-head">
-            <div>
-              <h2>Murabaha Transaction & Supplier Verification</h2>
-              <p className="small muted">
-                Confirm vendor, quotation, price, quantity, and stock availability before approval.
-              </p>
-            </div>
-            {vendor && (
-              <Badge tone="success">
-                {vendor.trading_name} ({vendor.vendor_code})
-              </Badge>
-            )}
+            <Card>
+              <div className="card-head">
+                <h2>Calculations & Summary</h2>
+              </div>
+              <dl className="kv compact">
+                <dt>Requested / Estimated</dt>
+                <dd className="money">{formatNaira(String(app.requestedAmountKobo))}</dd>
+                {calculations.kind === 'murabaha_cost' && (
+                  <>
+                    <dt>Quantity × Unit price</dt>
+                    <dd>
+                      {String(calculations.quantity)} ×{' '}
+                      {formatNaira(String(calculations.unitPriceKobo))} ={' '}
+                      <strong>{formatNaira(String(calculations.estimatedCostKobo))}</strong>
+                    </dd>
+                    <dt>Price source</dt>
+                    <dd>{String(calculations.priceSource).replace(/_/g, ' ')}</dd>
+                  </>
+                )}
+                {calculations.kind === 'musharakah_split' && (
+                  <>
+                    <dt>Total project cost</dt>
+                    <dd className="money">
+                      {formatNaira(String(calculations.totalProjectCostKobo))}
+                    </dd>
+                    <dt>Applicant / Financier ratio</dt>
+                    <dd>
+                      {String(calculations.applicantSharePercent)}% /{' '}
+                      {String(calculations.bankSharePercent)}%
+                    </dd>
+                  </>
+                )}
+              </dl>
+            </Card>
           </div>
-          <div style={{ display: 'grid', gap: 10 }}>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={checks.quotationConfirmed}
-                onChange={(e) => setChecks({ ...checks, quotationConfirmed: e.target.checked })}
-              />
-              <span>Quotation / catalogue price verified</span>
-            </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={checks.priceConfirmed}
-                onChange={(e) => setChecks({ ...checks, priceConfirmed: e.target.checked })}
-              />
-              <span>Unit price & total estimated cost confirmed</span>
-            </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={checks.quantityConfirmed}
-                onChange={(e) => setChecks({ ...checks, quantityConfirmed: e.target.checked })}
-              />
-              <span>Quantity confirmed for transaction</span>
-            </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={checks.stockAvailableConfirmed}
-                onChange={(e) =>
-                  setChecks({ ...checks, stockAvailableConfirmed: e.target.checked })
-                }
-              />
-              <span>Stock availability confirmed</span>
-            </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={checks.supplierConfirmed}
-                onChange={(e) => setChecks({ ...checks, supplierConfirmed: e.target.checked })}
-              />
-              <span>Verified supplier confirmation obtained</span>
-            </label>
-            <TextField
-              label="Supplier verification notes"
-              value={checks.notes}
-              onChange={(e) => setChecks({ ...checks, notes: e.target.value })}
-            />
-            <div className="actions">
-              <Button
-                small
-                loading={busy}
-                onClick={() => runAction('supplier-check', checks, 'Supplier confirmation saved')}
-              >
-                Save supplier confirmation
-              </Button>
-            </div>
-          </div>
-        </Card>
-      )}
 
-      <Card>
-        <div className="card-head">
-          <h2>Submitted Answers</h2>
-        </div>
-        <dl className="kv compact">
-          {Object.entries(app.answers).map(([k, v]) => (
-            <div key={k} style={{ display: 'contents' }}>
-              <dt>{k.replace(/([A-Z])/g, ' $1')}</dt>
-              <dd style={{ whiteSpace: 'pre-wrap' }}>
-                {isDocumentRef(v) ? (
-                  <button
-                    type="button"
-                    className="link"
+          {isMurabaha && (
+            <Card>
+              <div className="card-head">
+                <div>
+                  <h2>Murabaha Transaction & Supplier Verification</h2>
+                  <p className="small muted">
+                    Confirm vendor, quotation, price, quantity, and stock availability before
+                    approval.
+                  </p>
+                </div>
+                {vendor && (
+                  <Badge tone="success">
+                    {vendor.trading_name} ({vendor.vendor_code})
+                  </Badge>
+                )}
+              </div>
+              <div style={{ display: 'grid', gap: 10 }}>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={checks.quotationConfirmed}
+                    onChange={(e) => setChecks({ ...checks, quotationConfirmed: e.target.checked })}
+                  />
+                  <span>Quotation / catalogue price verified</span>
+                </label>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={checks.priceConfirmed}
+                    onChange={(e) => setChecks({ ...checks, priceConfirmed: e.target.checked })}
+                  />
+                  <span>Unit price & total estimated cost confirmed</span>
+                </label>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={checks.quantityConfirmed}
+                    onChange={(e) => setChecks({ ...checks, quantityConfirmed: e.target.checked })}
+                  />
+                  <span>Quantity confirmed for transaction</span>
+                </label>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={checks.stockAvailableConfirmed}
+                    onChange={(e) =>
+                      setChecks({ ...checks, stockAvailableConfirmed: e.target.checked })
+                    }
+                  />
+                  <span>Stock availability confirmed</span>
+                </label>
+                <label className="check-row">
+                  <input
+                    type="checkbox"
+                    checked={checks.supplierConfirmed}
+                    onChange={(e) => setChecks({ ...checks, supplierConfirmed: e.target.checked })}
+                  />
+                  <span>Verified supplier confirmation obtained</span>
+                </label>
+                <TextField
+                  label="Supplier verification notes"
+                  value={checks.notes}
+                  onChange={(e) => setChecks({ ...checks, notes: e.target.value })}
+                />
+                <div className="actions">
+                  <Button
+                    small
+                    loading={busy}
                     onClick={() =>
-                      void download(
-                        `/admin/funding/applications/${id}/attachments/${v.attachmentId}`,
-                        v.fileName,
-                      )
+                      runAction('supplier-check', checks, 'Supplier confirmation saved')
                     }
                   >
-                    {v.fileName}
-                  </button>
-                ) : k.endsWith('Kobo') ? (
-                  formatNaira(String(v ?? 0))
-                ) : typeof v === 'boolean' ? (
-                  v ? (
-                    'Yes'
-                  ) : (
-                    'No'
-                  )
-                ) : (
-                  String(v ?? '—')
-                )}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      </Card>
-
-      <Card>
-        <div className="card-head">
-          <h2>Supporting Documents ({attachments.length})</h2>
-        </div>
-        {attachments.length === 0 ? (
-          <p className="small muted">No supporting documents uploaded.</p>
-        ) : (
-          <ul className="list">
-            {attachments.map((att) => (
-              <li key={att.id}>
-                <span>
-                  <strong>{att.fileName}</strong>{' '}
-                  <span className="small muted">
-                    ({Math.max(1, Math.round(att.size / 1024))} KB)
-                  </span>
-                </span>
-                <Button
-                  small
-                  variant="secondary"
-                  onClick={() =>
-                    void download(
-                      `/admin/funding/applications/${id}/attachments/${att.id}`,
-                      att.fileName,
-                    )
-                  }
-                >
-                  Download
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
-
-      <Card>
-        <div className="card-head">
-          <h2>Activity History & Internal Notes</h2>
-        </div>
-        <form
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            if (!noteText.trim()) return;
-            void runAction('notes', { note: noteText }, 'Internal note added').then(() =>
-              setNoteText(''),
-            );
-          }}
-          style={{ display: 'grid', gap: 10, marginBlockEnd: 16 }}
-        >
-          <TextAreaField
-            label="Add internal reviewer note (staff-only)"
-            rows={2}
-            value={noteText}
-            onChange={(e) => setNoteText(e.target.value)}
-          />
-          <div className="actions">
-            <Button small type="submit" variant="secondary" loading={busy}>
-              Add internal note
-            </Button>
-          </div>
-        </form>
-        <ul className="list">
-          {events.map((ev) => (
-            <li key={ev.id} style={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <strong>{ev.eventType.replace(/_/g, ' ')}</strong>
-                  <span className="small muted">{ev.actorName}</span>
-                  {ev.isInternal && <Badge tone="neutral">Internal note</Badge>}
-                  {ev.isMaterialChange && <Badge tone="warning">Material change</Badge>}
+                    Save supplier confirmation
+                  </Button>
                 </div>
-                {ev.message && <div className="small">{ev.message}</div>}
               </div>
-              <span className="small muted">{new Date(ev.createdAt).toLocaleString('en-NG')}</span>
-            </li>
-          ))}
-        </ul>
-      </Card>
+            </Card>
+          )}
+
+          <Card>
+            <div className="card-head">
+              <h2>Submitted Answers</h2>
+            </div>
+            <dl className="kv compact">
+              {Object.entries(app.answers).map(([k, v]) => (
+                <div key={k} style={{ display: 'contents' }}>
+                  <dt>{k.replace(/([A-Z])/g, ' $1')}</dt>
+                  <dd style={{ whiteSpace: 'pre-wrap' }}>
+                    {isDocumentRef(v) ? (
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() =>
+                          void download(
+                            `/admin/funding/applications/${id}/attachments/${v.attachmentId}`,
+                            v.fileName,
+                          )
+                        }
+                      >
+                        {v.fileName}
+                      </button>
+                    ) : k.endsWith('Kobo') ? (
+                      formatNaira(String(v ?? 0))
+                    ) : typeof v === 'boolean' ? (
+                      v ? (
+                        'Yes'
+                      ) : (
+                        'No'
+                      )
+                    ) : (
+                      String(v ?? '—')
+                    )}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </Card>
+
+          <Card>
+            <div className="card-head">
+              <h2>Supporting Documents ({attachments.length})</h2>
+            </div>
+            {attachments.length === 0 ? (
+              <p className="small muted">No supporting documents uploaded.</p>
+            ) : (
+              <ul className="list">
+                {attachments.map((att) => (
+                  <li key={att.id}>
+                    <span>
+                      <strong>{att.fileName}</strong>{' '}
+                      <span className="small muted">
+                        ({Math.max(1, Math.round(att.size / 1024))} KB)
+                      </span>
+                    </span>
+                    <Button
+                      small
+                      variant="secondary"
+                      onClick={() =>
+                        void download(
+                          `/admin/funding/applications/${id}/attachments/${att.id}`,
+                          att.fileName,
+                        )
+                      }
+                    >
+                      Download
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+
+          <Card>
+            <div className="card-head">
+              <h2>Activity History & Internal Notes</h2>
+            </div>
+            <form
+              onSubmit={(e: FormEvent) => {
+                e.preventDefault();
+                if (!noteText.trim()) return;
+                void runAction('notes', { note: noteText }, 'Internal note added').then(() =>
+                  setNoteText(''),
+                );
+              }}
+              style={{ display: 'grid', gap: 10, marginBlockEnd: 16 }}
+            >
+              <TextAreaField
+                label="Add internal reviewer note (staff-only)"
+                rows={2}
+                value={noteText}
+                onChange={(e) => setNoteText(e.target.value)}
+              />
+              <div className="actions">
+                <Button small type="submit" variant="secondary" loading={busy}>
+                  Add internal note
+                </Button>
+              </div>
+            </form>
+            <ul className="list">
+              {events.map((ev) => (
+                <li
+                  key={ev.id}
+                  style={{ alignItems: 'flex-start', justifyContent: 'space-between' }}
+                >
+                  <div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                      <strong>{ev.eventType.replace(/_/g, ' ')}</strong>
+                      <span className="small muted">{ev.actorName}</span>
+                      {ev.isInternal && <Badge tone="neutral">Internal note</Badge>}
+                      {ev.isMaterialChange && <Badge tone="warning">Material change</Badge>}
+                    </div>
+                    {ev.message && <div className="small">{ev.message}</div>}
+                  </div>
+                  <span className="small muted">
+                    {new Date(ev.createdAt).toLocaleString('en-NG')}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </>
+      )}
 
       <Modal open={infoOpen} onClose={() => setInfoOpen(false)} title="Request more information">
         <form

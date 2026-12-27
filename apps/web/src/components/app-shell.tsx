@@ -1,5 +1,6 @@
 'use client';
 import { PrintBrand } from './print-brand';
+import { ProfileCompletionReminder } from './profile-completion-reminder';
 import { Alert, Icon, ReadOnlyProvider, ThemeToggle } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
@@ -588,6 +589,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </Link>
               </Alert>
             )}
+            {!me.support &&
+              !me.credentialsChangeRequired &&
+              !me.tenant?.locationNeeded &&
+              !access?.twoFactorRequired &&
+              !isVendorOnly && <ProfileCompletionReminder />}
             {!me.support && <IdleWatch minutes={access?.sessionIdleMinutes} onIdle={signOutIdle} />}
             {me.credentialsChangeRequired && !me.support ? (
               // onboarded by staff with a password they chose and e-mailed: replace it before anything else

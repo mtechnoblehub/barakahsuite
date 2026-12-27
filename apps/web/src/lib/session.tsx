@@ -25,6 +25,7 @@ import {
 } from './api';
 import { forgetOfflineData } from './offline-device';
 import { lastSnapshot } from './offline-snapshot';
+import { clearProfileReminderDismissal } from '@/components/profile-completion-reminder';
 
 export interface Me {
   id: string;
@@ -197,6 +198,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         { method: 'POST', body: { email, password }, anonymous: true },
       );
       if (r.mfaRequired) return { mfaToken: r.mfaToken };
+      clearProfileReminderDismissal();
       setAccessToken(r.accessToken!);
       await reload();
       return {};
@@ -211,6 +213,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         body,
         anonymous: true,
       });
+      clearProfileReminderDismissal();
       setAccessToken(r.accessToken);
       await reload();
     },
@@ -223,6 +226,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         { method: 'POST', body, anonymous: true },
       );
       if (r.mfaRequired) return { mfaToken: r.mfaToken };
+      clearProfileReminderDismissal();
       setAccessToken(r.accessToken!);
       await reload();
       return {};
@@ -230,6 +234,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [reload],
   );
   const logout = useCallback(async () => {
+    clearProfileReminderDismissal();
     if (inSupportMode()) {
       // leaving a support view drops its token only; it never touches anyone's normal sign-in
       endSupportSession();

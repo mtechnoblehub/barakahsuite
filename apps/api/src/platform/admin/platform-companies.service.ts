@@ -689,237 +689,561 @@ export class PlatformCompaniesService {
     }));
   }
 
+  private async loadFinancialRecords(tx: PTx, id: string) {
+    const tRes = await tx.query<{
+      id: string;
+      name: string;
+      funding_financial_consent: boolean;
+      funding_consent_version: string | null;
+      funding_consent_granted_at: string | null;
+      funding_consent_revoked_at: string | null;
+    }>(
+      `SELECT id, name, funding_financial_consent, funding_consent_version,
+              funding_consent_granted_at::text, funding_consent_revoked_at::text
+         FROM tenants
+        WHERE id = $1`,
+      [id],
+    );
+    const t = tRes.rows[0];
+    if (!t) throw new DomainError('NOT_FOUND', 404, 'That business was not found');
+
+    if (!t.funding_financial_consent) {
+      return {
+        consentGranted: false as const,
+        companyName: t.name,
+        version: t.funding_consent_version,
+        grantedAt: t.funding_consent_granted_at,
+        revokedAt: t.funding_consent_revoked_at,
+      };
+    }
+
+    const [
+      tb,
+      banks,
+      kpiRes,
+      invoices,
+      bills,
+      receipts,
+      journals,
+      assetsRes,
+      fixedAssetsList,
+      inventorySummaryRes,
+      inventoryItemsRes,
+      payrollRes,
+    ] = await Promise.all([
+      tx.query<{
+        code: string;
+        name: string;
+        type: string;
+        debit_kobo: string;
+        credit_kobo: string;
+      }>(
+        `SELECT a.code, a.name, a.type,
+                COALESCE(SUM(jl.debit), 0)::text AS debit_kobo,
+                COALESCE(SUM(jl.credit), 0)::text AS credit_kobo
+           FROM accounts a
+           LEFT JOIN journal_lines jl ON jl.account_id = a.id AND jl.tenant_id = a.tenant_id
+          WHERE a.tenant_id = $1
+          GROUP BY a.id, a.code, a.name, a.type
+          HAVING COALESCE(SUM(jl.debit), 0) <> 0 OR COALESCE(SUM(jl.credit), 0) <> 0
+          ORDER BY a.code ASC
+          LIMIT 100`,
+        [id],
+      ),
+      tx.query<{
+        id: string;
+        name: string;
+        bank_name: string | null;
+        currency: string;
+        is_active: boolean;
+        balance_kobo: string;
+      }>(
+        `SELECT b.id, b.name, b.bank_name, b.currency, b.is_active,
+                COALESCE((
+                  SELECT SUM(jl.debit - jl.credit)
+                    FROM journal_lines jl
+                   WHERE jl.tenant_id = b.tenant_id AND jl.account_id = b.ledger_account_id
+                ), 0)::text AS balance_kobo
+           FROM bank_accounts b
+          WHERE b.tenant_id = $1
+          ORDER BY b.is_default DESC, b.name ASC`,
+        [id],
+      ),
+      tx.query<{
+        invoiced_kobo: string;
+        invoice_count: number;
+        billed_kobo: string;
+        bill_count: number;
+        receipts_kobo: string;
+        expenses_kobo: string;
+        customers_count: number;
+        suppliers_count: number;
+      }>(
+        `SELECT
+           COALESCE((SELECT SUM(total) FROM sales_invoices WHERE tenant_id = $1 AND status NOT IN ('draft','cancelled','void')), 0)::text AS invoiced_kobo,
+           (SELECT COUNT(*)::int FROM sales_invoices WHERE tenant_id = $1 AND status NOT IN ('draft','cancelled','void')) AS invoice_count,
+           COALESCE((SELECT SUM(total) FROM bills WHERE tenant_id = $1 AND status NOT IN ('draft','cancelled','void')), 0)::text AS billed_kobo,
+           (SELECT COUNT(*)::int FROM bills WHERE tenant_id = $1 AND status NOT IN ('draft','cancelled','void')) AS bill_count,
+           COALESCE((SELECT SUM(amount) FROM receipts WHERE tenant_id = $1), 0)::text AS receipts_kobo,
+           COALESCE((SELECT SUM(amount) FROM expense_claims WHERE tenant_id = $1 AND status = 'posted'), 0)::text AS expenses_kobo,
+           (SELECT COUNT(*)::int FROM contacts WHERE tenant_id = $1 AND is_customer) AS customers_count,
+           (SELECT COUNT(*)::int FROM contacts WHERE tenant_id = $1 AND is_supplier) AS suppliers_count`,
+        [id],
+      ),
+      tx.query<{
+        id: string;
+        number: string | null;
+        issue_date: string;
+        status: string;
+        total: string;
+        customer_name: string | null;
+      }>(
+        `SELECT i.id, i.number, i.issue_date::text, i.status, i.total::text, c.name AS customer_name
+           FROM sales_invoices i
+           LEFT JOIN contacts c ON c.id = i.contact_id
+          WHERE i.tenant_id = $1
+          ORDER BY i.issue_date DESC, i.created_at DESC
+          LIMIT 25`,
+        [id],
+      ),
+      tx.query<{
+        id: string;
+        number: string | null;
+        bill_date: string;
+        status: string;
+        total: string;
+        supplier_name: string | null;
+      }>(
+        `SELECT b.id, b.number, b.bill_date::text, b.status, b.total::text, c.name AS supplier_name
+           FROM bills b
+           LEFT JOIN contacts c ON c.id = b.contact_id
+          WHERE b.tenant_id = $1
+          ORDER BY b.bill_date DESC, b.created_at DESC
+          LIMIT 25`,
+        [id],
+      ),
+      tx.query<{
+        id: string;
+        number: string | null;
+        received_date: string;
+        method: string;
+        amount: string;
+        customer_name: string | null;
+      }>(
+        `SELECT r.id, r.number, r.received_date::text, r.method, r.amount::text, c.name AS customer_name
+           FROM receipts r
+           LEFT JOIN contacts c ON c.id = r.contact_id
+          WHERE r.tenant_id = $1
+          ORDER BY r.received_date DESC, r.created_at DESC
+          LIMIT 25`,
+        [id],
+      ),
+      tx.query<{
+        id: string;
+        entry_no: string | null;
+        entry_date: string;
+        description: string | null;
+        source_type: string | null;
+        total_debit: string;
+      }>(
+        `SELECT je.id, je.entry_no::text, je.entry_date::text, je.memo AS description, je.source_type,
+                COALESCE((SELECT SUM(debit) FROM journal_lines jl
+                           WHERE jl.tenant_id = je.tenant_id AND jl.entry_id = je.id), 0)::text AS total_debit
+           FROM journal_entries je
+          WHERE je.tenant_id = $1
+          ORDER BY je.entry_date DESC, je.entry_no DESC
+          LIMIT 25`,
+        [id],
+      ),
+      tx
+        .query<{ asset_count: number; total_cost_kobo: string; total_nbv_kobo: string }>(
+          `SELECT COUNT(*)::int AS asset_count,
+                  COALESCE(SUM(purchase_cost), 0)::text AS total_cost_kobo,
+                  COALESCE(SUM(purchase_cost - accumulated_depreciation), 0)::text AS total_nbv_kobo
+             FROM fixed_assets
+            WHERE tenant_id = $1 AND status = 'active'`,
+          [id],
+        )
+        .catch(() => ({
+          rows: [{ asset_count: 0, total_cost_kobo: '0', total_nbv_kobo: '0' }],
+        })),
+      tx
+        .query<{
+          id: string;
+          code: string;
+          name: string;
+          category_name: string | null;
+          purchase_date: string;
+          purchase_cost_kobo: string;
+          accumulated_depreciation_kobo: string;
+          nbv_kobo: string;
+          status: string;
+        }>(
+          `SELECT fa.id, fa.code, fa.name, ac.name AS category_name,
+                  fa.purchase_date::text,
+                  fa.purchase_cost::text AS purchase_cost_kobo,
+                  fa.accumulated_depreciation::text AS accumulated_depreciation_kobo,
+                  (fa.purchase_cost - fa.accumulated_depreciation)::text AS nbv_kobo,
+                  fa.status
+             FROM fixed_assets fa
+             LEFT JOIN asset_categories ac
+               ON ac.id = fa.category_id AND ac.tenant_id = fa.tenant_id
+            WHERE fa.tenant_id = $1
+            ORDER BY fa.purchase_cost DESC, fa.purchase_date DESC
+            LIMIT 50`,
+          [id],
+        )
+        .catch(() => ({ rows: [] })),
+      tx
+        .query<{
+          stocked_item_count: number;
+          warehouse_count: number;
+          total_quantity_milli: string;
+          total_value_kobo: string;
+          catalog_item_count: number;
+        }>(
+          `SELECT
+             (SELECT COUNT(DISTINCT item_id)::int FROM stock_balances WHERE tenant_id = $1 AND quantity_milli <> 0) AS stocked_item_count,
+             (SELECT COUNT(DISTINCT warehouse_id)::int FROM stock_balances WHERE tenant_id = $1 AND quantity_milli <> 0) AS warehouse_count,
+             COALESCE((SELECT SUM(quantity_milli) FROM stock_balances WHERE tenant_id = $1), 0)::text AS total_quantity_milli,
+             COALESCE((SELECT SUM(value) FROM stock_balances WHERE tenant_id = $1), 0)::text AS total_value_kobo,
+             (SELECT COUNT(*)::int FROM items WHERE tenant_id = $1 AND is_active) AS catalog_item_count`,
+          [id],
+        )
+        .catch(() => ({
+          rows: [
+            {
+              stocked_item_count: 0,
+              warehouse_count: 0,
+              total_quantity_milli: '0',
+              total_value_kobo: '0',
+              catalog_item_count: 0,
+            },
+          ],
+        })),
+      tx
+        .query<{
+          item_id: string;
+          item_name: string;
+          sku: string | null;
+          unit: string | null;
+          warehouse_id: string;
+          warehouse_name: string;
+          quantity_milli: string;
+          avg_cost_kobo: string;
+          value_kobo: string;
+        }>(
+          `SELECT sb.item_id, i.name AS item_name, i.sku, i.unit,
+                  sb.warehouse_id, w.name AS warehouse_name,
+                  sb.quantity_milli::text,
+                  sb.avg_cost::text AS avg_cost_kobo,
+                  sb.value::text AS value_kobo
+             FROM stock_balances sb
+             JOIN items i ON i.id = sb.item_id AND i.tenant_id = sb.tenant_id
+             JOIN warehouses w ON w.id = sb.warehouse_id AND w.tenant_id = sb.tenant_id
+            WHERE sb.tenant_id = $1 AND (sb.quantity_milli <> 0 OR sb.value <> 0)
+            ORDER BY sb.value DESC, i.name ASC
+            LIMIT 100`,
+          [id],
+        )
+        .catch(() => ({ rows: [] })),
+      tx.query<{
+        id: string;
+        period_year: number;
+        period_month: number;
+        status: string;
+        total_gross_kobo: string;
+        total_net_kobo: string;
+      }>(
+        `SELECT id, period_year, period_month, status,
+                  COALESCE(total_gross, 0)::text AS total_gross_kobo,
+                  COALESCE(total_net, 0)::text AS total_net_kobo
+             FROM payroll_runs
+            WHERE tenant_id = $1
+            ORDER BY period_year DESC, period_month DESC
+            LIMIT 12`,
+        [id],
+      ),
+    ]);
+
+    // Compute P&L and Balance Sheet totals from trial balance
+    let totalAssets = 0n;
+    let totalLiabilities = 0n;
+    let totalEquity = 0n;
+    let totalRevenue = 0n;
+    let totalExpenses = 0n;
+    for (const row of tb.rows) {
+      const dr = BigInt(row.debit_kobo);
+      const cr = BigInt(row.credit_kobo);
+      if (row.type === 'asset') totalAssets += dr - cr;
+      else if (row.type === 'liability') totalLiabilities += cr - dr;
+      else if (row.type === 'equity') totalEquity += cr - dr;
+      else if (row.type === 'revenue' || row.type === 'income') totalRevenue += cr - dr;
+      else if (row.type === 'expense') totalExpenses += dr - cr;
+    }
+
+    return {
+      consentGranted: true as const,
+      companyName: t.name,
+      version: t.funding_consent_version,
+      grantedAt: t.funding_consent_granted_at,
+      summary: {
+        totalAssetsKobo: totalAssets.toString(),
+        totalLiabilitiesKobo: totalLiabilities.toString(),
+        totalEquityKobo: totalEquity.toString(),
+        totalRevenueKobo: totalRevenue.toString(),
+        totalExpensesKobo: totalExpenses.toString(),
+        netIncomeKobo: (totalRevenue - totalExpenses).toString(),
+        ...(kpiRes.rows[0] ?? {}),
+        assets: assetsRes.rows[0],
+        inventory: inventorySummaryRes.rows[0],
+      },
+      trialBalance: tb.rows,
+      bankAccounts: banks.rows,
+      fixedAssets: fixedAssetsList.rows,
+      inventoryItems: inventoryItemsRes.rows,
+      invoices: invoices.rows,
+      bills: bills.rows,
+      receipts: receipts.rows,
+      journals: journals.rows,
+      payrollRuns: payrollRes.rows,
+    };
+  }
+
   async financialRecords(staff: StaffProfile, id: string, ip?: string) {
     need(staff, 'companies:read');
     return this.db.tx(async (tx) => {
-      const tRes = await tx.query<{
-        id: string;
-        name: string;
-        funding_financial_consent: boolean;
-        funding_consent_version: string | null;
-        funding_consent_granted_at: string | null;
-        funding_consent_revoked_at: string | null;
-      }>(
-        `SELECT id, name, funding_financial_consent, funding_consent_version,
-                funding_consent_granted_at::text, funding_consent_revoked_at::text
-           FROM tenants
-          WHERE id = $1`,
-        [id],
-      );
-      const t = tRes.rows[0];
-      if (!t) throw new DomainError('NOT_FOUND', 404, 'That business was not found');
-
-      if (!t.funding_financial_consent) {
-        return {
-          consentGranted: false as const,
-          version: t.funding_consent_version,
-          grantedAt: t.funding_consent_granted_at,
-          revokedAt: t.funding_consent_revoked_at,
-        };
-      }
-
-      const [tb, banks, kpiRes, invoices, bills, receipts, journals, assetsRes, payrollRes] =
-        await Promise.all([
-          tx.query<{
-            code: string;
-            name: string;
-            type: string;
-            debit_kobo: string;
-            credit_kobo: string;
-          }>(
-            `SELECT a.code, a.name, a.type,
-                    COALESCE(SUM(jl.debit), 0)::text AS debit_kobo,
-                    COALESCE(SUM(jl.credit), 0)::text AS credit_kobo
-               FROM accounts a
-               LEFT JOIN journal_lines jl ON jl.account_id = a.id AND jl.tenant_id = a.tenant_id
-              WHERE a.tenant_id = $1
-              GROUP BY a.id, a.code, a.name, a.type
-              HAVING COALESCE(SUM(jl.debit), 0) <> 0 OR COALESCE(SUM(jl.credit), 0) <> 0
-              ORDER BY a.code ASC
-              LIMIT 100`,
-            [id],
-          ),
-          tx.query<{
-            id: string;
-            name: string;
-            bank_name: string | null;
-            currency: string;
-            is_active: boolean;
-            balance_kobo: string;
-          }>(
-            `SELECT b.id, b.name, b.bank_name, b.currency, b.is_active,
-                    COALESCE((
-                      SELECT SUM(jl.debit - jl.credit)
-                        FROM journal_lines jl
-                       WHERE jl.tenant_id = b.tenant_id AND jl.account_id = b.ledger_account_id
-                    ), 0)::text AS balance_kobo
-               FROM bank_accounts b
-              WHERE b.tenant_id = $1
-              ORDER BY b.is_default DESC, b.name ASC`,
-            [id],
-          ),
-          tx.query<{
-            invoiced_kobo: string;
-            invoice_count: number;
-            billed_kobo: string;
-            bill_count: number;
-            receipts_kobo: string;
-            expenses_kobo: string;
-            customers_count: number;
-            suppliers_count: number;
-          }>(
-            `SELECT
-               COALESCE((SELECT SUM(total) FROM sales_invoices WHERE tenant_id = $1 AND status NOT IN ('draft','cancelled','void')), 0)::text AS invoiced_kobo,
-               (SELECT COUNT(*)::int FROM sales_invoices WHERE tenant_id = $1 AND status NOT IN ('draft','cancelled','void')) AS invoice_count,
-               COALESCE((SELECT SUM(total) FROM bills WHERE tenant_id = $1 AND status NOT IN ('draft','cancelled','void')), 0)::text AS billed_kobo,
-               (SELECT COUNT(*)::int FROM bills WHERE tenant_id = $1 AND status NOT IN ('draft','cancelled','void')) AS bill_count,
-               COALESCE((SELECT SUM(amount) FROM receipts WHERE tenant_id = $1), 0)::text AS receipts_kobo,
-               COALESCE((SELECT SUM(amount) FROM expense_claims WHERE tenant_id = $1 AND status = 'posted'), 0)::text AS expenses_kobo,
-               (SELECT COUNT(*)::int FROM contacts WHERE tenant_id = $1 AND is_customer) AS customers_count,
-               (SELECT COUNT(*)::int FROM contacts WHERE tenant_id = $1 AND is_supplier) AS suppliers_count`,
-            [id],
-          ),
-          tx.query<{
-            id: string;
-            number: string | null;
-            issue_date: string;
-            status: string;
-            total: string;
-            customer_name: string | null;
-          }>(
-            `SELECT i.id, i.number, i.issue_date::text, i.status, i.total::text, c.name AS customer_name
-               FROM sales_invoices i
-               LEFT JOIN contacts c ON c.id = i.contact_id
-              WHERE i.tenant_id = $1
-              ORDER BY i.issue_date DESC, i.created_at DESC
-              LIMIT 25`,
-            [id],
-          ),
-          tx.query<{
-            id: string;
-            number: string | null;
-            bill_date: string;
-            status: string;
-            total: string;
-            supplier_name: string | null;
-          }>(
-            `SELECT b.id, b.number, b.bill_date::text, b.status, b.total::text, c.name AS supplier_name
-               FROM bills b
-               LEFT JOIN contacts c ON c.id = b.contact_id
-              WHERE b.tenant_id = $1
-              ORDER BY b.bill_date DESC, b.created_at DESC
-              LIMIT 25`,
-            [id],
-          ),
-          tx.query<{
-            id: string;
-            number: string | null;
-            received_date: string;
-            method: string;
-            amount: string;
-            customer_name: string | null;
-          }>(
-            `SELECT r.id, r.number, r.received_date::text, r.method, r.amount::text, c.name AS customer_name
-               FROM receipts r
-               LEFT JOIN contacts c ON c.id = r.contact_id
-              WHERE r.tenant_id = $1
-              ORDER BY r.received_date DESC, r.created_at DESC
-              LIMIT 25`,
-            [id],
-          ),
-          tx.query<{
-            id: string;
-            entry_no: string | null;
-            entry_date: string;
-            description: string | null;
-            source_type: string | null;
-            total_debit: string;
-          }>(
-            `SELECT je.id, je.entry_no::text, je.entry_date::text, je.memo AS description, je.source_type,
-                    COALESCE((SELECT SUM(debit) FROM journal_lines jl
-                               WHERE jl.tenant_id = je.tenant_id AND jl.entry_id = je.id), 0)::text AS total_debit
-               FROM journal_entries je
-              WHERE je.tenant_id = $1
-              ORDER BY je.entry_date DESC, je.entry_no DESC
-              LIMIT 25`,
-            [id],
-          ),
-          tx
-            .query<{ asset_count: number; total_cost_kobo: string; total_nbv_kobo: string }>(
-              `SELECT COUNT(*)::int AS asset_count,
-                      COALESCE(SUM(purchase_cost), 0)::text AS total_cost_kobo,
-                      COALESCE(SUM(purchase_cost - accumulated_depreciation), 0)::text AS total_nbv_kobo
-                 FROM fixed_assets
-                WHERE tenant_id = $1 AND status = 'active'`,
-              [id],
-            )
-            .catch(() => ({
-              rows: [{ asset_count: 0, total_cost_kobo: '0', total_nbv_kobo: '0' }],
-            })),
-          tx.query<{
-            id: string;
-            period_year: number;
-            period_month: number;
-            status: string;
-            total_gross_kobo: string;
-            total_net_kobo: string;
-          }>(
-            `SELECT id, period_year, period_month, status,
-                      COALESCE(total_gross, 0)::text AS total_gross_kobo,
-                      COALESCE(total_net, 0)::text AS total_net_kobo
-                 FROM payroll_runs
-                WHERE tenant_id = $1
-                ORDER BY period_year DESC, period_month DESC
-                LIMIT 12`,
-            [id],
-          ),
-        ]);
-
-      // Compute P&L and Balance Sheet totals from trial balance
-      let totalAssets = 0n;
-      let totalLiabilities = 0n;
-      let totalEquity = 0n;
-      let totalRevenue = 0n;
-      let totalExpenses = 0n;
-      for (const row of tb.rows) {
-        const dr = BigInt(row.debit_kobo);
-        const cr = BigInt(row.credit_kobo);
-        if (row.type === 'asset') totalAssets += dr - cr;
-        else if (row.type === 'liability') totalLiabilities += cr - dr;
-        else if (row.type === 'equity') totalEquity += cr - dr;
-        else if (row.type === 'revenue' || row.type === 'income') totalRevenue += cr - dr;
-        else if (row.type === 'expense') totalExpenses += dr - cr;
-      }
+      const data = await this.loadFinancialRecords(tx, id);
+      if (!data.consentGranted) return data;
 
       await this.audit.record(tx, staff, {
         action: 'company.financial_records_viewed',
         entityType: 'tenant',
         entityId: id,
-        summary: `Viewed consented financial records for ${t.name}`,
+        summary: `Viewed consented financial records for ${data.companyName}`,
         ip,
       });
 
+      return data;
+    });
+  }
+
+  async exportFinancialRecordsCsv(staff: StaffProfile, id: string, ip?: string) {
+    need(staff, 'companies:read');
+    return this.db.tx(async (tx) => {
+      const data = await this.loadFinancialRecords(tx, id);
+      if (!data.consentGranted) {
+        throw new DomainError(
+          'CONSENT_REQUIRED',
+          403,
+          'This business has not granted financial data-sharing consent.',
+        );
+      }
+
+      const cell = (v: unknown) => {
+        const s = String(v ?? '');
+        const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+        return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+      };
+      const row = (cols: unknown[]) => cols.map(cell).join(',');
+      const naira = (kobo: string | undefined) => {
+        const v = BigInt(kobo ?? '0');
+        const neg = v < 0n ? '-' : '';
+        const abs = v < 0n ? -v : v;
+        return `${neg}${(abs / 100n).toString()}.${(abs % 100n).toString().padStart(2, '0')}`;
+      };
+      const qty = (milli: string | undefined) => {
+        const v = BigInt(milli ?? '0');
+        const neg = v < 0n ? '-' : '';
+        const abs = v < 0n ? -v : v;
+        const frac = (abs % 1000n).toString().padStart(3, '0').replace(/0+$/, '');
+        return `${neg}${(abs / 1000n).toString()}${frac ? `.${frac}` : ''}`;
+      };
+
+      const lines: string[] = [];
+      lines.push(row(['BARAKAH SUITE — FINANCING APPLICANT FINANCIAL REPORT']));
+      lines.push(row(['Company', data.companyName]));
+      lines.push(row(['Generated At (UTC)', new Date().toISOString()]));
+      lines.push(row(['Consent Granted At', data.grantedAt ?? '']));
+      lines.push(row(['Consent Version', data.version ?? '']));
+      lines.push('');
+
+      lines.push(row(['=== EXECUTIVE SUMMARY (NGN) ===']));
+      lines.push(row(['Metric', 'Value']));
+      lines.push(row(['Total Revenue (NGN)', naira(data.summary.totalRevenueKobo)]));
+      lines.push(row(['Total Expenses (NGN)', naira(data.summary.totalExpensesKobo)]));
+      lines.push(row(['Net Income (NGN)', naira(data.summary.netIncomeKobo)]));
+      lines.push(row(['Total Assets (NGN)', naira(data.summary.totalAssetsKobo)]));
+      lines.push(row(['Total Liabilities (NGN)', naira(data.summary.totalLiabilitiesKobo)]));
+      lines.push(row(['Total Equity (NGN)', naira(data.summary.totalEquityKobo)]));
+      lines.push(
+        row(['Inventory Valuation (NGN)', naira(data.summary.inventory?.total_value_kobo)]),
+      );
+      lines.push(row(['Stocked SKUs', data.summary.inventory?.stocked_item_count ?? 0]));
+      lines.push(row(['Active Fixed Assets Count', data.summary.assets?.asset_count ?? 0]));
+      lines.push(row(['Fixed Assets NBV (NGN)', naira(data.summary.assets?.total_nbv_kobo)]));
+      lines.push(row(['Posted Sales Invoices Count', data.summary.invoice_count ?? 0]));
+      lines.push(row(['Total Invoiced (NGN)', naira(data.summary.invoiced_kobo)]));
+      lines.push(row(['Total Receipts Collected (NGN)', naira(data.summary.receipts_kobo)]));
+      lines.push(row(['Posted Supplier Bills Count', data.summary.bill_count ?? 0]));
+      lines.push(row(['Total Billed (NGN)', naira(data.summary.billed_kobo)]));
+      lines.push('');
+
+      lines.push(row(['=== CASH & BANK ACCOUNTS ===']));
+      lines.push(row(['Account Name', 'Bank', 'Currency', 'Status', 'Ledger Balance (NGN)']));
+      for (const b of data.bankAccounts) {
+        lines.push(
+          row([
+            b.name,
+            b.bank_name ?? '',
+            b.currency,
+            b.is_active ? 'Active' : 'Inactive',
+            naira(b.balance_kobo),
+          ]),
+        );
+      }
+      lines.push('');
+
+      lines.push(row(['=== INVENTORY & STOCK VALUATION ===']));
+      lines.push(
+        row([
+          'Item Name',
+          'SKU',
+          'Warehouse',
+          'Quantity on Hand',
+          'Unit',
+          'Avg Unit Cost (NGN)',
+          'Total Valuation (NGN)',
+        ]),
+      );
+      for (const inv of data.inventoryItems) {
+        lines.push(
+          row([
+            inv.item_name,
+            inv.sku ?? '',
+            inv.warehouse_name,
+            qty(inv.quantity_milli),
+            inv.unit ?? '',
+            naira(inv.avg_cost_kobo),
+            naira(inv.value_kobo),
+          ]),
+        );
+      }
+      lines.push('');
+
+      lines.push(row(['=== FIXED ASSETS REGISTER ===']));
+      lines.push(
+        row([
+          'Asset Code',
+          'Asset Name',
+          'Category',
+          'Purchase Date',
+          'Purchase Cost (NGN)',
+          'Accumulated Depreciation (NGN)',
+          'Net Book Value (NGN)',
+          'Status',
+        ]),
+      );
+      for (const fa of data.fixedAssets) {
+        lines.push(
+          row([
+            fa.code,
+            fa.name,
+            fa.category_name ?? '',
+            fa.purchase_date,
+            naira(fa.purchase_cost_kobo),
+            naira(fa.accumulated_depreciation_kobo),
+            naira(fa.nbv_kobo),
+            fa.status,
+          ]),
+        );
+      }
+      lines.push('');
+
+      lines.push(row(['=== TRIAL BALANCE ===']));
+      lines.push(row(['Code', 'Account', 'Type', 'Debit (NGN)', 'Credit (NGN)']));
+      for (const a of data.trialBalance) {
+        lines.push(row([a.code, a.name, a.type, naira(a.debit_kobo), naira(a.credit_kobo)]));
+      }
+      lines.push('');
+
+      lines.push(row(['=== RECENT SALES INVOICES ===']));
+      lines.push(row(['Number', 'Issue Date', 'Customer', 'Status', 'Total (NGN)']));
+      for (const inv of data.invoices) {
+        lines.push(
+          row([
+            inv.number ?? 'Draft',
+            inv.issue_date,
+            inv.customer_name ?? '',
+            inv.status,
+            naira(inv.total),
+          ]),
+        );
+      }
+      lines.push('');
+
+      lines.push(row(['=== RECENT SUPPLIER BILLS ===']));
+      lines.push(row(['Number', 'Bill Date', 'Supplier', 'Status', 'Total (NGN)']));
+      for (const b of data.bills) {
+        lines.push(
+          row([b.number ?? 'Draft', b.bill_date, b.supplier_name ?? '', b.status, naira(b.total)]),
+        );
+      }
+      lines.push('');
+
+      lines.push(row(['=== RECENT RECEIPTS ===']));
+      lines.push(row(['Number', 'Date', 'Customer', 'Method', 'Amount (NGN)']));
+      for (const r of data.receipts) {
+        lines.push(
+          row([r.number ?? '', r.received_date, r.customer_name ?? '', r.method, naira(r.amount)]),
+        );
+      }
+      lines.push('');
+
+      lines.push(row(['=== RECENT POSTED JOURNALS ===']));
+      lines.push(row(['Entry No', 'Date', 'Source', 'Description', 'Amount (NGN)']));
+      for (const j of data.journals) {
+        lines.push(
+          row([
+            j.entry_no ?? '',
+            j.entry_date,
+            j.source_type ?? '',
+            j.description ?? '',
+            naira(j.total_debit),
+          ]),
+        );
+      }
+      lines.push('');
+
+      lines.push(row(['=== RECENT PAYROLL RUNS ===']));
+      lines.push(row(['Period', 'Status', 'Total Gross (NGN)', 'Total Net (NGN)']));
+      for (const pr of data.payrollRuns) {
+        lines.push(
+          row([
+            `${pr.period_year}-${String(pr.period_month).padStart(2, '0')}`,
+            pr.status,
+            naira(pr.total_gross_kobo),
+            naira(pr.total_net_kobo),
+          ]),
+        );
+      }
+
+      await this.audit.record(tx, staff, {
+        action: 'company.financial_records_exported',
+        entityType: 'tenant',
+        entityId: id,
+        summary: `Exported financial records report (CSV) for ${data.companyName}`,
+        ip,
+      });
+
+      const slug = data.companyName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .slice(0, 40);
       return {
-        consentGranted: true as const,
-        version: t.funding_consent_version,
-        grantedAt: t.funding_consent_granted_at,
-        summary: {
-          totalAssetsKobo: totalAssets.toString(),
-          totalLiabilitiesKobo: totalLiabilities.toString(),
-          totalEquityKobo: totalEquity.toString(),
-          totalRevenueKobo: totalRevenue.toString(),
-          totalExpensesKobo: totalExpenses.toString(),
-          netIncomeKobo: (totalRevenue - totalExpenses).toString(),
-          ...(kpiRes.rows[0] ?? {}),
-          assets: assetsRes.rows[0],
-        },
-        trialBalance: tb.rows,
-        bankAccounts: banks.rows,
-        invoices: invoices.rows,
-        bills: bills.rows,
-        receipts: receipts.rows,
-        journals: journals.rows,
-        payrollRuns: payrollRes.rows,
+        filename: `financial-report-${slug || id.slice(0, 8)}.csv`,
+        csv: lines.join('\r\n'),
       };
     });
   }
