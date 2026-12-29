@@ -49,11 +49,17 @@ import { AdjustmentsService } from './adjustments.service.js';
 import { LandedCostsService } from './landed-costs.service.js';
 import { RecurringDocumentsService } from './recurring-documents.service.js';
 import { TillService } from './till.service.js';
+import { CommissionService } from './commission.service.js';
+import { CooperativeController } from './cooperative.controller.js';
+import { CooperativeService } from './cooperative.service.js';
+import { MarketplacesService } from './marketplaces.service.js';
+import { SellingController } from './selling.controller.js';
 
 import { PaymentMethodsController } from './payment-methods.controller.js';
 import { PaymentMethodsService } from './payment-methods.service.js';
 import { CurrenciesController } from './currencies.controller.js';
 import { CurrenciesService } from './currencies.service.js';
+import { RevaluationService } from './revaluation.service.js';
 @Module({
   imports: [LedgerModule, ReportsModule, BillingModule, InventoryModule],
   controllers: [
@@ -74,6 +80,8 @@ import { CurrenciesService } from './currencies.service.js';
     AccountingExtrasController,
     MoneyController,
     AdjustmentsController,
+    SellingController,
+    CooperativeController,
     CloseController,
   ],
   providers: [
@@ -103,6 +111,10 @@ import { CurrenciesService } from './currencies.service.js';
     LandedCostsService,
     RecurringDocumentsService,
     TillService,
+    RevaluationService,
+    CommissionService,
+    CooperativeService,
+    MarketplacesService,
     ControlChecksService,
     EntryReviewService,
     PeriodsService,

@@ -1,3 +1,16 @@
+import { EntitlementsService } from '../access/entitlements.service.js';
+import {
+  assertForeign,
+  assertNairaDocuments,
+  bankFx,
+  documentCurrency,
+  exchangeLines,
+  foreignView,
+  paymentFxView,
+  rateOn,
+  settleForeign,
+} from './fx.js';
+import { toNaira } from './fx.logic.js';
 import { PaymentMethodsService } from './payment-methods.service.js';
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional, type OnModuleInit } from '@nestjs/common';
@@ -102,6 +115,20 @@ async function buildLines(tx: Tx, lines: BillLineIn[]) {
   }
   return out;
 }
+/** The total in the bill's own currency. */
+function ownTotal(own: z.infer<typeof billSchema>['lines'] | null): string | null {
+  if (!own) return null;
+  return documentTotals(
+    own.map((l) =>
+      lineAmounts({
+        quantityMilli: toMilli(l.quantity),
+        unitPrice: BigInt(l.unitPrice),
+        discountBp: l.discountBp ?? 0,
+        taxRateBp: l.taxRateBp ?? DEFAULT_VAT_BP,
+      }),
+    ),
+  ).total.toString();
+}
 const OUTSTANDING = `b.total - COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.tenant_id = b.tenant_id AND a.bill_id = b.id), 0)`;
 const STATUS_SQL = `CASE WHEN b.status = 'cancelled' THEN 'cancelled' WHEN b.status = 'draft' THEN 'draft'
   WHEN ${OUTSTANDING} <= 0 THEN 'paid' WHEN b.due_date < $TODAY::date THEN 'overdue'
@@ -117,6 +144,7 @@ export class PurchasesService implements OnModuleInit {
     @Inject(Clock) private readonly clock: Clock,
     @Inject(StockService) private readonly stock: StockService,
     @Inject(PaymentMethodsService) private readonly methods: PaymentMethodsService,
+    @Inject(EntitlementsService) private readonly entitlements: EntitlementsService,
     @Optional() @Inject(FreeTierQuotaService) private readonly freeQuota?: FreeTierQuotaService,
   ) {}
   private today = () => lagosDate(this.clock.now());
@@ -187,10 +215,11 @@ export class PurchasesService implements OnModuleInit {
     tenantId: string,
     billId: string,
     lines: Awaited<ReturnType<typeof buildLines>>,
+    own: Array<{ unitPrice: string }> | null = null,
   ) {
     for (const l of lines)
       await tx.query(
-        `INSERT INTO bill_lines (id, tenant_id, bill_id, line_no, account_id, description, quantity_milli, unit_price, discount_bp, tax_rate_bp, gross, discount, net, vat, total, item_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        `INSERT INTO bill_lines (id, tenant_id, bill_id, line_no, account_id, description, quantity_milli, unit_price, discount_bp, tax_rate_bp, gross, discount, net, vat, total, item_id, fx_unit_price) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
         [
           randomUUID(),
           tenantId,
@@ -208,6 +237,7 @@ export class PurchasesService implements OnModuleInit {
           l.vat.toString(),
           l.total.toString(),
           l.itemId ?? null,
+          own?.[l.lineNo - 1]?.unitPrice ?? null,
         ],
       );
   }
@@ -227,14 +257,15 @@ export class PurchasesService implements OnModuleInit {
       const c = await lockContact(tx, i.contactId, 'supplier');
       if (!c.is_active) throw fail('CONTACT_INACTIVE', 422, 'This supplier is inactive');
       await this.assertRefFree(tx, c.id, i.supplierRef);
-      const lines = await buildLines(tx, i.lines);
+      const doc = await documentCurrency(tx, this.entitlements, i, i.billDate);
+      const lines = await buildLines(tx, doc.lines);
       const t = documentTotals(lines);
       if (t.total <= 0n) throw fail('ZERO_BILL', 422, 'A bill must be for more than zero');
       const due = await this.dueDate(c, i.billDate, i.dueDate);
       const branchId = await resolveBranch(tx, i.branchId);
       const id = randomUUID();
       await tx.query(
-        `INSERT INTO bills (id, tenant_id, contact_id, supplier_ref, branch_id, project_id, bill_date, due_date, gross_total, discount_total, net_total, vat_total, total, notes, created_by, department_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        `INSERT INTO bills (id, tenant_id, contact_id, supplier_ref, branch_id, project_id, bill_date, due_date, gross_total, discount_total, net_total, vat_total, total, notes, created_by, department_id, currency, exchange_rate, foreign_total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
         [
           id,
           a.tenantId,
@@ -252,9 +283,12 @@ export class PurchasesService implements OnModuleInit {
           i.notes ?? null,
           a.userId,
           await resolveDepartment(tx, i.departmentId, null),
+          doc.currency,
+          doc.rate,
+          ownTotal(doc.own),
         ],
       );
-      await this.writeLines(tx, a.tenantId, id, lines);
+      await this.writeLines(tx, a.tenantId, id, lines, doc.own);
       if (!opts.skipApproval && (await this.wf.isEnabled(tx, 'bill'))) {
         const w = await this.wf.create(tx, a, {
           docType: 'bill',
@@ -291,15 +325,16 @@ export class PurchasesService implements OnModuleInit {
       if (cur.workflow_id) await this.wf.assertWithAuthor(tx, cur.workflow_id, 'bill', 'edited');
       const c = await lockContact(tx, i.contactId, 'supplier');
       await this.assertRefFree(tx, c.id, i.supplierRef, id);
-      const lines = await buildLines(tx, i.lines);
+      const doc = await documentCurrency(tx, this.entitlements, i, i.billDate);
+      const lines = await buildLines(tx, doc.lines);
       const t = documentTotals(lines);
       if (t.total <= 0n) throw fail('ZERO_BILL', 422, 'A bill must be for more than zero');
       const due = await this.dueDate(c, i.billDate, i.dueDate);
       const branchId = await resolveBranch(tx, i.branchId ?? cur.branch_id ?? undefined);
       await tx.query(`DELETE FROM bill_lines WHERE bill_id=$1`, [id]);
-      await this.writeLines(tx, a.tenantId, id, lines);
+      await this.writeLines(tx, a.tenantId, id, lines, doc.own);
       await tx.query(
-        `UPDATE bills SET contact_id=$2, supplier_ref=$3, branch_id=$4, bill_date=$5, due_date=$6, gross_total=$7, discount_total=$8, net_total=$9, vat_total=$10, total=$11, notes=$12, version=version+1, updated_at=$13, department_id=$14 WHERE id=$1`,
+        `UPDATE bills SET contact_id=$2, supplier_ref=$3, branch_id=$4, bill_date=$5, due_date=$6, gross_total=$7, discount_total=$8, net_total=$9, vat_total=$10, total=$11, notes=$12, version=version+1, updated_at=$13, department_id=$14, currency=$15, exchange_rate=$16, foreign_total=$17 WHERE id=$1`,
         [
           id,
           c.id,
@@ -315,6 +350,9 @@ export class PurchasesService implements OnModuleInit {
           i.notes ?? null,
           this.clock.now().toISOString(),
           await resolveDepartment(tx, i.departmentId, cur.department_id),
+          doc.currency,
+          doc.rate,
+          ownTotal(doc.own),
         ],
       );
       if (cur.workflow_id)
@@ -421,7 +459,7 @@ export class PurchasesService implements OnModuleInit {
         sourceType: 'bill',
         sourceId: id,
         branchId: b.branch_id ?? undefined,
-        currency: b.currency,
+        currency: 'NGN',
         memo: `Bill ${number} from ${c.name}${b.supplier_ref ? ` (${b.supplier_ref})` : ''}`,
         postedBy: a.userId,
         lines: billPostingLines(
@@ -434,6 +472,17 @@ export class PurchasesService implements OnModuleInit {
           c.id,
           b.branch_id ?? undefined,
           received,
+        ).map((l) =>
+          l.accountKey === 'AP_CONTROL' && b.foreign_total !== null
+            ? {
+                ...l,
+                fx: {
+                  currency: b.currency as string,
+                  amount: BigInt(b.foreign_total),
+                  rate: String(b.exchange_rate),
+                },
+              }
+            : l,
         ),
       });
       await tx.query(
@@ -584,6 +633,8 @@ export class PurchasesService implements OnModuleInit {
       billDate: b.bill_d,
       dueDate: b.due_d,
       currency: b.currency,
+      /** the amounts in the supplier's own currency; every other amount here is naira */
+      foreign: foreignView(b, settled, b.status === 'posted'),
       totals: {
         gross: String(b.gross_total),
         discount: String(b.discount_total),
@@ -603,6 +654,7 @@ export class PurchasesService implements OnModuleInit {
         itemId: (l.item_id as string | null) ?? null,
         quantityMilli: String(l.quantity_milli),
         unitPrice: String(l.unit_price),
+        foreignUnitPrice: l.fx_unit_price === null ? null : String(l.fx_unit_price),
         discountBp: l.discount_bp,
         taxRateBp: l.tax_rate_bp,
         net: String(l.net),
@@ -643,7 +695,7 @@ export class PurchasesService implements OnModuleInit {
     return this.db.forTenant(tenantId, async (tx) => {
       const status = STATUS_SQL.replace('$TODAY', '$7');
       const r = await tx.query(
-        `SELECT COUNT(*) OVER()::int AS _total, b.id, b.number, b.supplier_ref, b.contact_id, c.name AS contact_name, b.bill_date::text AS bill_d, b.due_date::text AS due_d, b.total, b.status AS stored, ${OUTSTANDING} AS outstanding, ${status} AS status, w.state AS approval
+        `SELECT COUNT(*) OVER()::int AS _total, b.id, b.number, b.supplier_ref, b.contact_id, c.name AS contact_name, b.bill_date::text AS bill_d, b.due_date::text AS due_d, b.total, b.status AS stored, b.currency, b.exchange_rate, b.foreign_total, ${OUTSTANDING} AS outstanding, ${status} AS status, w.state AS approval
            FROM bills b JOIN contacts c ON c.id=b.contact_id AND c.tenant_id=b.tenant_id
            LEFT JOIN workflow_instances w ON w.id = b.workflow_id AND w.tenant_id = b.tenant_id
           WHERE ($1::text IS NULL OR ${status} = $1) AND ($2::uuid IS NULL OR b.contact_id=$2) AND ($3::date IS NULL OR b.bill_date >= $3) AND ($4::date IS NULL OR b.bill_date <= $4)
@@ -673,6 +725,7 @@ export class PurchasesService implements OnModuleInit {
           dueDate: x.due_d,
           total: String(x.total),
           outstanding: x.stored === 'posted' ? String(x.outstanding) : '0',
+          foreign: foreignView(x, BigInt(x.total) - BigInt(x.outstanding), x.stored === 'posted'),
         })),
       };
     });
@@ -729,18 +782,18 @@ export class PurchasesService implements OnModuleInit {
       const pm = await this.methods.resolve(tx, i.paymentMethodId, i.method);
       i = { ...i, method: pm.kind };
       const c = await lockContact(tx, i.contactId, 'supplier');
-      const amount = BigInt(i.amount);
-      if (amount <= 0n) throw fail('INVALID_AMOUNT', 422, 'The amount must be above zero');
+      const entered = BigInt(i.amount);
+      if (entered <= 0n) throw fail('INVALID_AMOUNT', 422, 'The amount must be above zero');
       const parts = (i.allocations ?? []).map((p) => ({
         billId: p.billId,
         amount: BigInt(p.amount),
       }));
       if (new Set(parts.map((p) => p.billId)).size !== parts.length)
         throw fail('DUPLICATE_ALLOCATION', 422, 'A bill appears twice');
-      if (parts.reduce((s, p) => s + p.amount, 0n) > amount)
+      if (parts.reduce((s, p) => s + p.amount, 0n) > entered)
         throw fail('OVER_ALLOCATION', 422, 'More is allocated than is being paid');
-      const wht = BigInt(i.whtAmount ?? '0');
-      if (wht >= amount)
+      const withheld = BigInt(i.whtAmount ?? '0');
+      if (withheld >= entered)
         throw fail(
           'INVALID_WITHHOLDING',
           422,
@@ -748,6 +801,35 @@ export class PurchasesService implements OnModuleInit {
         );
       const branchId = await resolveBranch(tx, i.branchId);
       await bankCodeFor(tx, i.method, i.bankAccountId); // refuse a bad bank account now, not at posting
+      if (i.currency) await assertForeign(tx, this.entitlements, i.currency);
+      const money = i.currency
+        ? {
+            currency: i.currency,
+            amount: entered,
+            rate: await rateOn(tx, i.currency, i.paymentDate, i.exchangeRate),
+          }
+        : null;
+      if (!money)
+        await assertNairaDocuments(
+          tx,
+          'bills',
+          parts.map((p) => p.billId),
+        );
+      await bankFx(tx, i.method === 'cash' ? null : i.bankAccountId, money);
+      const plan =
+        money && !i.expenseAccountId
+          ? await settleForeign(
+              tx,
+              'supplier',
+              c.id,
+              money,
+              parts.length ? parts.map((p) => ({ id: p.billId, amount: p.amount })) : null,
+            )
+          : null;
+      const amount = plan?.total ?? (money ? toNaira(money.amount, money.rate) : entered);
+      const wht = money ? toNaira(withheld, money.rate) : withheld;
+      if (amount <= wht)
+        throw fail('INVALID_AMOUNT', 422, 'The amount is less than one kobo at that rate');
       if (i.expenseAccountId) {
         const x = await costAccount(tx, i.expenseAccountId);
         const type = (await tx.query(`SELECT type FROM accounts WHERE id=$1`, [x.id])).rows[0]
@@ -768,7 +850,7 @@ export class PurchasesService implements OnModuleInit {
         branchId,
       });
       await tx.query(
-        `INSERT INTO supplier_payments (id, tenant_id, contact_id, branch_id, payment_date, method, amount, reference, notes, allocations, workflow_id, created_by, bank_account_id, expense_account_id, payment_method_id, method_name, wht_total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+        `INSERT INTO supplier_payments (id, tenant_id, contact_id, branch_id, payment_date, method, amount, reference, notes, allocations, workflow_id, created_by, bank_account_id, expense_account_id, payment_method_id, method_name, wht_total, currency, fx_amount, fx_rate, fx_wht, fx_difference) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
         [
           id,
           a.tenantId,
@@ -779,7 +861,13 @@ export class PurchasesService implements OnModuleInit {
           amount.toString(),
           i.reference ?? null,
           i.notes ?? null,
-          JSON.stringify(parts.map((p) => ({ billId: p.billId, amount: p.amount.toString() }))),
+          JSON.stringify(
+            parts.map((p) => ({
+              billId: p.billId,
+              amount: (plan?.parts.find((x) => x.id === p.billId)?.amount ?? p.amount).toString(),
+              ...(money ? { fxAmount: p.amount.toString() } : {}),
+            })),
+          ),
           w.id,
           a.userId,
           i.bankAccountId ?? null,
@@ -787,6 +875,11 @@ export class PurchasesService implements OnModuleInit {
           pm.id,
           pm.name,
           wht.toString(),
+          money?.currency ?? 'NGN',
+          money?.amount.toString() ?? null,
+          money?.rate ?? null,
+          money ? withheld.toString() : '0',
+          plan ? (plan.total - plan.worth).toString() : '0',
         ],
       );
       await this.audit.record(tx, {
@@ -824,17 +917,38 @@ export class PurchasesService implements OnModuleInit {
           409,
           `This payment is ${String(state).replace(/_/g, ' ')}. It must be approved before it is paid`,
         );
-      const amount = BigInt(p.amount);
+      const drafted = p.allocations as Array<{ billId: string; amount: string; fxAmount?: string }>;
       let parts = p.expense_account_id
         ? []
-        : (p.allocations as Array<{ billId: string; amount: string }>).map((x) => ({
-            billId: x.billId,
-            amount: BigInt(x.amount),
-          }));
-      if (!parts.length && !p.expense_account_id) {
+        : drafted.map((x) => ({ billId: x.billId, amount: BigInt(x.amount) }));
+      const money = p.fx_amount
+        ? {
+            currency: p.currency as string,
+            amount: BigInt(p.fx_amount),
+            rate: String(p.fx_rate),
+          }
+        : null;
+      // the bills may have been part paid since the draft, so what this clears is worked out again
+      const plan =
+        money && !p.expense_account_id
+          ? await settleForeign(
+              tx,
+              'supplier',
+              c.id,
+              money,
+              drafted.length
+                ? drafted.map((x) => ({ id: x.billId, amount: BigInt(x.fxAmount!) }))
+                : null,
+            )
+          : null;
+      const amount = plan?.total ?? BigInt(p.amount);
+      /** above zero when the supplier was paid for less naira than the bills stood at */
+      const made = plan ? plan.total - plan.worth : 0n;
+      if (plan) parts = plan.parts.map((x) => ({ billId: x.id, amount: x.amount }));
+      else if (!parts.length && !p.expense_account_id) {
         const owing = (
           await tx.query(
-            `SELECT b.id, b.due_date::text AS due, ${OUTSTANDING} AS outstanding FROM bills b WHERE b.contact_id=$1 AND b.status='posted' ORDER BY b.id FOR UPDATE`,
+            `SELECT b.id, b.due_date::text AS due, ${OUTSTANDING} AS outstanding FROM bills b WHERE b.contact_id=$1 AND b.status='posted' AND b.foreign_total IS NULL ORDER BY b.id FOR UPDATE`,
             [c.id],
           )
         ).rows;
@@ -850,7 +964,14 @@ export class PurchasesService implements OnModuleInit {
       await ensureMapped(tx, a.tenantId, [
         ...(held > 0n ? (['SUPPLIER_ADVANCES'] as const) : []),
         ...(wht > 0n ? (['WHT_PAYABLE'] as const) : []),
+        ...(money ? (['FX_GAIN', 'FX_LOSS'] as const) : []),
       ]);
+      const bankCode = await bankCodeFor(tx, p.method, p.bank_account_id ?? undefined);
+      const bank = await bankFx(
+        tx,
+        p.method === 'cash' ? null : p.bank_account_id,
+        money && { ...money, amount: money.amount - BigInt(p.fx_wht) },
+      );
       const number = await nextNumber(tx, a.tenantId, 'payment', 'PAY-');
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: p.d,
@@ -861,27 +982,44 @@ export class PurchasesService implements OnModuleInit {
         memo: `Payment ${number} to ${c.name}`,
         postedBy: a.userId,
         // For something paid directly the expense itself is posted: expense up, bank or cash down. Otherwise the supplier's payable goes down.
-        lines: p.expense_account_id
-          ? requisitionLines(
-              amount,
-              (await costAccount(tx, p.expense_account_id)).code,
-              p.method as Method,
-              p.branch_id ?? undefined,
-              await bankCodeFor(tx, p.method, p.bank_account_id ?? undefined),
-              wht,
-            )
-          : supplierPaymentLines(
-              amount,
-              p.method as Method,
-              c.id,
-              p.branch_id ?? undefined,
-              await bankCodeFor(tx, p.method, p.bank_account_id ?? undefined),
-              { held, wht, investing: await this.assetPart(tx, parts) },
-            ),
+        lines: [
+          ...(p.expense_account_id
+            ? requisitionLines(
+                amount,
+                (await costAccount(tx, p.expense_account_id)).code,
+                p.method as Method,
+                p.branch_id ?? undefined,
+                bankCode,
+                wht,
+              )
+            : supplierPaymentLines(
+                amount,
+                p.method as Method,
+                c.id,
+                p.branch_id ?? undefined,
+                bankCode,
+                { held, wht, investing: await this.assetPart(tx, parts) },
+              )
+          ).map((l) =>
+            l.credit === undefined || l.accountKey === 'WHT_PAYABLE'
+              ? l
+              : { ...l, credit: l.credit - made, fx: bank },
+          ),
+          ...exchangeLines(made, p.branch_id ?? undefined),
+        ],
       });
       await tx.query(
-        `UPDATE supplier_payments SET status='posted', number=$2, entry_id=$3, posted_at=$4, posted_by=$5, advance_held=$6 WHERE id=$1`,
-        [id, number, entry.id, this.clock.now().toISOString(), a.userId, held.toString()],
+        `UPDATE supplier_payments SET status='posted', number=$2, entry_id=$3, posted_at=$4, posted_by=$5, advance_held=$6, amount=$7, fx_difference=$8 WHERE id=$1`,
+        [
+          id,
+          number,
+          entry.id,
+          this.clock.now().toISOString(),
+          a.userId,
+          held.toString(),
+          amount.toString(),
+          made.toString(),
+        ],
       );
       if (!p.expense_account_id) await this.allocate(tx, a, c.id, 'payment', id, parts);
       await this.wf.transitionSystem(tx, a.tenantId, p.workflow_id, 'post');
@@ -959,6 +1097,8 @@ export class PurchasesService implements OnModuleInit {
           }
         : null,
       amount: String(p.amount),
+      /** what was really paid, when it was not naira */
+      foreign: paymentFxView(p),
       /** kept back for the tax authority: the supplier was paid `amount` less this */
       wht: String(p.wht_total),
       refunded: refunded.toString(),

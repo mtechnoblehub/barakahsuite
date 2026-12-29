@@ -1,4 +1,5 @@
 'use client';
+import { ForeignAmount } from '@/components/currency-fields';
 import { methodName } from '@/components/payment-method-select';
 import { ImportCsv } from '@/components/csv-import';
 import { ExportCsv } from '@/components/list-export';
@@ -120,7 +121,14 @@ export default function SupplierPaymentsPage() {
                       />
                     </td>
                     <td className="num-col">
-                      <Money kobo={p.amount} />
+                      <div>
+                        <Money kobo={p.amount} />
+                        {p.foreign && (
+                          <div className="muted small">
+                            <ForeignAmount currency={p.foreign.currency} minor={p.foreign.amount} />
+                          </div>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

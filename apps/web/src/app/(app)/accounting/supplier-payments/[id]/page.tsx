@@ -12,6 +12,7 @@ import {
   StatusBadge,
   useToast,
 } from '@barakah/ui';
+import { ForeignPaid } from '@/components/currency-fields';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { use } from 'react';
@@ -85,6 +86,7 @@ export default function PaymentPage({ params }: { params: Promise<{ id: string }
           <strong className="approval-big">
             <Money kobo={p.amount} />
           </strong>
+          {p.foreign && <ForeignPaid f={p.foreign} />}
         </div>
         {p.wht && p.wht !== '0' && (
           <div>

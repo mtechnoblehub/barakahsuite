@@ -7,6 +7,7 @@ import {
 } from '@barakah/contracts';
 import { DbService, type Tx } from '../db/db.service.js';
 import { CUSTOMER_KEYS, SUPPLIER_KEYS } from './credits.js';
+import { COOP_BALANCES } from './cooperative.service.js';
 import { PurchasesService } from './purchases.service.js';
 import { SalesService } from './sales.service.js';
 
@@ -79,7 +80,7 @@ export class ControlChecksService {
     const receivables = await this.sales.ageing(tenantId, EVER);
     const payables = await this.purchases.ageing(tenantId, EVER);
     return this.db.forTenant(tenantId, async (tx) => {
-      const one = async (sql: string) => BigInt((await tx.query(sql)).rows[0].v ?? 0);
+      const one = async (sql: string) => BigInt((await tx.query(sql)).rows[0]?.v ?? 0);
       const checks: ControlCheck[] = [];
       const add = (
         key: string,
@@ -109,6 +110,16 @@ export class ControlChecksService {
         BigInt(receivables.totals.net),
         'Receivables ageing',
         '/accounting/reports?r=receivables-ageing',
+      );
+      add(
+        'exchange',
+        'Exchange differences on unpaid invoices and bills',
+        await this.books(tx, ['FX_OPEN_BALANCES']),
+        await one(
+          `SELECT (detail->>'open')::bigint AS v FROM fx_revaluations WHERE status = 'posted' ORDER BY as_of DESC LIMIT 1`,
+        ),
+        'The last revaluation',
+        '/accounting/currencies',
       );
       add(
         'payables',
@@ -233,6 +244,61 @@ export class ControlChecksService {
         'Card disputes',
         '/banking/settlements',
       );
+      add(
+        'marketplace',
+        'Marketplace money not yet paid out',
+        await this.books(tx, ['MARKETPLACE_SETTLEMENT']),
+        await one(`SELECT SUM(amount) AS v FROM marketplace_movements WHERE payout_id IS NULL`),
+        'Marketplace orders',
+        '/accounting/marketplaces',
+      );
+      add(
+        'marketplace_owners',
+        'Owed to owners of goods sold for them',
+        -(await this.books(tx, ['AGENT_SALES_OWED'])),
+        await one(
+          `SELECT COALESCE((SELECT SUM(owner_amount) FROM marketplace_movements), 0)
+                - COALESCE((SELECT SUM(amount) FROM marketplace_owner_payments WHERE status = 'posted'), 0) AS v`,
+        ),
+        'Marketplace orders',
+        '/accounting/marketplaces',
+      );
+      add(
+        'commission',
+        'Commission to pay',
+        -(await this.books(tx, ['COMMISSION_PAYABLE'])),
+        await one(
+          `SELECT COALESCE((SELECT SUM(l.amount) FROM commission_lines l JOIN commission_runs r ON r.id = l.run_id AND r.status = 'posted'), 0)
+                - COALESCE((SELECT SUM(amount) FROM commission_payments WHERE status = 'posted'), 0) AS v`,
+        ),
+        'Commission records',
+        '/accounting/commission',
+      );
+      const coop = async (pots: string) =>
+        one(`SELECT SUM(${pots}) AS v FROM (${COOP_BALANCES}) x`);
+      const refundable = (await tx.query(`SELECT shares_refundable AS r FROM coop_settings`))
+        .rows[0]?.r as boolean | undefined;
+      for (const [key, label, posting, pots] of [
+        [
+          'coop_refundable',
+          'Members’ refundable money',
+          'COOP_REFUNDABLE',
+          refundable ? 'shares + contributions' : 'contributions',
+        ],
+        ['coop_savings', 'Members’ savings', 'COOP_SAVINGS', 'savings'],
+        ['coop_ajo', 'Ajo/Esusu money held', 'COOP_AJO', 'ajo'],
+        ['coop_welfare', 'Members’ welfare money', 'COOP_WELFARE', 'welfare'],
+        ['coop_surplus', 'Surplus to pay members', 'COOP_SURPLUS_DUE', 'surplus'],
+        ['coop_shares', 'Members’ shares', 'COOP_SHARES', refundable ? '0' : 'shares'],
+      ] as const)
+        add(
+          key,
+          label,
+          -(await this.books(tx, [posting])),
+          await coop(pots),
+          'Cooperative members',
+          '/accounting/cooperative',
+        );
       // ------------------------------------------------ funds, Zakah, Waqf and Qard Hasan
       const FUND_LEDGER = (own: string, keys: string) =>
         `SELECT COALESCE(SUM(jl.credit - jl.debit), 0) AS v FROM journal_lines jl

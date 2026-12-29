@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { foreignCurrency, fxRate } from './currency.js';
 
 const kobo = z.string().regex(/^\d{1,15}$/, 'Amount in kobo, digits only');
 const signedKobo = z
@@ -30,6 +31,10 @@ export const bankAccountSchema = z
     openingBalance: kobo.optional(),
 
     openingDate: date.optional(),
+
+    /** left out: naira. `openingBalance` is then in this currency, at `openingRate` */
+    currency: foreignCurrency.optional(),
+    openingRate: fxRate.optional(),
   })
   .strict()
   .refine((v) => !v.bankCode || /^[0-9]{10}$/.test(v.accountNumber ?? ''), {
@@ -46,6 +51,8 @@ export const bankOpeningBalanceSchema = z
     amount: signedKobo,
     date,
     reason: text(300).min(5, 'Say why the opening balance changes'),
+    /** the exchange rate, for an account in another currency */
+    rate: fxRate.optional(),
   })
   .strict();
 
@@ -111,7 +118,7 @@ export const assignLineSchema = z
   .strict();
 
 export const bookLineSchema = z
-  .object({ accountId: z.string().uuid(), memo: text(200).optional() })
+  .object({ accountId: z.string().uuid(), memo: text(200).optional(), rate: fxRate.optional() })
   .strict();
 
 export const reconciliationSchema = z
@@ -126,6 +133,10 @@ export const transferSchema = z
     amount: kobo,
     date,
     reference: text(120).optional(),
+    /** what arrived, in the other account's currency, when the two accounts differ */
+    toAmount: kobo.optional(),
+    /** naira for one unit, when neither side is naira */
+    rate: fxRate.optional(),
   })
   .strict();
 

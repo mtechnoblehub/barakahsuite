@@ -41,7 +41,7 @@ type Basis = 'accrual' | 'cash';
 const ADJUSTING = `(je.journal_type IN ('J17','J19','J20','J21','J24','J40') AND je.source_type <> 'credit_applied')`;
 export const CLOSING_SOURCE = 'year_end_close';
 
-const rowJson = (r: Row) => ({
+export const rowJson = (r: Row) => ({
   kind: r.kind,
   ...(r.key ? { key: r.key } : {}),
   label: r.label,
@@ -58,7 +58,7 @@ const STYLE: Record<Row['kind'], TableRow['style']> = {
   muted: 'muted',
 };
 /** The same rows the screen shows, as a table to export. */
-const rowDoc = (rows: Row[], labels: string[]): Pick<TableDoc, 'columns' | 'rows'> => ({
+export const rowDoc = (rows: Row[], labels: string[]): Pick<TableDoc, 'columns' | 'rows'> => ({
   columns: [
     { key: 'code', label: 'Code', weight: 1 },
     { key: 'name', label: 'Account', weight: labels.length > 4 ? 4 : 6 },
@@ -83,7 +83,7 @@ export class StatementsService {
   ) {}
   private today = () => lagosDate(this.clock.now());
 
-  private async company(tx: Tx): Promise<{ name: string; fyStart: number; method: Basis }> {
+  async company(tx: Tx): Promise<{ name: string; fyStart: number; method: Basis }> {
     const t = (
       await tx.query(
         `SELECT t.name, t.fiscal_year_start_month, s.accounting_method
@@ -99,7 +99,7 @@ export class StatementsService {
 
   private filters = filterNames;
 
-  private range(q: { from?: string; to?: string }, fyStart: number): Span {
+  range(q: { from?: string; to?: string }, fyStart: number): Span {
     const to = q.to ?? this.today();
     const from = q.from ?? fiscalYearStart(to, fyStart);
     if (from > to) throw fail('INVALID_RANGE', 422, 'The start date is after the end date');
@@ -128,7 +128,7 @@ export class StatementsService {
 
   /** `$1` to `$3` narrow the lines; the caller's own parameters follow. */
   /** Debits and credits of every account between two dates. `where` further limits the entries. */
-  private async sums(
+  async sums(
     tx: Tx,
     f: Filters,
     from: string | null,
@@ -145,7 +145,7 @@ export class StatementsService {
     return new Map(r.rows.map((x) => [x.id as string, { d: BigInt(x.d), c: BigInt(x.c) }]));
   }
 
-  private async accounts(tx: Tx): Promise<Array<Omit<Acc, 'net'>>> {
+  async accounts(tx: Tx): Promise<Array<Omit<Acc, 'net'>>> {
     // Money whose sender is unknown is settled as soon as it is matched, whatever its account's class.
     const r = await tx.query(
       `SELECT a.id, a.code, a.name, a.type, a.subtype,
@@ -558,7 +558,8 @@ export class StatementsService {
       ),
     );
     const books = cashFlow(rows, accum);
-    const flows = direct.operating.total + direct.investing.total + direct.financing.total;
+    const flows =
+      direct.operating.total + direct.investing.total + direct.financing.total + direct.exchange;
     const netChange = books.closingCash - books.openingCash;
     // Cash that came from or went to another branch in one entry; for the whole business there is none.
     const branches = netChange - flows;
@@ -671,6 +672,11 @@ export class StatementsService {
           amounts: all((c) => c.direct.financing.total),
         },
         ...optional(
+          'exchange',
+          'Effect of exchange rates on cash held',
+          all((c) => c.direct.exchange),
+        ),
+        ...optional(
           'branches',
           'Moved between branches',
           all((c) => c.branches),
@@ -730,6 +736,7 @@ export class StatementsService {
         },
         investing: { lines: lines(c.direct.investing.lines), total: s(c.direct.investing.total) },
         financing: { lines: lines(c.direct.financing.lines), total: s(c.direct.financing.total) },
+        exchange: s(c.direct.exchange),
         cashAccounts: c.books.cashAccounts.map((x) => ({
           accountId: x.id,
           code: x.code,

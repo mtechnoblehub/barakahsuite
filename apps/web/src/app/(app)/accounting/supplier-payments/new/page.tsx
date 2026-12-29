@@ -18,6 +18,7 @@ import { type FormEvent, Suspense, useRef, useState, useCallback } from 'react';
 import { api, newIdempotencyKey } from '@/lib/api';
 import { lagosToday } from '@/lib/invoice-form';
 import { BankSelect } from '@/components/bank-select';
+import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import type { Contact, SupplierPayment } from '@/lib/types';
@@ -38,6 +39,11 @@ function NewPayment() {
   const preset = params.get('amount');
   const [amount, setAmount] = useState(
     preset && /^\d+$/.test(preset) ? formatNaira(preset, { symbol: false }) : '',
+  );
+  const cur = useMoneyCurrency(
+    params.get('currency')
+      ? { currency: params.get('currency')!, rate: params.get('rate') ?? '' }
+      : null,
   );
   const [method, setMethod] = useState('bank_transfer');
   // the business's own payment method; `method` is the kind it posts as
@@ -79,6 +85,7 @@ function NewPayment() {
       kobo === null ||
       kobo <= 0n ||
       badWht ||
+      cur.invalid ||
       (purpose === 'expense' && !expenseId)
     )
       return;
@@ -92,6 +99,7 @@ function NewPayment() {
           method,
           ...(methodId ? { paymentMethodId: methodId } : {}),
           amount: kobo.toString(),
+          ...cur.body,
           ...(whtKobo ? { whtAmount: whtKobo.toString() } : {}),
           ...(method !== 'cash' && bankId ? { bankAccountId: bankId } : {}),
           ...(purpose === 'expense' ? { expenseAccountId: expenseId } : {}),
@@ -156,7 +164,7 @@ function NewPayment() {
               </SelectField>
             )}
             <TextField
-              label="Amount (₦)"
+              label={`Amount (${cur.symbol.trim()})`}
               inputMode="decimal"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
@@ -168,13 +176,13 @@ function NewPayment() {
               }
             />
             <TextField
-              label="Withholding tax to keep back (₦)"
+              label={`Withholding tax to keep back (${cur.symbol.trim()})`}
               inputMode="decimal"
               value={wht}
               onChange={(e) => setWht(e.target.value)}
               hint={
                 whtKobo && kobo && !badWht
-                  ? `The supplier receives ${formatNaira((kobo - whtKobo).toString())}. You pay the rest to the tax authority.`
+                  ? `The supplier receives ${cur.show(kobo - whtKobo)}. You pay the rest to the tax authority.`
                   : 'Optional. Part of the amount above that you pay to the tax authority instead.'
               }
               error={
@@ -183,6 +191,12 @@ function NewPayment() {
                   : undefined
               }
             />
+            <CurrencyFields
+              c={cur}
+              tried={tried}
+              hint="What the supplier is paid in. Their bills in this currency are settled."
+              onSwitch={() => setBankId('')}
+            />
             <PaymentMethodSelect value={methodId} kind={method} onChange={pickMethod} />
             <BankSelect
               label="Paid from"
@@ -190,6 +204,7 @@ function NewPayment() {
               value={bankId}
               onChange={setBankId}
               onMethod={setMethod}
+              currency={cur.code}
             />
             <TextField
               label="Payment date"

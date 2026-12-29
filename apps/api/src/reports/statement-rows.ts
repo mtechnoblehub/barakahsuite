@@ -380,7 +380,13 @@ export function cashSections(lines: CashLine[]) {
     investing: new Map<string, CashLine>(),
     financing: new Map<string, CashLine>(),
   };
+  /** what a change of rate did to foreign money held: it moved no cash */
+  let exchange = 0n;
   for (const l of lines) {
+    if (l.sourceType === 'fx_revaluation') {
+      exchange += l.amount;
+      continue;
+    }
     const c = classifyCash(l);
     if (c.section === 'operating') operating.set(c.key!, (operating.get(c.key!) ?? 0n) + l.amount);
     else {
@@ -400,6 +406,7 @@ export function cashSections(lines: CashLine[]) {
     operating: { lines: op, total: op.reduce((s, l) => s + l.amount, 0n) },
     investing: list(accounts.investing),
     financing: list(accounts.financing),
+    exchange,
   };
 }
 

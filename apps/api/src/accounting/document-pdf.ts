@@ -14,6 +14,8 @@ export interface DocLayout {
   company: { name: string; lines: string[]; logo?: Buffer };
   kind: string; // INVOICE, RECEIPT, CREDIT NOTE, WAYBILL
   number: string | null;
+  /** what the totals are in; naira unless said */
+  currency?: string;
   status?: string;
 
   watermark?: string;
@@ -304,7 +306,7 @@ export async function renderDocument(d: DocLayout, generatedAt: Date): Promise<B
         .fontSize(t.strong ? 11 : 9.5)
         .fillColor(INK);
       doc.text(t.label, L + W * 0.5, y, { width: W * 0.25, align: 'right', lineBreak: false });
-      doc.text(naira(t.value), L + W * 0.75, y, {
+      doc.text(`${d.currency ?? 'NGN'} ${formatKobo(t.value)}`, L + W * 0.75, y, {
         width: W * 0.25,
         align: 'right',
         lineBreak: false,

@@ -28,12 +28,8 @@ import { messageFor } from '@/lib/messages';
 import { toMilliExact } from '@/lib/quantity';
 import { VatToggle } from '@/components/vat-toggle';
 import { useApi } from '@/lib/queries';
-import {
-  convertMinorToNgnKobo,
-  formatForeignMinor,
-  useWebCurrency,
-  withFxNote,
-} from '@/lib/currency';
+import { convertMinorToNgnKobo, formatForeignMinor } from '@/lib/currency';
+import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
 import { useSession } from '@/lib/session';
 import { ScanBox } from '@/components/barcode';
 import { ComboInput } from '@/components/combo-input';
@@ -53,7 +49,7 @@ function initialLines(inv?: Invoice): FormLine[] {
     key: crypto.randomUUID(),
     description: l.description,
     quantity: milliToText(l.quantityMilli),
-    unitPrice: formatNaira(l.unitPrice, { symbol: false }),
+    unitPrice: formatNaira(l.foreignUnitPrice ?? l.unitPrice, { symbol: false }),
     discountPercent: bpToPercent(l.discountBp),
     vatPercent: bpToPercent(l.taxRateBp),
     whtPercent: bpToPercent(l.whtRateBp ?? 0),
@@ -71,29 +67,7 @@ export function InvoiceForm({
   const toast = useToast();
   const qc = useQueryClient();
   const { state, can, hasModule } = useSession();
-  const webCurrency = useWebCurrency();
-  const [docCurrency, setDocCurrency] = useState('NGN');
-  const [fxRateText, setFxRateText] = useState('');
-  const selectedCurrencyInfo = webCurrency.supported.find((c) => c.code === docCurrency) ?? {
-    code: 'NGN',
-    name: 'Nigerian Naira',
-    symbol: '₦',
-    isBase: true,
-  };
-  const isForeignDoc = webCurrency.enabled && docCurrency !== 'NGN';
-  const parsedFxRate = isForeignDoc
-    ? Number(fxRateText || webCurrency.rateFor(docCurrency) || 0)
-    : 1;
-  const invalidFxRate = isForeignDoc && (!Number.isFinite(parsedFxRate) || parsedFxRate <= 0);
-  const chooseDocCurrency = (next: string) => {
-    setDocCurrency(next);
-    if (next === 'NGN') {
-      setFxRateText('');
-    } else {
-      const r = webCurrency.rateFor(next);
-      setFxRateText(r ? String(r) : '');
-    }
-  };
+  const cur = useMoneyCurrency(invoice?.foreign);
   const allowedBranch = (id: string) =>
     state.status !== 'ready' ||
     !state.access ||
@@ -209,7 +183,7 @@ export function InvoiceForm({
           ? {
               ...line,
               description: hit.name,
-              unitPrice: formatNaira(hit.unitPrice, { symbol: false }),
+              unitPrice: cur.fromNaira(hit.unitPrice),
               vatPercent: bpToPercent(hit.taxRateBp),
             }
           : line;
@@ -265,11 +239,8 @@ export function InvoiceForm({
   const submit = (issue: boolean) => (e?: FormEvent) => {
     e?.preventDefault();
     setTried(true);
-    if (missingCustomer || !allValid || dueBeforeIssue || hasStockError || invalidFxRate) return;
+    if (missingCustomer || !allValid || dueBeforeIssue || hasStockError || cur.invalid) return;
     void save.run(async () => {
-      const finalNotes = isForeignDoc
-        ? withFxNote(notes, docCurrency, selectedCurrencyInfo.symbol, totals.total, parsedFxRate)
-        : notes.trim();
       const body = {
         contactId,
         issueDate,
@@ -287,12 +258,10 @@ export function InvoiceForm({
           : invoice?.vatWithheld
             ? { vatWithheld: false }
             : {}),
-        ...(finalNotes ? { notes: finalNotes } : {}),
+        ...(notes.trim() ? { notes: notes.trim() } : {}),
+        ...cur.body,
         lines: checks.map((c) => ({
           ...c.payload!,
-          unitPrice: isForeignDoc
-            ? convertMinorToNgnKobo(c.payload!.unitPrice, parsedFxRate)
-            : c.payload!.unitPrice,
           ...(revenueId ? { revenueAccountId: revenueId } : {}),
         })),
       };
@@ -518,49 +487,7 @@ export function InvoiceForm({
                 : undefined
             }
           />
-          {webCurrency.enabled && !invoice && (
-            <>
-              <SelectField
-                label="Currency"
-                value={docCurrency}
-                onChange={(e) => chooseDocCurrency(e.target.value)}
-                hint={
-                  isForeignDoc
-                    ? `Line prices entered in ${docCurrency} are converted to NGN in the ledger.`
-                    : 'Base ledger currency is NGN. Switch to bill in a foreign currency.'
-                }
-              >
-                {webCurrency.supported.map((c) => {
-                  const r = webCurrency.rateFor(c.code);
-                  return (
-                    <option key={c.code} value={c.code}>
-                      {c.symbol} {c.code} — {c.name}
-                      {!c.isBase && r
-                        ? ` (₦${r.toLocaleString('en-NG', { maximumFractionDigits: 2 })})`
-                        : ''}
-                    </option>
-                  );
-                })}
-              </SelectField>
-              {isForeignDoc && (
-                <TextField
-                  label={`Exchange rate (₦ per 1 ${docCurrency})`}
-                  type="number"
-                  step="any"
-                  min="0.0001"
-                  value={fxRateText}
-                  onChange={(e) => setFxRateText(e.target.value)}
-                  required
-                  error={
-                    tried && invalidFxRate
-                      ? `Enter a valid NGN exchange rate for ${docCurrency}.`
-                      : undefined
-                  }
-                  hint="Pre-filled from your live/saved FX rate. Editable for this invoice."
-                />
-              )}
-            </>
-          )}
+          <CurrencyFields c={cur} tried={tried} />
         </div>
         {customers.isSuccess && customers.data.contacts.length === 0 && (
           <p className="muted small">
@@ -596,7 +523,7 @@ export function InvoiceForm({
               <tr>
                 <th>Description</th>
                 <th>Qty</th>
-                <th>Price (₦)</th>
+                <th>Price ({cur.symbol.trim()})</th>
                 <th>Disc. %</th>
                 <th>VAT</th>
                 <th>WHT</th>
@@ -631,7 +558,7 @@ export function InvoiceForm({
                             hit && l.unitPrice.trim() === ''
                               ? {
                                   description: hit.name,
-                                  unitPrice: formatNaira(hit.unitPrice, { symbol: false }),
+                                  unitPrice: cur.fromNaira(hit.unitPrice),
                                   vatPercent: bpToPercent(hit.taxRateBp),
                                   itemId: hit.id,
                                 }
@@ -785,8 +712,8 @@ export function InvoiceForm({
             <div>
               <dt>Subtotal</dt>
               <dd className="money">
-                {isForeignDoc
-                  ? formatForeignMinor(totals.gross, selectedCurrencyInfo.symbol)
+                {cur.foreign
+                  ? formatForeignMinor(totals.gross, cur.symbol)
                   : formatNaira(totals.gross)}
               </dd>
             </div>
@@ -795,8 +722,8 @@ export function InvoiceForm({
                 <dt>Discount</dt>
                 <dd className="money">
                   -
-                  {isForeignDoc
-                    ? formatForeignMinor(totals.discount, selectedCurrencyInfo.symbol)
+                  {cur.foreign
+                    ? formatForeignMinor(totals.discount, cur.symbol)
                     : formatNaira(totals.discount)}
                 </dd>
               </div>
@@ -804,9 +731,7 @@ export function InvoiceForm({
             <div>
               <dt>VAT</dt>
               <dd className="money">
-                {isForeignDoc
-                  ? formatForeignMinor(totals.vat, selectedCurrencyInfo.symbol)
-                  : formatNaira(totals.vat)}
+                {cur.foreign ? formatForeignMinor(totals.vat, cur.symbol) : formatNaira(totals.vat)}
               </dd>
             </div>
             {vatWithheld && totals.vat > 0n && (
@@ -814,8 +739,8 @@ export function InvoiceForm({
                 <dt>Less: Withholding VAT</dt>
                 <dd className="money">
                   -
-                  {isForeignDoc
-                    ? formatForeignMinor(totals.vat, selectedCurrencyInfo.symbol)
+                  {cur.foreign
+                    ? formatForeignMinor(totals.vat, cur.symbol)
                     : formatNaira(totals.vat)}
                 </dd>
               </div>
@@ -825,31 +750,31 @@ export function InvoiceForm({
                 <dt>Less: WHT</dt>
                 <dd className="money">
                   -
-                  {isForeignDoc
-                    ? formatForeignMinor(totals.wht ?? 0n, selectedCurrencyInfo.symbol)
+                  {cur.foreign
+                    ? formatForeignMinor(totals.wht ?? 0n, cur.symbol)
                     : formatNaira(totals.wht ?? 0n)}
                 </dd>
               </div>
             )}
             <div className="grand">
-              <dt>Total{isForeignDoc ? ` (${docCurrency})` : ''}</dt>
+              <dt>Total{cur.foreign ? ` (${cur.code})` : ''}</dt>
               <dd className="money">
-                {isForeignDoc
+                {cur.foreign
                   ? formatForeignMinor(
                       vatWithheld ? totals.total - totals.vat : totals.total,
-                      selectedCurrencyInfo.symbol,
+                      cur.symbol,
                     )
                   : formatNaira(vatWithheld ? totals.total - totals.vat : totals.total)}
               </dd>
             </div>
-            {isForeignDoc && !invalidFxRate && (
+            {cur.foreign && !cur.invalid && (
               <div>
-                <dt>NGN ledger equivalent</dt>
+                <dt>In naira, in your books</dt>
                 <dd className="money">
                   {formatNaira(
                     convertMinorToNgnKobo(
                       (vatWithheld ? totals.total - totals.vat : totals.total).toString(),
-                      parsedFxRate,
+                      cur.rate,
                     ),
                   )}
                 </dd>

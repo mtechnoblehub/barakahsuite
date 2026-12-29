@@ -1,17 +1,8 @@
 'use client';
-import {
-  Alert,
-  Button,
-  EmptyState,
-  Icon,
-  Money,
-  PageHead,
-  Skeleton,
-  Stat,
-  TextField,
-} from '@barakah/ui';
+import { Alert, Button, EmptyState, Icon, PageHead, Skeleton, Stat, TextField } from '@barakah/ui';
 import Link from 'next/link';
 import { use, useState } from 'react';
+import { AccountCurrencyProvider, Amount } from '@/components/currency-fields';
 import { apiFile, saveFile } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
@@ -74,25 +65,25 @@ export default function CashBookPage({ params }: { params: Promise<{ accountId: 
           {q.error.status === 404 ? 'That account was not found.' : q.error.message}
         </Alert>
       ) : (
-        <>
+        <AccountCurrencyProvider currency={q.data.account.currency}>
           <div className="stats">
             <Stat
               label="Opening balance"
               icon="book-open-text"
-              value={<Money kobo={q.data.openingBalance} />}
+              value={<Amount kobo={q.data.openingBalance} />}
               hint={from ? `On ${showDate(from)}` : 'At the start'}
             />
             <Stat
               label="Received"
               icon="arrow-down-right"
-              value={<Money kobo={q.data.totalReceived} />}
+              value={<Amount kobo={q.data.totalReceived} />}
               hint="Money in"
             />
             <Stat
               label="Paid out"
               icon="arrow-up-right"
               chip="red"
-              value={<Money kobo={q.data.totalPaid} />}
+              value={<Amount kobo={q.data.totalPaid} />}
               hint="Money out"
             />
             <Stat
@@ -101,7 +92,7 @@ export default function CashBookPage({ params }: { params: Promise<{ accountId: 
               chip="gold"
               value={
                 <span data-testid="closing">
-                  <Money kobo={q.data.closingBalance} />
+                  <Amount kobo={q.data.closingBalance} />
                 </span>
               }
               hint={to ? `On ${showDate(to)}` : 'Now'}
@@ -133,13 +124,13 @@ export default function CashBookPage({ params }: { params: Promise<{ accountId: 
                         {r.reversal ? ' (reversed)' : ''}
                       </td>
                       <td className="num-col in">
-                        {r.received !== '0' ? <Money kobo={r.received} /> : ''}
+                        {r.received !== '0' ? <Amount kobo={r.received} /> : ''}
                       </td>
                       <td className="num-col out">
-                        {r.paid !== '0' ? <Money kobo={r.paid} /> : ''}
+                        {r.paid !== '0' ? <Amount kobo={r.paid} /> : ''}
                       </td>
                       <td className="num-col bal">
-                        <Money kobo={r.balance} />
+                        <Amount kobo={r.balance} />
                       </td>
                     </tr>
                   ))}
@@ -147,7 +138,7 @@ export default function CashBookPage({ params }: { params: Promise<{ accountId: 
               </table>
             </div>
           )}
-        </>
+        </AccountCurrencyProvider>
       )}
     </>
   );

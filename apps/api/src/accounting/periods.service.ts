@@ -1,3 +1,4 @@
+import { RevaluationService } from './revaluation.service.js';
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type { CloseCheck } from '@barakah/contracts';
@@ -39,6 +40,7 @@ export class PeriodsService {
     @Inject(StatementsService) private readonly statements: StatementsService,
     @Inject(ControlChecksService) private readonly controls: ControlChecksService,
     @Inject(EntryReviewService) private readonly reviews: EntryReviewService,
+    @Inject(RevaluationService) private readonly revaluation: RevaluationService,
   ) {}
   private today = () => lagosDate(this.clock.now());
 
@@ -223,6 +225,15 @@ export class PeriodsService {
         banks.length ? `Not reconciled to ${p.end}: ${banks.join(', ')}` : null,
         'Every account with movements is reconciled',
         '/banking',
+      );
+      add(
+        'exchange',
+        'Balances in other currencies are at the rates of the last day',
+        (await this.revaluation.waiting(tx, p.end))
+          ? `Money held or owed in other currencies is not revalued to ${p.end}`
+          : null,
+        'Revalued, or nothing is held in another currency',
+        '/accounting/currencies',
       );
       const wrong = control.checks.filter((c) => !c.agrees).map((c) => c.label.toLowerCase());
       add(

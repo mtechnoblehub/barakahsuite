@@ -13,6 +13,7 @@ import {
   TextField,
   useToast,
 } from '@barakah/ui';
+import { ForeignAmount, ForeignTotals } from '@/components/currency-fields';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { ApprovalBanner } from '@/components/approval-banner';
@@ -66,7 +67,9 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
   const gated = b.status === 'draft' && Boolean(b.workflowId);
   const withAuthor = !gated || ['draft', 'changes_requested'].includes(b.approval ?? 'draft');
   const owing = ['open', 'partially_paid', 'overdue'].includes(b.status);
-  const payHref = `/accounting/supplier-payments/new?contactId=${b.contact.id}&amount=${b.outstanding}`;
+  const payHref = `/accounting/supplier-payments/new?contactId=${b.contact.id}${
+    b.foreign ? `&currency=${b.foreign.currency}` : ''
+  }&amount=${b.foreign?.outstanding ?? b.outstanding}`;
   const run = (label: string, fn: () => Promise<void>) =>
     void act.run(async () => {
       await fn();
@@ -262,6 +265,11 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
                     <td className="num-col">{qty(l.quantityMilli)}</td>
                     <td className="num-col">
                       <Money kobo={l.unitPrice} />
+                      {b.foreign && l.foreignUnitPrice && (
+                        <div className="muted small">
+                          <ForeignAmount currency={b.foreign.currency} minor={l.foreignUnitPrice} />
+                        </div>
+                      )}
                     </td>
                     <td className="num-col">{bpToPercent(l.taxRateBp)}%</td>
                     <td className="num-col">
@@ -315,6 +323,7 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
               )}
             </dl>
           </Card>
+          {b.foreign && <ForeignTotals f={b.foreign} issued={owing} />}
           <Attachments type="bill" id={b.id} canAdd={can('accounting:bill:edit')} />
           <ApprovalTrail workflowId={b.workflowId ?? null} />
           {(b.goodsReceipts?.length ?? 0) > 0 && (

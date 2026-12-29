@@ -8,7 +8,7 @@ import { useSession } from '@/lib/session';
 import { useSubmit } from '@/lib/use-submit';
 
 type Json = Record<string, any>;
-interface Row {
+export interface Row {
   kind: 'heading' | 'subheading' | 'line' | 'subtotal' | 'total' | 'muted';
   key?: string;
   label: string;
@@ -51,7 +51,7 @@ const TEST_ID: Record<string, string> = {
   closingCash: 'closing-cash',
 };
 
-function StatementTable({
+export function StatementTable({
   caption,
   rows,
   columns,
@@ -116,7 +116,7 @@ function StatementTable({
                     className="num-col"
                     data-testid={r.key && c === main ? TEST_ID[r.key] : undefined}
                   >
-                    {r.amounts && <Amount kobo={r.amounts[c] ?? '0'} />}
+                    {r.amounts && r.amounts[c] !== '' && <Amount kobo={r.amounts[c] ?? '0'} />}
                   </td>
                 ))}
               </tr>

@@ -1,4 +1,5 @@
 'use client';
+import { ForeignAmount } from '@/components/currency-fields';
 import { methodName } from '@/components/payment-method-select';
 import { ImportCsv } from '@/components/csv-import';
 import { ExportCsv } from '@/components/list-export';
@@ -104,7 +105,14 @@ export default function ReceiptsPage() {
                     <td>{methodName(r)}</td>
                     <td>{r.bank ?? 'Cash'}</td>
                     <td className="num-col">
-                      <Money kobo={r.amount} />
+                      <div>
+                        <Money kobo={r.amount} />
+                        {r.foreign && (
+                          <div className="muted small">
+                            <ForeignAmount currency={r.foreign.currency} minor={r.foreign.amount} />
+                          </div>
+                        )}
+                      </div>
                     </td>
                     <td className="num-col">
                       <Money kobo={r.unallocated} />

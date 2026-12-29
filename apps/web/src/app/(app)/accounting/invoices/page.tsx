@@ -1,4 +1,5 @@
 'use client';
+import { ForeignAmount } from '@/components/currency-fields';
 import { ImportCsv } from '@/components/csv-import';
 import { ExportCsv } from '@/components/list-export';
 import {
@@ -219,7 +220,17 @@ function InvoicesView() {
                         />
                       </td>
                       <td className="num-col">
-                        <Money kobo={i.total} />
+                        <div>
+                          <Money kobo={i.total} />
+                          {i.foreign && (
+                            <div className="muted small">
+                              <ForeignAmount
+                                currency={i.foreign.currency}
+                                minor={i.foreign.total}
+                              />
+                            </div>
+                          )}
+                        </div>
                       </td>
                       <td className="num-col">
                         <Money kobo={i.outstanding} />

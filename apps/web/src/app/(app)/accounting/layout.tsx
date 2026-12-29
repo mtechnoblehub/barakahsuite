@@ -67,6 +67,24 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         permission: 'accounting:payment:read',
       },
       {
+        key: 'marketplaces',
+        href: '/accounting/marketplaces',
+        label: 'Marketplaces',
+        permission: 'accounting:payment:read',
+      },
+      {
+        key: 'cooperative',
+        href: '/accounting/cooperative',
+        label: 'Cooperative',
+        permission: 'accounting:payment:read',
+      },
+      {
+        key: 'commission',
+        href: '/accounting/commission',
+        label: 'Commission',
+        permission: 'accounting:payment:read',
+      },
+      {
         key: 'waybills',
         href: '/accounting/waybills',
         label: 'Waybills',
@@ -175,6 +193,18 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         permission: 'reports:report:read',
       },
       {
+        key: 'foreignBalances',
+        href: '/accounting/currencies',
+        label: 'Foreign balances',
+        permission: 'accounting:period:read',
+      },
+      {
+        key: 'groupStatements',
+        href: '/accounting/group',
+        label: 'Group of companies',
+        permission: 'accounting:period:read',
+      },
+      {
         key: 'taxRates',
         href: '/accounting/tax',
         label: 'Tax rates',
@@ -193,6 +223,8 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
 /** Trading-only screens a charity on the Zakah & Waqf plan does not need. */
 const NOT_FOR_CHARITIES = new Set([
   '/accounting/till',
+  '/accounting/marketplaces',
+  '/accounting/commission',
   '/accounting/landed-costs',
   '/accounting/quick-sale',
   '/accounting/waybills',

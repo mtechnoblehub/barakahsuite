@@ -374,7 +374,17 @@ describe('what is not a sale (AT14, AT18, AT26, AT29, AT38)', () => {
     const c = await company('No Sales');
     await journal(c, '1103', '3101', 500);
     await move(c, TODAY, 'manual_journal', '1103', '2301', 300);
-    await journal(c, '1103', '2502', 200, { type: 'J36' }); // a member's savings
+    const saver = await P.post(c.token, '/accounting/cooperative/members', {
+      person: { name: 'Saver' },
+      joinedOn: TODAY,
+    }).expect(201);
+    await P.post(c.token, '/accounting/cooperative/payments', {
+      memberId: saver.body.id,
+      kind: 'savings',
+      amount: k(200),
+      date: TODAY,
+      method: 'cash',
+    }).expect(201);
     await journal(c, '3106', '1103', 50); // the owner's own shopping
     const ids = [await accountOf(c, '1103'), await accountOf(c, '1105')];
     await P.post(c.token, '/accounting/transfers', {

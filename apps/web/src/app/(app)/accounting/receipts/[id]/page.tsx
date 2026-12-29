@@ -15,6 +15,7 @@ import {
   TextField,
   useToast,
 } from '@barakah/ui';
+import { ForeignPaid } from '@/components/currency-fields';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { use, useState } from 'react';
@@ -187,6 +188,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
           <strong className="approval-big">
             <Money kobo={r.amount} />
           </strong>
+          {r.foreign && <ForeignPaid f={r.foreign} />}
         </div>
         <div>
           <span className="muted small">Customer</span>

@@ -14,6 +14,9 @@ import type {
 } from '@barakah/contracts';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
+import { EntitlementsService } from '../access/entitlements.service.js';
+import { assertForeign, converted, isForeign, rateOn, SIGNED_AMOUNT } from './fx.js';
+import { impliedRate } from './fx.logic.js';
 import { DomainError } from '../common/domain-error.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
@@ -34,9 +37,10 @@ import { type Actor, retryOnKeyRace } from './sales.service.js';
 const mask = (n: string | null) =>
   n ? `${'*'.repeat(Math.max(0, n.length - 4))}${n.slice(-4)}` : null;
 
-const UNMATCHED_LEDGER = `SELECT jl.id, je.entry_date::text AS date, jl.debit - jl.credit AS amount, COALESCE(jl.memo, je.memo) AS memo, je.source_type, je.entry_no, je.reversal_of_id IS NOT NULL AS reversal
-  FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
- WHERE jl.account_id = $1 AND NOT EXISTS (SELECT 1 FROM bank_statement_lines s WHERE s.matched_journal_line_id = jl.id)
+const UNMATCHED_LEDGER = `SELECT jl.id, je.entry_date::text AS date, ${SIGNED_AMOUNT} AS amount, COALESCE(jl.memo, je.memo) AS memo, je.source_type, je.entry_no, je.reversal_of_id IS NOT NULL AS reversal
+  FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts acc ON acc.id = jl.account_id
+ WHERE jl.account_id = $1 AND jl.fx_amount IS DISTINCT FROM 0 -- a change of rate alone never shows on a statement
+   AND NOT EXISTS (SELECT 1 FROM bank_statement_lines s WHERE s.matched_journal_line_id = jl.id)
    -- a statement line recorded wrongly and taken back on the same day: the two undo each other
    AND NOT (je.source_type = 'bank_statement_line' AND EXISTS (SELECT 1 FROM journal_entries r WHERE r.reversal_of_id = je.id AND r.entry_date = je.entry_date))
    AND NOT EXISTS (SELECT 1 FROM journal_entries o WHERE o.id = je.reversal_of_id AND o.source_type = 'bank_statement_line' AND o.entry_date = je.entry_date)`;
@@ -88,6 +92,7 @@ export class BankingService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
     @Inject(InvoicePaymentsService) private readonly lookups: InvoicePaymentsService,
+    @Inject(EntitlementsService) private readonly entitlements: EntitlementsService,
   ) {}
   private today = () => lagosDate(this.clock.now());
 
@@ -117,14 +122,13 @@ export class BankingService {
   }
 
   private async summary(tx: Tx, b: any) {
-    const bal = BigInt(
-      (
-        await tx.query(
-          `SELECT COALESCE(SUM(debit - credit),0) AS b FROM journal_lines WHERE account_id=$1`,
-          [b.ledger_account_id],
-        )
-      ).rows[0].b,
-    );
+    const bal = (
+      await tx.query(
+        `SELECT COALESCE(SUM(jl.debit - jl.credit),0)::text AS naira, COALESCE(SUM(${SIGNED_AMOUNT}),0)::text AS own
+           FROM journal_lines jl JOIN accounts acc ON acc.id = jl.account_id WHERE jl.account_id=$1`,
+        [b.ledger_account_id],
+      )
+    ).rows[0];
     const unmatchedStmt = (
       await tx.query(
         `SELECT COUNT(*)::int AS n FROM bank_statement_lines WHERE bank_account_id=$1 AND matched_journal_line_id IS NULL`,
@@ -154,7 +158,10 @@ export class BankingService {
       isDefault: b.is_default,
       isActive: b.is_active,
       ledgerAccount: { id: b.ledger_account_id, code: b.ledger_code, name: b.ledger_name },
-      ledgerBalance: bal.toString(),
+      /** in naira, as the books hold it */
+      ledgerBalance: bal.naira as string,
+      /** in the account's own currency */
+      balance: bal.own as string,
       unmatchedStatementLines: unmatchedStmt,
       unclearedLedgerLines: unmatchedBook,
       lastReconciledTo: last?.d ?? null,
@@ -175,7 +182,7 @@ export class BankingService {
     return this.db.forTenant(a.tenantId, async (tx) => {
       await this.ensureDefault(tx, a.tenantId);
       const r = await tx.query(
-        `SELECT id, name, bank_name, right(account_number, 4) AS last4, is_default FROM bank_accounts WHERE is_active ORDER BY is_default DESC, lower(name), id`,
+        `SELECT id, name, bank_name, right(account_number, 4) AS last4, is_default, currency FROM bank_accounts WHERE is_active ORDER BY is_default DESC, lower(name), id`,
       );
       return {
         bankAccounts: r.rows.map((b) => ({
@@ -184,6 +191,7 @@ export class BankingService {
           bankName: (b.bank_name as string | null) ?? null,
           last4: (b.last4 as string | null) ?? null,
           isDefault: b.is_default as boolean,
+          currency: b.currency as string,
         })),
       };
     });
@@ -230,17 +238,25 @@ export class BankingService {
     const checked = await this.check(i);
     return this.db.forTenant(a.tenantId, async (tx) => {
       await this.ensureDefault(tx, a.tenantId);
+      if (i.currency) await assertForeign(tx, this.entitlements, i.currency);
       let ledgerId = i.ledgerAccountId;
       if (ledgerId) {
         const x = (
-          await tx.query(`SELECT id, type, subtype, is_active FROM accounts WHERE id=$1`, [
-            ledgerId,
-          ])
+          await tx.query(
+            `SELECT id, type, subtype, is_active, currency FROM accounts WHERE id=$1`,
+            [ledgerId],
+          )
         ).rows[0];
         if (!x) throw fail('ACCOUNT_NOT_FOUND', 422, 'Account not found');
         if (x.type !== 'asset' || x.subtype !== 'bank')
           throw fail('NOT_A_BANK_ACCOUNT', 422, 'That account in the chart is not a bank account');
         if (!x.is_active) throw fail('ACCOUNT_INACTIVE', 422, 'That account is inactive');
+        if ((x.currency ?? 'NGN') !== (i.currency ?? 'NGN'))
+          throw fail(
+            'ACCOUNT_CURRENCY',
+            422,
+            `That account in the chart is kept in ${x.currency ?? 'NGN'}. Leave it out to have a new one made`,
+          );
         if (
           (await tx.query(`SELECT 1 FROM bank_accounts WHERE ledger_account_id=$1`, [ledgerId]))
             .rowCount
@@ -250,13 +266,13 @@ export class BankingService {
         const { code, parent } = await nextBankCode(tx);
         ledgerId = randomUUID();
         await tx.query(
-          `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id) VALUES ($1,$2,$3,$4,'asset','bank',$5)`,
-          [ledgerId, a.tenantId, code, `Bank - ${i.name}`, parent],
+          `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, currency) VALUES ($1,$2,$3,$4,'asset','bank',$5,$6)`,
+          [ledgerId, a.tenantId, code, `Bank - ${i.name}`, parent, i.currency ?? null],
         );
       }
       const id = randomUUID();
       await tx.query(
-        `INSERT INTO bank_accounts (id, tenant_id, name, bank_name, account_number, ledger_account_id, created_by, bank_code, account_holder, verified_at, account_type) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        `INSERT INTO bank_accounts (id, tenant_id, name, bank_name, account_number, ledger_account_id, created_by, bank_code, account_holder, verified_at, account_type, currency) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [
           id,
           a.tenantId,
@@ -269,6 +285,7 @@ export class BankingService {
           checked && !checked.unverified ? checked.holder : null,
           checked && !checked.unverified ? this.clock.now().toISOString() : null,
           i.accountType ?? 'bank',
+          i.currency ?? 'NGN',
         ],
       );
       const opening = i.openingBalance ? BigInt(i.openingBalance) : 0n;
@@ -278,6 +295,7 @@ export class BankingService {
         const date = i.openingDate ?? this.today();
         if (date > this.today())
           throw fail('FUTURE_DATE', 422, 'The opening balance cannot be dated in the future');
+        const own = await this.inBooks(tx, i.currency ?? 'NGN', opening, date, i.openingRate);
         await this.posting.post(tx, a.tenantId, {
           entryDate: date,
           sourceType: 'bank_opening_balance',
@@ -286,8 +304,8 @@ export class BankingService {
           memo: `Opening balance: ${i.name.trim()}`,
           postedBy: a.userId,
           lines: [
-            { accountCode: code, debit: opening },
-            { accountKey: 'OWNER_CAPITAL', credit: opening },
+            { accountCode: code, debit: own.naira, fx: own.fx },
+            { accountKey: 'OWNER_CAPITAL', credit: own.naira },
           ],
         });
       }
@@ -314,9 +332,10 @@ export class BankingService {
     const r = (
       await tx.query(
         `SELECT je.id, je.entry_date::text AS date,
-                COALESCE(SUM(jl.debit - jl.credit) FILTER (WHERE jl.account_id = $2), 0)::text AS amount
+                COALESCE(SUM(${SIGNED_AMOUNT}) FILTER (WHERE jl.account_id = $2), 0)::text AS amount
            FROM journal_entries je
            JOIN journal_lines jl ON jl.entry_id = je.id AND jl.tenant_id = je.tenant_id
+           JOIN accounts acc ON acc.id = jl.account_id
           WHERE je.source_type = 'bank_opening_balance' AND je.reversal_of_id IS NULL
             AND (je.source_id = $1
                  OR je.source_id IN (SELECT id FROM bank_opening_adjustments WHERE bank_account_id = $1))
@@ -375,7 +394,7 @@ export class BankingService {
         throw fail('FUTURE_DATE', 422, 'The opening balance cannot be dated in the future');
       const amount = BigInt(i.amount);
       const cur = await this.currentOpening(tx, b);
-      if (cur && cur.amount === amount && cur.date === i.date)
+      if (cur && cur.amount === amount && cur.date === i.date && !i.rate)
         throw fail('NOTHING_TO_CHANGE', 422, 'That is the opening balance already');
       if (!cur && amount === 0n)
         throw fail('NOTHING_TO_CHANGE', 422, 'This account has no opening balance to remove');
@@ -407,7 +426,13 @@ export class BankingService {
       }
       let entryId: string | null = null;
       if (amount !== 0n) {
-        const value = amount > 0n ? amount : -amount;
+        const { naira: value, fx } = await this.inBooks(
+          tx,
+          b.currency,
+          amount > 0n ? amount : -amount,
+          i.date,
+          i.rate,
+        );
         const posted = await this.posting.post(tx, a.tenantId, {
           entryDate: i.date,
           sourceType: 'bank_opening_balance',
@@ -418,12 +443,12 @@ export class BankingService {
           lines:
             amount > 0n
               ? [
-                  { accountCode: b.ledger_code as string, debit: value },
+                  { accountCode: b.ledger_code as string, debit: value, fx },
                   { accountKey: 'OWNER_CAPITAL', credit: value },
                 ]
               : [
                   { accountKey: 'OWNER_CAPITAL', debit: value },
-                  { accountCode: b.ledger_code as string, credit: value },
+                  { accountCode: b.ledger_code as string, credit: value, fx },
                 ],
         });
         entryId = posted.id;
@@ -774,7 +799,7 @@ export class BankingService {
         );
       const j = (
         await tx.query(
-          `SELECT jl.id, jl.account_id, jl.debit - jl.credit AS amount FROM journal_lines jl WHERE jl.id=$1`,
+          `SELECT jl.id, jl.account_id, ${SIGNED_AMOUNT} AS amount FROM journal_lines jl JOIN accounts acc ON acc.id = jl.account_id WHERE jl.id=$1`,
           [journalLineId],
         )
       ).rows[0];
@@ -925,7 +950,13 @@ export class BankingService {
           'This account is kept by its own records (customers, suppliers, stock). Record a receipt, a payment or a stock entry instead',
         );
       const amount = BigInt(l.amount);
-      const abs = amount < 0n ? -amount : amount;
+      const { naira: abs, fx } = await this.inBooks(
+        tx,
+        b.currency,
+        amount < 0n ? -amount : amount,
+        l.txn_d,
+        i.rate,
+      );
       // one source is posted only once, so a line recorded again after a reversal is a new event
       const before = await tx.query(
         `SELECT 1 FROM journal_entries WHERE source_type='bank_statement_line' AND source_id=$1 LIMIT 1`,
@@ -936,17 +967,17 @@ export class BankingService {
         sourceType: 'bank_statement_line',
         sourceId: before.rowCount ? randomUUID() : lineId,
         journalType: amount < 0n ? 'J10' : 'J09',
-        currency: b.currency,
+        currency: 'NGN',
         memo: i.memo ?? `${l.description}${l.reference ? ` (${l.reference})` : ''}`.slice(0, 200),
         postedBy: a.userId,
         lines:
           amount < 0n
             ? [
                 { accountCode: x.code, debit: abs },
-                { accountCode: b.ledger_code, credit: abs },
+                { accountCode: b.ledger_code, credit: abs, fx },
               ]
             : [
-                { accountCode: b.ledger_code, debit: abs },
+                { accountCode: b.ledger_code, debit: abs, fx },
                 { accountCode: x.code, credit: abs },
               ],
       });
@@ -991,7 +1022,7 @@ export class BankingService {
     const ledgerBalance = BigInt(
       (
         await tx.query(
-          `SELECT COALESCE(SUM(jl.debit - jl.credit),0) AS v FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id WHERE jl.account_id=$1 AND je.entry_date <= $2::date`,
+          `SELECT COALESCE(SUM(${SIGNED_AMOUNT}),0) AS v FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts acc ON acc.id = jl.account_id WHERE jl.account_id=$1 AND je.entry_date <= $2::date`,
           [b.ledger_account_id, asOf],
         )
       ).rows[0].v,
@@ -1049,7 +1080,7 @@ export class BankingService {
     const b = await this.load(tx, r.bank_account_id);
     return {
       id: r.id,
-      bankAccount: { id: b.id, name: b.name },
+      bankAccount: { id: b.id, name: b.name, currency: b.currency },
       asOf: r.as_of_d,
       status: r.status,
       note: r.note,
@@ -1256,15 +1287,59 @@ export class BankingService {
 
   private async cashOrBank(tx: Tx, id: string) {
     const x = (
-      await tx.query(`SELECT id, code, name, type, subtype, is_active FROM accounts WHERE id=$1`, [
-        id,
-      ])
+      await tx.query(
+        `SELECT id, code, name, type, subtype, is_active, COALESCE(currency, 'NGN') AS currency FROM accounts WHERE id=$1`,
+        [id],
+      )
     ).rows[0];
     if (!x) throw fail('ACCOUNT_NOT_FOUND', 422, 'Account not found');
     if (x.type !== 'asset' || (x.subtype !== 'cash' && x.subtype !== 'bank'))
       throw fail('NOT_CASH_OR_BANK', 422, `Account ${x.code} is not a cash or bank account`);
     if (!x.is_active) throw fail('ACCOUNT_INACTIVE', 422, `Account ${x.code} is inactive`);
     return x;
+  }
+
+  /** An amount in an account's own currency, as the books take it. Naira passes through. */
+  private async inBooks(
+    tx: Tx,
+    currency: string,
+    amount: bigint,
+    date: string,
+    rate?: string,
+  ): Promise<{ naira: bigint; fx?: { currency: string; amount: bigint; rate: string } }> {
+    if (!isForeign(currency)) return { naira: amount };
+    return converted(currency, amount, await rateOn(tx, currency, date, rate));
+  }
+
+  /** Both sides of a transfer. Between currencies the rate is the one the bank really gave. */
+  private async transferSides(
+    tx: Tx,
+    i: z.infer<typeof transferSchema>,
+    sent: bigint,
+    from: string,
+    to: string,
+  ) {
+    const arrived = i.toAmount === undefined ? undefined : BigInt(i.toAmount);
+    if (from === to) {
+      if (arrived !== undefined && arrived !== sent)
+        throw fail(
+          'AMOUNT_MISMATCH',
+          422,
+          'Both accounts are in one currency, so what leaves must arrive. Record a bank charge separately',
+        );
+      const { naira, fx } = await this.inBooks(tx, from, sent, i.date, i.rate);
+      return { naira, from: fx, to: fx };
+    }
+    if (arrived === undefined || arrived <= 0n)
+      throw fail('AMOUNT_REQUIRED', 422, `Enter the ${to} amount that arrived`);
+    const naira = !isForeign(from)
+      ? sent
+      : !isForeign(to)
+        ? arrived
+        : (await this.inBooks(tx, from, sent, i.date, i.rate)).naira;
+    const side = (currency: string, amount: bigint) =>
+      isForeign(currency) ? { currency, amount, rate: impliedRate(naira, amount) } : undefined;
+    return { naira, from: side(from, sent), to: side(to, arrived) };
   }
 
   async transfer(a: Actor, i: z.infer<typeof transferSchema>, idempotencyKey?: string) {
@@ -1284,6 +1359,7 @@ export class BankingService {
           await this.cashOrBank(tx, i.fromAccountId),
           await this.cashOrBank(tx, i.toAccountId),
         ];
+        const sides = await this.transferSides(tx, i, amount, from.currency, to.currency);
         const id = randomUUID();
         const number = await nextNumber(tx, a.tenantId, 'transfer', 'TRF-');
         const entry = await this.posting.post(tx, a.tenantId, {
@@ -1294,12 +1370,12 @@ export class BankingService {
           memo: `Transfer ${number}: ${from.name} to ${to.name}${i.reference ? ` (${i.reference})` : ''}`,
           postedBy: a.userId,
           lines: [
-            { accountCode: to.code, debit: amount },
-            { accountCode: from.code, credit: amount },
+            { accountCode: to.code, debit: sides.naira, fx: sides.to },
+            { accountCode: from.code, credit: sides.naira, fx: sides.from },
           ],
         });
         await tx.query(
-          `INSERT INTO transfers (id, tenant_id, number, transfer_date, from_account_id, to_account_id, amount, reference, entry_id, idempotency_key, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          `INSERT INTO transfers (id, tenant_id, number, transfer_date, from_account_id, to_account_id, amount, reference, entry_id, idempotency_key, created_by, from_fx_amount, to_fx_amount) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
           [
             id,
             a.tenantId,
@@ -1307,11 +1383,13 @@ export class BankingService {
             i.date,
             from.id,
             to.id,
-            amount.toString(),
+            sides.naira.toString(),
             i.reference ?? null,
             entry.id,
             idempotencyKey ?? null,
             a.userId,
+            sides.from?.amount.toString() ?? null,
+            sides.to?.amount.toString() ?? null,
           ],
         );
         await this.audit.record(tx, {
@@ -1321,7 +1399,7 @@ export class BankingService {
           entityType: 'transfer',
           entityId: id,
           summary: `Transfer ${number}: ${from.name} to ${to.name}`,
-          changes: { amount: { from: null, to: amount.toString() } },
+          changes: { amount: { from: null, to: sides.naira.toString() } },
         });
         return this.transferView(tx, id);
       }),
@@ -1331,7 +1409,7 @@ export class BankingService {
   private async transferView(tx: Tx, id: string) {
     const t = (
       await tx.query(
-        `SELECT t.*, t.transfer_date::text AS d, f.name AS from_name, f.code AS from_code, o.name AS to_name, o.code AS to_code FROM transfers t JOIN accounts f ON f.id = t.from_account_id AND f.tenant_id = t.tenant_id JOIN accounts o ON o.id = t.to_account_id AND o.tenant_id = t.tenant_id WHERE t.id=$1`,
+        `SELECT t.*, t.transfer_date::text AS d, f.name AS from_name, f.code AS from_code, f.currency AS from_currency, o.name AS to_name, o.code AS to_code, o.currency AS to_currency FROM transfers t JOIN accounts f ON f.id = t.from_account_id AND f.tenant_id = t.tenant_id JOIN accounts o ON o.id = t.to_account_id AND o.tenant_id = t.tenant_id WHERE t.id=$1`,
         [id],
       )
     ).rows[0];
@@ -1340,8 +1418,20 @@ export class BankingService {
       id: t.id,
       number: t.number,
       date: t.d,
-      from: { id: t.from_account_id, code: t.from_code, name: t.from_name },
-      to: { id: t.to_account_id, code: t.to_code, name: t.to_name },
+      from: {
+        id: t.from_account_id,
+        code: t.from_code,
+        name: t.from_name,
+        currency: t.from_currency ?? 'NGN',
+        amount: String(t.from_fx_amount ?? t.amount),
+      },
+      to: {
+        id: t.to_account_id,
+        code: t.to_code,
+        name: t.to_name,
+        currency: t.to_currency ?? 'NGN',
+        amount: String(t.to_fx_amount ?? t.amount),
+      },
       amount: String(t.amount),
       reference: t.reference,
       entryId: t.entry_id,
@@ -1364,7 +1454,8 @@ export class BankingService {
     return this.db.forTenant(a.tenantId, async (tx) => {
       await this.ensureDefault(tx, a.tenantId);
       const r = await tx.query(
-        `SELECT x.id, x.code, x.name, x.subtype, x.is_active, b.id AS bank_account_id, COALESCE((SELECT SUM(debit - credit) FROM journal_lines WHERE account_id = x.id),0) AS balance
+        `SELECT x.id, x.code, x.name, x.subtype, x.is_active, b.id AS bank_account_id, x.currency, COALESCE((SELECT SUM(debit - credit) FROM journal_lines WHERE account_id = x.id),0) AS balance,
+                COALESCE((SELECT SUM(${SIGNED_AMOUNT}) FROM journal_lines jl JOIN accounts acc ON acc.id = jl.account_id WHERE jl.account_id = x.id),0) AS own
            FROM accounts x LEFT JOIN bank_accounts b ON b.ledger_account_id = x.id AND b.tenant_id = x.tenant_id WHERE x.type='asset' AND x.subtype IN ('cash','bank') ORDER BY x.code`,
       );
       const rows = r.rows.map((x) => ({
@@ -1375,6 +1466,8 @@ export class BankingService {
         active: x.is_active,
         bankAccountId: x.bank_account_id,
         balance: String(x.balance),
+        currency: (x.currency as string | null) ?? 'NGN',
+        ownBalance: String(x.own),
       }));
       return { accounts: rows, total: rows.reduce((s, x) => s + BigInt(x.balance), 0n).toString() };
     });
@@ -1389,16 +1482,16 @@ export class BankingService {
         ? BigInt(
             (
               await tx.query(
-                `SELECT COALESCE(SUM(jl.debit - jl.credit),0) AS v FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id WHERE jl.account_id=$1 AND je.entry_date < $2::date`,
+                `SELECT COALESCE(SUM(${SIGNED_AMOUNT}),0) AS v FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts acc ON acc.id = jl.account_id WHERE jl.account_id=$1 AND je.entry_date < $2::date`,
                 [accountId, from],
               )
             ).rows[0].v,
           )
         : 0n;
       const r = await tx.query(
-        `SELECT je.entry_date::text AS date, je.entry_no, je.source_type, COALESCE(jl.memo, je.memo) AS memo, je.reversal_of_id IS NOT NULL AS reversal, jl.debit, jl.credit
-           FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
-          WHERE jl.account_id=$1 AND ($2::date IS NULL OR je.entry_date >= $2::date) AND ($3::date IS NULL OR je.entry_date <= $3::date)
+        `SELECT je.entry_date::text AS date, je.entry_no, je.source_type, COALESCE(jl.memo, je.memo) AS memo, je.reversal_of_id IS NOT NULL AS reversal, ${SIGNED_AMOUNT} AS amount
+           FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts acc ON acc.id = jl.account_id
+          WHERE jl.account_id=$1 AND jl.fx_amount IS DISTINCT FROM 0 AND ($2::date IS NULL OR je.entry_date >= $2::date) AND ($3::date IS NULL OR je.entry_date <= $3::date)
           ORDER BY je.entry_date, je.entry_no, jl.line_no`,
         [accountId, from ?? null, to ?? null],
       );
@@ -1406,22 +1499,24 @@ export class BankingService {
       let received = 0n;
       let paid = 0n;
       const rows = r.rows.map((l) => {
-        bal += BigInt(l.debit) - BigInt(l.credit);
-        received += BigInt(l.debit);
-        paid += BigInt(l.credit);
+        const amount = BigInt(l.amount);
+        const [into, out] = amount > 0n ? [amount, 0n] : [0n, -amount];
+        bal += amount;
+        received += into;
+        paid += out;
         return {
           date: l.date,
           entryNo: Number(l.entry_no),
           type: l.source_type,
           memo: l.memo,
           reversal: l.reversal,
-          received: String(l.debit),
-          paid: String(l.credit),
+          received: into.toString(),
+          paid: out.toString(),
           balance: bal.toString(),
         };
       });
       return {
-        account: { id: x.id, code: x.code, name: x.name },
+        account: { id: x.id, code: x.code, name: x.name, currency: x.currency },
         from: from ?? null,
         to: to ?? null,
         openingBalance: opening.toString(),

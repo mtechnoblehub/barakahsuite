@@ -62,6 +62,15 @@ export const SOURCE_LABEL: Record<string, string> = {
   landed_cost: 'Landed cost',
   till_float: 'Till float',
   till_difference: 'Till difference',
+  commission_run: 'Commission',
+  commission_payment: 'Commission payment',
+  marketplace_order: 'Marketplace order',
+  marketplace_return: 'Marketplace return',
+  marketplace_payout: 'Marketplace payout',
+  marketplace_owner_payment: 'Payment to goods owner',
+  fx_revaluation: 'Exchange rate update',
+  coop_payment: 'Member payment',
+  coop_distribution: 'Surplus shared',
 };
 export const sourceLabel = (s: string) => SOURCE_LABEL[s] ?? s.replace(/_/g, ' ');
 

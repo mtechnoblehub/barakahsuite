@@ -1,4 +1,4 @@
-import { Alert, formatNaira, Money, StatusBadge } from '@barakah/ui';
+import { Alert, formatNaira, StatusBadge } from '@barakah/ui';
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { PayOnline } from '@/components/pay-online';
@@ -23,6 +23,7 @@ interface PublicInvoice {
   billTo: string;
   issueDate: string;
   dueDate: string;
+  currency: string;
   lines: Array<{
     lineNo: number;
     description: string;
@@ -49,6 +50,10 @@ const qty = (milli: string) => {
   const f = (v % 1000n).toString().padStart(3, '0').replace(/0+$/, '');
   return `${v / 1000n}${f ? `.${f}` : ''}`;
 };
+
+/** The invoice's own currency: the customer never sees what it is worth in the seller's books. */
+const inCurrency = (currency: string) => (minor: string) =>
+  currency === 'NGN' ? formatNaira(minor) : `${currency} ${formatNaira(minor, { symbol: false })}`;
 
 export default async function PublicInvoicePage({
   params,
@@ -89,6 +94,7 @@ export default async function PublicInvoicePage({
   const settled = inv.balanceDue === '0';
   const late = !settled && inv.dueDate < new Date().toISOString().slice(0, 10);
 
+  const show = inCurrency(inv.currency);
   return (
     <main id="main" className="main public-invoice">
       <header className="public-brand">
@@ -122,7 +128,7 @@ export default async function PublicInvoicePage({
         <div className="public-due">
           <span className="small">{settled ? 'Amount due' : 'Amount to pay'}</span>
           <strong data-testid="public-balance">
-            <Money kobo={inv.balanceDue} />
+            <span className="money">{show(inv.balanceDue)}</span>
           </strong>
           <a className="btn btn-primary" href={pdf} target="_blank" rel="noopener noreferrer">
             Download PDF
@@ -167,11 +173,11 @@ export default async function PublicInvoicePage({
                   <td>{l.description}</td>
                   <td className="num-col">{qty(l.quantityMilli)}</td>
                   <td className="num-col">
-                    <Money kobo={l.unitPrice} />
+                    <span className="money">{show(l.unitPrice)}</span>
                   </td>
                   <td className="num-col">{bpToPercent(l.taxRateBp)}%</td>
                   <td className="num-col">
-                    <Money kobo={l.net} />
+                    <span className="money">{show(l.net)}</span>
                   </td>
                 </tr>
               ))}
@@ -182,26 +188,26 @@ export default async function PublicInvoicePage({
           <dl>
             <div>
               <dt>Subtotal</dt>
-              <dd className="money">{formatNaira(inv.totals.gross)}</dd>
+              <dd className="money">{show(inv.totals.gross)}</dd>
             </div>
             {inv.totals.discount !== '0' && (
               <div>
                 <dt>Discount</dt>
-                <dd className="money">-{formatNaira(inv.totals.discount)}</dd>
+                <dd className="money">-{show(inv.totals.discount)}</dd>
               </div>
             )}
             <div>
               <dt>VAT</dt>
-              <dd className="money">{formatNaira(inv.totals.vat)}</dd>
+              <dd className="money">{show(inv.totals.vat)}</dd>
             </div>
             <div className="grand">
               <dt>Total</dt>
-              <dd className="money">{formatNaira(inv.totals.total)}</dd>
+              <dd className="money">{show(inv.totals.total)}</dd>
             </div>
             {inv.paid !== '0' && (
               <div>
                 <dt>Paid</dt>
-                <dd className="money">{formatNaira(inv.paid)}</dd>
+                <dd className="money">{show(inv.paid)}</dd>
               </div>
             )}
           </dl>

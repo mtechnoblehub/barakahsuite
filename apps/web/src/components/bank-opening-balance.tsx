@@ -4,12 +4,17 @@ import {
   Button,
   Card,
   Modal,
-  Money,
   parseNairaToKobo,
   TextAreaField,
   TextField,
   useToast,
 } from '@barakah/ui';
+import {
+  AccountCurrencyProvider,
+  Amount,
+  RateField,
+  useAccountMoney,
+} from '@/components/currency-fields';
 import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
@@ -45,53 +50,57 @@ const nairaText = (kobo: string) => {
 export function BankOpeningBalance({
   accountId,
   canEdit,
+  currency = 'NGN',
 }: {
   accountId: string;
   canEdit: boolean;
+  currency?: string;
 }) {
   const q = useApi<Opening>(`/accounting/bank-accounts/${accountId}/opening-balance`);
   const [open, setOpen] = useState(false);
   if (!q.data) return null;
   const o = q.data;
   return (
-    <Card title="Opening balance">
-      <p style={{ margin: 0 }}>
-        <strong>
-          <Money kobo={o.amount} />
-        </strong>
-        {o.date ? <span className="muted"> on {showDate(o.date)}</span> : null}
-        {BigInt(o.amount) < 0n && <span className="muted"> (overdrawn)</span>}
-      </p>
-      <p className="muted small">
-        What the account held on the day you started recording it in Barakah Suite.
-      </p>
-      {canEdit && (
-        <div className="actions">
-          <Button variant="secondary" small onClick={() => setOpen(true)}>
-            Correct opening balance
-          </Button>
-        </div>
-      )}
-      {o.corrections.length > 0 && (
-        <details>
-          <summary className="small">
-            Corrected {o.corrections.length} time{o.corrections.length === 1 ? '' : 's'}
-          </summary>
-          <ul className="small" style={{ paddingInlineStart: 18 }}>
-            {o.corrections.map((c) => (
-              <li key={c.at}>
-                <Money kobo={c.from.amount} /> to <Money kobo={c.to.amount} /> on{' '}
-                {showDate(c.to.date)}
-                {c.by ? `, by ${c.by}` : ''}, {showDate(c.at.slice(0, 10))}. {c.reason}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      <Modal open={open} onClose={() => setOpen(false)} title="Correct the opening balance">
-        {open && <CorrectForm accountId={accountId} current={o} onDone={() => setOpen(false)} />}
-      </Modal>
-    </Card>
+    <AccountCurrencyProvider currency={currency}>
+      <Card title="Opening balance">
+        <p style={{ margin: 0 }}>
+          <strong>
+            <Amount kobo={o.amount} />
+          </strong>
+          {o.date ? <span className="muted"> on {showDate(o.date)}</span> : null}
+          {BigInt(o.amount) < 0n && <span className="muted"> (overdrawn)</span>}
+        </p>
+        <p className="muted small">
+          What the account held on the day you started recording it in Barakah Suite.
+        </p>
+        {canEdit && (
+          <div className="actions">
+            <Button variant="secondary" small onClick={() => setOpen(true)}>
+              Correct opening balance
+            </Button>
+          </div>
+        )}
+        {o.corrections.length > 0 && (
+          <details>
+            <summary className="small">
+              Corrected {o.corrections.length} time{o.corrections.length === 1 ? '' : 's'}
+            </summary>
+            <ul className="small" style={{ paddingInlineStart: 18 }}>
+              {o.corrections.map((c) => (
+                <li key={c.at}>
+                  <Amount kobo={c.from.amount} /> to <Amount kobo={c.to.amount} /> on{' '}
+                  {showDate(c.to.date)}
+                  {c.by ? `, by ${c.by}` : ''}, {showDate(c.at.slice(0, 10))}. {c.reason}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        <Modal open={open} onClose={() => setOpen(false)} title="Correct the opening balance">
+          {open && <CorrectForm accountId={accountId} current={o} onDone={() => setOpen(false)} />}
+        </Modal>
+      </Card>
+    </AccountCurrencyProvider>
   );
 }
 
@@ -107,6 +116,8 @@ function CorrectForm({
   const toast = useToast();
   const qc = useQueryClient();
   const s = useSubmit();
+  const money = useAccountMoney();
+  const [rate, setRate] = useState('');
   const [amount, setAmount] = useState(nairaText(current.amount));
   const [date, setDate] = useState(current.date ?? lagosToday());
   const [reason, setReason] = useState('');
@@ -118,7 +129,12 @@ function CorrectForm({
     void s.run(async () => {
       await api(`/accounting/bank-accounts/${accountId}/opening-balance`, {
         method: 'PUT',
-        body: { amount: kobo.toString(), date, reason: reason.trim() },
+        body: {
+          amount: kobo.toString(),
+          date,
+          reason: reason.trim(),
+          ...(rate.trim() ? { rate: rate.trim() } : {}),
+        },
       });
       await qc.invalidateQueries();
       toast('Opening balance corrected');
@@ -132,7 +148,7 @@ function CorrectForm({
         Put a minus sign in front if the account was overdrawn; 0 removes the opening balance.
       </p>
       <TextField
-        label="Opening balance (₦)"
+        label={`Opening balance (${money.symbol.trim()})`}
         inputMode="decimal"
         value={amount}
         onChange={(e) => setAmount(e.target.value)}
@@ -146,6 +162,7 @@ function CorrectForm({
         onChange={(e) => setDate(e.target.value)}
         error={field('date')}
       />
+      <RateField code={money.code} value={rate} onChange={setRate} />
       <TextAreaField
         label="Reason"
         rows={3}

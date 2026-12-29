@@ -57,87 +57,97 @@ export class RefundsService {
     }));
   }
 
-  async create(a: Actor, i: z.infer<typeof refundSchema>) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      const s = CREDIT_SOURCES[i.sourceType];
-      const expense = i.sourceType === 'payment' ? 'expense_account_id' : 'NULL::uuid';
-      const load = async (lock: boolean) =>
-        (
-          await tx.query(
-            `SELECT contact_id, number, status, ${s.amount} AS amount, ${expense} AS expense FROM ${s.table} WHERE id=$1${lock ? ' FOR UPDATE' : ''}`,
-            [i.sourceId],
-          )
-        ).rows[0];
-      const pre = await load(false);
-      if (!pre) throw fail('SOURCE_NOT_FOUND', 404, 'Nothing to refund was found');
-      const c = await lockContact(tx, pre.contact_id, 'any');
-      const src = await load(true);
-      if (src.status !== s.live || src.expense)
-        throw fail('NOT_REFUNDABLE', 409, 'There is no credit on this document to refund');
-      const amount = BigInt(i.amount);
-      if (amount <= 0n) throw fail('INVALID_AMOUNT', 422, 'The amount must be above zero');
-      const left = BigInt(src.amount) - (await creditUsed(tx, i.sourceType, i.sourceId)).used;
-      if (amount > left)
-        throw fail('INSUFFICIENT_CREDIT', 409, `Only ${left} kobo is left to refund`);
+  create(a: Actor, i: z.infer<typeof refundSchema>) {
+    return this.db.forTenant(a.tenantId, (tx) => this.createIn(tx, a, i));
+  }
 
-      const fromAdvance = await takeHeld(tx, i.sourceType, i.sourceId, amount);
-      if (fromAdvance > 0n) await ensureMapped(tx, a.tenantId, [s.held]);
-      const id = randomUUID();
-      const customer = s.side === 'customer';
-      const number = await nextNumber(tx, a.tenantId, 'refund', 'RFD-');
-      const side = customer ? 'debit' : 'credit';
-      const credit: PostingLine[] = [
-        { accountKey: s.held, contactId: c.id, [side]: fromAdvance },
-        { accountKey: s.control, contactId: c.id, [side]: amount - fromAdvance },
-      ].filter((l) => ((l as PostingLine)[side] ?? 0n) > 0n);
-      const money: PostingLine = {
-        ...holding(i.method as Method, await bankCodeFor(tx, i.method, i.bankAccountId)),
-        [customer ? 'credit' : 'debit']: amount,
-      };
-      const cash = i.method === 'cash';
-      const entry = await this.posting.post(tx, a.tenantId, {
-        entryDate: i.date,
-        sourceType: customer ? 'customer_refund' : 'supplier_refund',
-        sourceId: id,
-        currency: 'NGN',
-        memo: `Refund ${number} ${customer ? 'to' : 'from'} ${c.name} (${src.number})`,
-        postedBy: a.userId,
-        journalType: customer ? (cash ? 'J08' : 'J10') : cash ? 'J07' : 'J09',
-        lines: customer ? [...credit, money] : [money, ...credit],
-      });
-      await tx.query(
-        `INSERT INTO refunds (id, tenant_id, number, side, contact_id, source_type, source_id, refund_date, method, bank_account_id, amount, reference, notes, from_advance, entry_id, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-        [
-          id,
-          a.tenantId,
-          number,
-          s.side,
-          c.id,
-          i.sourceType,
-          i.sourceId,
-          i.date,
-          i.method,
-          i.bankAccountId ?? null,
-          amount.toString(),
-          i.reference ?? null,
-          i.notes ?? null,
-          fromAdvance.toString(),
-          entry.id,
-          a.userId,
-        ],
-      );
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: 'refund_recorded',
-        category: 'financial',
-        entityType: 'refund',
-        entityId: id,
-        summary: `Refund ${number} ${customer ? 'to' : 'from'} ${c.name}`,
-        changes: { amount: { from: null, to: amount.toString() } },
-      });
-      return (await this.view(tx, 'r.id=$1', [id]))[0]!;
+  /** `from`: the account the money leaves when it is neither cash nor the bank, for a marketplace that pays the buyer back. */
+  async createIn(
+    tx: Tx,
+    a: Actor,
+    i: Omit<z.infer<typeof refundSchema>, 'method'> & { method: string },
+    from?: 'MARKETPLACE_SETTLEMENT',
+  ) {
+    const s = CREDIT_SOURCES[i.sourceType];
+    const expense = i.sourceType === 'payment' ? 'expense_account_id' : 'NULL::uuid';
+    const load = async (lock: boolean) =>
+      (
+        await tx.query(
+          `SELECT contact_id, number, status, ${s.amount} AS amount, ${expense} AS expense FROM ${s.table} WHERE id=$1${lock ? ' FOR UPDATE' : ''}`,
+          [i.sourceId],
+        )
+      ).rows[0];
+    const pre = await load(false);
+    if (!pre) throw fail('SOURCE_NOT_FOUND', 404, 'Nothing to refund was found');
+    const c = await lockContact(tx, pre.contact_id, 'any');
+    const src = await load(true);
+    if (src.status !== s.live || src.expense)
+      throw fail('NOT_REFUNDABLE', 409, 'There is no credit on this document to refund');
+    const amount = BigInt(i.amount);
+    if (amount <= 0n) throw fail('INVALID_AMOUNT', 422, 'The amount must be above zero');
+    const left = BigInt(src.amount) - (await creditUsed(tx, i.sourceType, i.sourceId)).used;
+    if (amount > left)
+      throw fail('INSUFFICIENT_CREDIT', 409, `Only ${left} kobo is left to refund`);
+
+    const fromAdvance = await takeHeld(tx, i.sourceType, i.sourceId, amount);
+    if (fromAdvance > 0n) await ensureMapped(tx, a.tenantId, [s.held]);
+    const id = randomUUID();
+    const customer = s.side === 'customer';
+    const number = await nextNumber(tx, a.tenantId, 'refund', 'RFD-');
+    const side = customer ? 'debit' : 'credit';
+    const credit: PostingLine[] = [
+      { accountKey: s.held, contactId: c.id, [side]: fromAdvance },
+      { accountKey: s.control, contactId: c.id, [side]: amount - fromAdvance },
+    ].filter((l) => ((l as PostingLine)[side] ?? 0n) > 0n);
+    const money: PostingLine = {
+      ...(from
+        ? { accountKey: from }
+        : holding(i.method as Method, await bankCodeFor(tx, i.method, i.bankAccountId))),
+      [customer ? 'credit' : 'debit']: amount,
+    };
+    const cash = i.method === 'cash';
+    const entry = await this.posting.post(tx, a.tenantId, {
+      entryDate: i.date,
+      sourceType: customer ? 'customer_refund' : 'supplier_refund',
+      sourceId: id,
+      currency: 'NGN',
+      memo: `Refund ${number} ${customer ? 'to' : 'from'} ${c.name} (${src.number})`,
+      postedBy: a.userId,
+      journalType: from ? 'J04' : customer ? (cash ? 'J08' : 'J10') : cash ? 'J07' : 'J09',
+      lines: customer ? [...credit, money] : [money, ...credit],
     });
+    await tx.query(
+      `INSERT INTO refunds (id, tenant_id, number, side, contact_id, source_type, source_id, refund_date, method, bank_account_id, amount, reference, notes, from_advance, entry_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      [
+        id,
+        a.tenantId,
+        number,
+        s.side,
+        c.id,
+        i.sourceType,
+        i.sourceId,
+        i.date,
+        i.method,
+        i.bankAccountId ?? null,
+        amount.toString(),
+        i.reference ?? null,
+        i.notes ?? null,
+        fromAdvance.toString(),
+        entry.id,
+        a.userId,
+      ],
+    );
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'refund_recorded',
+      category: 'financial',
+      entityType: 'refund',
+      entityId: id,
+      summary: `Refund ${number} ${customer ? 'to' : 'from'} ${c.name}`,
+      changes: { amount: { from: null, to: amount.toString() } },
+    });
+    return (await this.view(tx, 'r.id=$1', [id]))[0]!;
   }
 
   async reverse(a: Actor, id: string, reason: string) {
@@ -148,6 +158,12 @@ export class RefundsService {
       const r = (await tx.query(`SELECT * FROM refunds WHERE id=$1 FOR UPDATE`, [id])).rows[0];
       if (r.status === 'reversed')
         throw fail('ALREADY_REVERSED', 409, 'This refund has already been reversed');
+      if (r.method === 'marketplace')
+        throw fail(
+          'MARKETPLACE_REFUND',
+          409,
+          'The marketplace paid this back, so it cannot be reversed here',
+        );
       const rev = await this.posting.reverse(tx, a.tenantId, r.entry_id, {
         entryDate: lagosDate(this.clock.now()),
         memo: `Reversal of ${r.number}: ${reason}`,

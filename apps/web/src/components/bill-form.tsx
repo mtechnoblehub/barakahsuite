@@ -25,12 +25,8 @@ import { messageFor } from '@/lib/messages';
 import { VatToggle } from '@/components/vat-toggle';
 import { ComboInput } from '@/components/combo-input';
 import { useApi } from '@/lib/queries';
-import {
-  convertMinorToNgnKobo,
-  formatForeignMinor,
-  useWebCurrency,
-  withFxNote,
-} from '@/lib/currency';
+import { convertMinorToNgnKobo, formatForeignMinor } from '@/lib/currency';
+import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
 import { DepartmentSelect } from '@/components/department-select';
 import { useSession } from '@/lib/session';
 import type { Account, Bill, Contact, Item } from '@/lib/types';
@@ -49,29 +45,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
   const toast = useToast();
   const qc = useQueryClient();
   const { state, can, hasModule } = useSession();
-  const webCurrency = useWebCurrency();
-  const [docCurrency, setDocCurrency] = useState('NGN');
-  const [fxRateText, setFxRateText] = useState('');
-  const selectedCurrencyInfo = webCurrency.supported.find((c) => c.code === docCurrency) ?? {
-    code: 'NGN',
-    name: 'Nigerian Naira',
-    symbol: '₦',
-    isBase: true,
-  };
-  const isForeignDoc = webCurrency.enabled && docCurrency !== 'NGN';
-  const parsedFxRate = isForeignDoc
-    ? Number(fxRateText || webCurrency.rateFor(docCurrency) || 0)
-    : 1;
-  const invalidFxRate = isForeignDoc && (!Number.isFinite(parsedFxRate) || parsedFxRate <= 0);
-  const chooseDocCurrency = (next: string) => {
-    setDocCurrency(next);
-    if (next === 'NGN') {
-      setFxRateText('');
-    } else {
-      const r = webCurrency.rateFor(next);
-      setFxRateText(r ? String(r) : '');
-    }
-  };
+  const cur = useMoneyCurrency(bill?.foreign);
   const showProjects = hasModule('projects') && can('projects:project:read');
   const prjQ = useApi<{
     projects: Array<{ id: string; code: string; name: string; status: string }>;
@@ -124,7 +98,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
           accountId: l.account.id,
           description: l.description,
           quantity: milliToText(l.quantityMilli),
-          unitPrice: formatNaira(l.unitPrice, { symbol: false }),
+          unitPrice: formatNaira(l.foreignUnitPrice ?? l.unitPrice, { symbol: false }),
           discountPercent: bpToPercent(l.discountBp),
           vatPercent: bpToPercent(l.taxRateBp),
         }))
@@ -143,7 +117,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
           ? {
               ...line,
               description: hit.name,
-              unitPrice: formatNaira(hit.costPrice, { symbol: false }),
+              unitPrice: cur.fromNaira(hit.costPrice),
               vatPercent: bpToPercent(hit.taxRateBp),
             }
           : line;
@@ -172,18 +146,9 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
   const submit = (post: boolean) => (e?: FormEvent) => {
     e?.preventDefault();
     setTried(true);
-    if (
-      !contactId ||
-      lines.some((l) => !l.accountId) ||
-      !allValid ||
-      dueBeforeBill ||
-      invalidFxRate
-    )
+    if (!contactId || lines.some((l) => !l.accountId) || !allValid || dueBeforeBill || cur.invalid)
       return;
     void save.run(async () => {
-      const finalNotes = isForeignDoc
-        ? withFxNote(notes, docCurrency, selectedCurrencyInfo.symbol, totals.total, parsedFxRate)
-        : notes.trim();
       const body = {
         contactId,
         billDate,
@@ -191,15 +156,13 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
         ...(supplierRef.trim() ? { supplierRef: supplierRef.trim() } : {}),
         ...(projectId ? { projectId } : {}),
         ...(departmentId || bill?.department ? { departmentId: departmentId || null } : {}),
-        ...(finalNotes ? { notes: finalNotes } : {}),
+        ...(notes.trim() ? { notes: notes.trim() } : {}),
+        ...cur.body,
         lines: checks.map((c, i) => {
           // goods you count in stock are recorded against the item, so the quantity bought is added to stock when the bill is posted
           const item = itemsByName.get(lines[i]!.description.trim().toLowerCase());
           return {
             ...c.payload!,
-            unitPrice: isForeignDoc
-              ? convertMinorToNgnKobo(c.payload!.unitPrice, parsedFxRate)
-              : c.payload!.unitPrice,
             accountId: lines[i]!.accountId,
             ...(item?.trackStock ? { itemId: item.id } : {}),
           };
@@ -311,49 +274,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
               hint="Automatic. What you owe the supplier goes here, against their name, and shows in your payables."
             />
           )}
-          {webCurrency.enabled && !bill && (
-            <>
-              <SelectField
-                label="Currency"
-                value={docCurrency}
-                onChange={(e) => chooseDocCurrency(e.target.value)}
-                hint={
-                  isForeignDoc
-                    ? `Line prices entered in ${docCurrency} are converted to NGN in the ledger.`
-                    : 'Base ledger currency is NGN. Switch to record a foreign-currency bill.'
-                }
-              >
-                {webCurrency.supported.map((c) => {
-                  const r = webCurrency.rateFor(c.code);
-                  return (
-                    <option key={c.code} value={c.code}>
-                      {c.symbol} {c.code} — {c.name}
-                      {!c.isBase && r
-                        ? ` (₦${r.toLocaleString('en-NG', { maximumFractionDigits: 2 })})`
-                        : ''}
-                    </option>
-                  );
-                })}
-              </SelectField>
-              {isForeignDoc && (
-                <TextField
-                  label={`Exchange rate (₦ per 1 ${docCurrency})`}
-                  type="number"
-                  step="any"
-                  min="0.0001"
-                  value={fxRateText}
-                  onChange={(e) => setFxRateText(e.target.value)}
-                  required
-                  error={
-                    tried && invalidFxRate
-                      ? `Enter a valid NGN exchange rate for ${docCurrency}.`
-                      : undefined
-                  }
-                  hint="Pre-filled from your live/saved FX rate. Editable for this bill."
-                />
-              )}
-            </>
-          )}
+          <CurrencyFields c={cur} tried={tried} />
         </div>
         <p className="muted small">
           <Link className="link" href="/accounting/reports?r=payables-ageing">
@@ -389,7 +310,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
                 <th>Description</th>
                 <th>Cost account</th>
                 <th>Qty</th>
-                <th>Price (₦)</th>
+                <th>Price ({cur.symbol.trim()})</th>
                 <th>Disc. %</th>
                 <th>VAT</th>
                 <th className="num-col">Amount</th>
@@ -422,7 +343,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
                             ...(hit && hit.costPrice && l.unitPrice.trim() === ''
                               ? {
                                   description: hit.name,
-                                  unitPrice: formatNaira(hit.costPrice, { symbol: false }),
+                                  unitPrice: cur.fromNaira(hit.costPrice),
                                   vatPercent: bpToPercent(hit.taxRateBp),
                                 }
                               : { description: text }),
@@ -538,8 +459,8 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
             <div>
               <dt>Subtotal</dt>
               <dd className="money">
-                {isForeignDoc
-                  ? formatForeignMinor(totals.gross, selectedCurrencyInfo.symbol)
+                {cur.foreign
+                  ? formatForeignMinor(totals.gross, cur.symbol)
                   : formatNaira(totals.gross)}
               </dd>
             </div>
@@ -548,8 +469,8 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
                 <dt>Discount</dt>
                 <dd className="money">
                   -
-                  {isForeignDoc
-                    ? formatForeignMinor(totals.discount, selectedCurrencyInfo.symbol)
+                  {cur.foreign
+                    ? formatForeignMinor(totals.discount, cur.symbol)
                     : formatNaira(totals.discount)}
                 </dd>
               </div>
@@ -557,24 +478,22 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
             <div>
               <dt>VAT</dt>
               <dd className="money">
-                {isForeignDoc
-                  ? formatForeignMinor(totals.vat, selectedCurrencyInfo.symbol)
-                  : formatNaira(totals.vat)}
+                {cur.foreign ? formatForeignMinor(totals.vat, cur.symbol) : formatNaira(totals.vat)}
               </dd>
             </div>
             <div className="grand">
-              <dt>Total{isForeignDoc ? ` (${docCurrency})` : ''}</dt>
+              <dt>Total{cur.foreign ? ` (${cur.code})` : ''}</dt>
               <dd className="money">
-                {isForeignDoc
-                  ? formatForeignMinor(totals.total, selectedCurrencyInfo.symbol)
+                {cur.foreign
+                  ? formatForeignMinor(totals.total, cur.symbol)
                   : formatNaira(totals.total)}
               </dd>
             </div>
-            {isForeignDoc && !invalidFxRate && (
+            {cur.foreign && !cur.invalid && (
               <div>
-                <dt>NGN ledger equivalent</dt>
+                <dt>In naira, in your books</dt>
                 <dd className="money">
-                  {formatNaira(convertMinorToNgnKobo(totals.total.toString(), parsedFxRate))}
+                  {formatNaira(convertMinorToNgnKobo(totals.total.toString(), cur.rate))}
                 </dd>
               </div>
             )}

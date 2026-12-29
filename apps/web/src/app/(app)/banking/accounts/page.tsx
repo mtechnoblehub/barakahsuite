@@ -18,6 +18,8 @@ import {
   Stat,
   buttonClass,
 } from '@barakah/ui';
+import { ForeignAmount, RateField, validRate } from '@/components/currency-fields';
+import { useWebCurrency } from '@/lib/currency';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { type FormEvent, useRef, useState } from 'react';
@@ -34,6 +36,7 @@ import { ExportRows, nairaCell } from '@/components/list-export';
 export default function BankingPage() {
   const { can } = useSession();
   const toast = useToast();
+  const web = useWebCurrency();
   const qc = useQueryClient();
   const cash = useApi<CashAndBank>('/accounting/cash-and-bank', undefined, {
     enabled: can('accounting:bank_reconciliation:read'),
@@ -58,8 +61,18 @@ export default function BankingPage() {
     accountNumber: '',
     opening: '',
     openingDate: lagosToday(),
+    currency: 'NGN',
+    rate: '',
   });
-  const [t, setT] = useState({ from: '', to: '', amount: '', date: lagosToday(), reference: '' });
+  const [t, setT] = useState({
+    from: '',
+    to: '',
+    amount: '',
+    arrived: '',
+    rate: '',
+    date: lagosToday(),
+    reference: '',
+  });
   const [tried, setTried] = useState(false);
   const [openingBad, setOpeningBad] = useState(false);
   const addS = useSubmit();
@@ -82,6 +95,8 @@ export default function BankingPage() {
             : {}),
           name: f.name.trim(),
           accountType: f.accountType,
+          ...(f.currency !== 'NGN' ? { currency: f.currency } : {}),
+          ...(f.currency !== 'NGN' && f.rate.trim() ? { openingRate: f.rate.trim() } : {}),
           // a bank chosen from the list is checked with the bank; without one the details are saved as typed
           ...(f.bankCode
             ? { bankCode: f.bankCode }
@@ -99,6 +114,8 @@ export default function BankingPage() {
         accountNumber: '',
         opening: '',
         openingDate: lagosToday(),
+        currency: 'NGN',
+        rate: '',
       });
       setAdding(false);
       await qc.invalidateQueries();
@@ -106,11 +123,20 @@ export default function BankingPage() {
     });
   };
   const kobo = parseNairaToKobo(t.amount);
+  const inCurrencyOf = (id: string) =>
+    (cash.data?.accounts ?? []).find((a) => a.accountId === id)?.currency ?? 'NGN';
+  const [fromCode, toCode] = [inCurrencyOf(t.from), inCurrencyOf(t.to)];
+  // between currencies, what arrives is what the bank really gave
+  const exchanged = t.from !== '' && t.to !== '' && fromCode !== toCode;
+  const arrived = parseNairaToKobo(t.arrived);
+  // only when no naira side says what the money was worth
+  const rateCode = fromCode !== 'NGN' && toCode !== 'NGN' ? fromCode : 'NGN';
   const sameAccount = t.from !== '' && t.from === t.to;
   const transfer = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
     if (!t.from || !t.to || sameAccount || kobo === null || kobo <= 0n) return;
+    if ((exchanged && (arrived === null || arrived <= 0n)) || !validRate(t.rate)) return;
     void trS.run(async () => {
       const r = await api<Transfer>('/accounting/transfers', {
         method: 'POST',
@@ -119,12 +145,22 @@ export default function BankingPage() {
           fromAccountId: t.from,
           toAccountId: t.to,
           amount: kobo.toString(),
+          ...(exchanged ? { toAmount: arrived!.toString() } : {}),
+          ...(rateCode !== 'NGN' && t.rate.trim() ? { rate: t.rate.trim() } : {}),
           date: t.date,
           ...(t.reference.trim() ? { reference: t.reference.trim() } : {}),
         },
       });
       key.current = newIdempotencyKey();
-      setT({ from: '', to: '', amount: '', date: lagosToday(), reference: '' });
+      setT({
+        from: '',
+        to: '',
+        amount: '',
+        arrived: '',
+        rate: '',
+        date: lagosToday(),
+        reference: '',
+      });
       setMoving(false);
       setTried(false);
       await qc.invalidateQueries();
@@ -200,8 +236,22 @@ export default function BankingPage() {
                 }
                 onCheck={setCheck}
               />
+              {web.enabled && (
+                <SelectField
+                  label="Currency"
+                  value={f.currency}
+                  onChange={(e) => setF({ ...f, currency: e.target.value, rate: '' })}
+                  hint="What the bank keeps this account in. It cannot be changed later."
+                >
+                  {web.supported.map((x) => (
+                    <option key={x.code} value={x.code}>
+                      {x.code} - {x.name}
+                    </option>
+                  ))}
+                </SelectField>
+              )}
               <TextField
-                label="Opening balance (₦)"
+                label={`Opening balance (${f.currency === 'NGN' ? '₦' : f.currency})`}
                 inputMode="decimal"
                 value={f.opening}
                 onChange={(e) => setF({ ...f, opening: e.target.value })}
@@ -215,6 +265,13 @@ export default function BankingPage() {
                 max={lagosToday()}
                 onChange={(e) => setF({ ...f, openingDate: e.target.value })}
               />
+              {f.opening.trim() !== '' && (
+                <RateField
+                  code={f.currency}
+                  value={f.rate}
+                  onChange={(rate) => setF({ ...f, rate })}
+                />
+              )}
             </div>
             <div className="modal-actions">
               <Button allowReadOnly type="button" variant="ghost" onClick={() => setAdding(false)}>
@@ -225,6 +282,7 @@ export default function BankingPage() {
                 loading={addS.pending}
                 disabled={
                   f.name.trim().length < 2 ||
+                  !validRate(f.rate) ||
                   check === 'checking' ||
                   check === 'not_found' ||
                   (f.bankCode !== '' && !/^\d{10}$/.test(f.accountNumber))
@@ -335,7 +393,14 @@ export default function BankingPage() {
                         )}
                       </td>
                       <td className="num-col">
-                        <Money kobo={a.balance} />
+                        <div>
+                          <Money kobo={a.balance} />
+                          {a.currency !== 'NGN' && (
+                            <div className="muted small">
+                              <ForeignAmount currency={a.currency} minor={a.ownBalance} />
+                            </div>
+                          )}
+                        </div>
                       </td>
                       <td>
                         {}
@@ -343,6 +408,7 @@ export default function BankingPage() {
                           role="group"
                           style={{
                             display: 'flex',
+                            flexWrap: 'wrap',
                             gap: 8,
                             alignItems: 'center',
                             justifyContent: 'flex-end',
@@ -433,7 +499,11 @@ export default function BankingPage() {
                 ))}
               </SelectField>
               <TextField
-                label="Amount (₦)"
+                label={
+                  exchanged
+                    ? `Amount leaving (${fromCode})`
+                    : `Amount (${fromCode === 'NGN' ? '₦' : fromCode})`
+                }
                 inputMode="decimal"
                 value={t.amount}
                 onChange={(e) => setT({ ...t, amount: e.target.value })}
@@ -444,6 +514,22 @@ export default function BankingPage() {
                     : undefined
                 }
               />
+              {exchanged && (
+                <TextField
+                  label={`Amount arriving (${toCode})`}
+                  inputMode="decimal"
+                  value={t.arrived}
+                  onChange={(e) => setT({ ...t, arrived: e.target.value })}
+                  required
+                  hint="What reached the other account, after the bank changed the money."
+                  error={
+                    tried && (arrived === null || arrived <= 0n)
+                      ? 'Enter what arrived, for example 50,000.00.'
+                      : undefined
+                  }
+                />
+              )}
+              <RateField code={rateCode} value={t.rate} onChange={(rate) => setT({ ...t, rate })} />
               <TextField
                 label="Date"
                 type="date"
@@ -476,7 +562,21 @@ export default function BankingPage() {
                 <span>
                   {x.number} · {showDate(x.date)} · {x.from.name} to {x.to.name}
                 </span>
-                <Money kobo={x.amount} />
+                <span>
+                  {x.from.currency === 'NGN' && x.to.currency === 'NGN' ? (
+                    <Money kobo={x.amount} />
+                  ) : (
+                    <>
+                      <ForeignAmount currency={x.from.currency} minor={x.from.amount} />
+                      {x.from.currency !== x.to.currency && (
+                        <>
+                          {' '}
+                          to <ForeignAmount currency={x.to.currency} minor={x.to.amount} />
+                        </>
+                      )}
+                    </>
+                  )}
+                </span>
               </li>
             ))}
           </ul>

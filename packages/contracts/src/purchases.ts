@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { inCurrency } from './currency.js';
 import { lineSchema } from './sales.js';
 
 const kobo = z.string().regex(/^\d{1,15}$/, 'Amount in kobo, digits only');
@@ -18,6 +19,7 @@ export const billSchema = z
     projectId: z.string().uuid().nullable().optional(),
     departmentId: z.string().uuid().nullable().optional(),
     notes: text(1000).optional(),
+    ...inCurrency,
     lines: z.array(billLineSchema).min(1).max(200),
   })
   .strict();
@@ -39,6 +41,9 @@ export const supplierPaymentSchema = z
     branchId: z.string().uuid().optional(),
 
     bankAccountId: z.string().uuid().optional(),
+
+    // `amount`, `whtAmount` and `allocations` are then in this currency
+    ...inCurrency,
 
     allocations: payableAllocationsSchema.optional(),
 

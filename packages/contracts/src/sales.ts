@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { inCurrency } from './currency.js';
 
 const kobo = z.string().regex(/^\d{1,15}$/, 'Amount in kobo, digits only');
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
@@ -111,6 +112,7 @@ export const invoiceSchema = z
     locationId: z.string().uuid().nullable().optional(),
     vatWithheld: z.boolean().optional(),
     notes: optText(1000),
+    ...inCurrency,
     lines: z.array(lineSchema).min(1).max(200),
   })
   .strict();
@@ -134,6 +136,9 @@ export const receiptSchema = z
     bankAccountId: z.string().uuid().optional(),
 
     salesPersonId: z.string().uuid().optional(),
+
+    // `amount` and `allocations` are then in this currency
+    ...inCurrency,
 
     allocations: allocationsSchema.optional(),
   })

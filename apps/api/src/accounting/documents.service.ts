@@ -8,7 +8,7 @@ import { type Env, ENV } from '../config/env.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { MailService } from '../notifications/email.service.js';
 import { type DocLayout, qty, renderDocument } from './document-pdf.js';
-import { SalesService } from './sales.service.js';
+import { asCustomerSees, SalesService } from './sales.service.js';
 import { WaybillsService } from './waybills.service.js';
 import { formatKobo, safeFileName } from '../reports/table-doc.js';
 import { EntitlementsService } from '../access/entitlements.service.js';
@@ -22,13 +22,14 @@ function qrText(
   date: string,
   amount: bigint,
   extra: Record<string, bigint> = {},
+  currency = 'NGN',
 ): string {
   return [
     `${company}`,
     `${kind} ${number ?? 'DRAFT'}`,
     `Date: ${date}`,
-    `Amount: NGN ${formatKobo(amount)}`,
-    ...Object.entries(extra).map(([k, v]) => `${k}: NGN ${formatKobo(v)}`),
+    `Amount: ${currency} ${formatKobo(amount)}`,
+    ...Object.entries(extra).map(([k, v]) => `${k}: ${currency} ${formatKobo(v)}`),
     'Barakah Suite',
   ].join('\n');
 }
@@ -173,7 +174,7 @@ export class DocumentsService {
   }
 
   async invoiceLayout(tenantId: string, id: string): Promise<DocLayout> {
-    const inv = await this.sales.get(tenantId, id);
+    const inv = asCustomerSees(await this.sales.get(tenantId, id));
     return this.db.forTenant(tenantId, async (tx) => {
       const co = await this.company(tx, inv.branchId);
       const { settings, base } = await this.look(tx);
@@ -202,6 +203,7 @@ export class DocumentsService {
         ...base,
         company: { name: co.name, lines: co.lines, logo: co.logo },
         kind: debitNote ? 'DEBIT NOTE' : 'INVOICE',
+        currency: inv.currency,
         number: inv.number,
         status: inv.status,
         watermark:
@@ -288,6 +290,7 @@ export class DocumentsService {
                 {
                   'Balance due': BigInt(inv.outstanding),
                 },
+                inv.currency,
               )
             : null,
       };
@@ -300,13 +303,17 @@ export class DocumentsService {
       const co = await this.company(tx, r.branchId);
       const { settings, base } = await this.look(tx);
       const unallocated = BigInt(r.unallocated);
+      // what the customer handed over, in the currency they paid in; the books hold its naira
+      const currency = r.foreign?.currency ?? 'NGN';
+      const received = BigInt(r.foreign?.amount ?? r.amount);
       return {
         ...base,
         qr: settings.showQrCode
-          ? qrText(co.name, 'Receipt', r.number, r.date, BigInt(r.amount))
+          ? qrText(co.name, 'Receipt', r.number, r.date, received, {}, currency)
           : null,
         company: { name: co.name, lines: co.lines, logo: co.logo },
         kind: 'RECEIPT',
+        currency,
         number: r.number,
         meta: [
           ['Date', r.date],
@@ -320,13 +327,13 @@ export class DocumentsService {
         party: { label: 'Received from', lines: await this.party(tx, r.contact.id) },
         columns: [
           { label: 'Applied to', weight: 6 },
-          { label: 'Amount', align: 'right', weight: 2 },
+          { label: r.foreign ? 'Amount (NGN)' : 'Amount', align: 'right', weight: 2 },
         ],
         rows: [
           ...r.allocations.map((x) => [`Invoice ${x.invoice}`, money(x.amount)]),
           ...(unallocated > 0n ? [['Held on account as credit', money(unallocated)]] : []),
         ],
-        totals: [{ label: 'Amount received', value: BigInt(r.amount), strong: true }],
+        totals: [{ label: 'Amount received', value: received, strong: true }],
         notes: 'Thank you for your payment.',
       };
     });
@@ -655,7 +662,7 @@ export class DocumentsService {
         brand: { name: company },
         token: receiptId,
         subject: `Receipt ${r.number} from ${company}`,
-        text: `Hello ${contact?.name ?? r.contact.name},\n\nThank you for your payment of ${money(r.amount)} on ${r.date}.\nYour payment receipt (${r.number}) from ${company} is attached.`,
+        text: `Hello ${contact?.name ?? r.contact.name},\n\nThank you for your payment of ${r.foreign ? `${r.foreign.currency} ${money(r.foreign.amount)}` : money(r.amount)} on ${r.date}.\nYour payment receipt (${r.number}) from ${company} is attached.`,
         attachments: [
           {
             filename: `${safeFileName(`RECEIPT-${r.number}`)}.pdf`,
@@ -714,7 +721,7 @@ export class DocumentsService {
 
   async publicInvoice(token: string) {
     const { tenantId, invoiceId } = await this.resolve(token);
-    const inv = await this.sales.get(tenantId, invoiceId);
+    const inv = asCustomerSees(await this.sales.get(tenantId, invoiceId));
     const co = await this.db.forTenant(tenantId, (tx) => this.company(tx, inv.branchId));
     const { settings } = await this.db.forTenant(tenantId, (tx) => this.look(tx));
     const online = await this.db.forTenant(
@@ -725,6 +732,8 @@ export class DocumentsService {
     return {
       payOnline:
         online &&
+        // the payment page takes naira only
+        !inv.foreign &&
         BigInt(inv.outstanding) > 0n &&
         ['submitted', 'partially_paid', 'overdue'].includes(inv.status),
       company: {

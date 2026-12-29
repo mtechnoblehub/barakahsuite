@@ -1,3 +1,16 @@
+import { EntitlementsService } from '../access/entitlements.service.js';
+import {
+  assertForeign,
+  assertNairaDocuments,
+  bankFx,
+  documentCurrency,
+  exchangeLines,
+  foreignView,
+  paymentFxView,
+  rateOn,
+  type Settlement,
+  settleForeign,
+} from './fx.js';
 import { PaymentMethodsService } from './payment-methods.service.js';
 import { WebhookQueue } from '../developer/webhook-queue.js';
 import { randomUUID } from 'node:crypto';
@@ -65,6 +78,78 @@ export { lagosDate };
 export { toMilli };
 
 type LineIn = z.infer<typeof invoiceSchema>['lines'][number];
+/** The total in the document's own currency. */
+function ownTotal(own: LineIn[] | null, vatWithheld: boolean): string | null {
+  if (!own) return null;
+  const t = documentTotals(buildLines(own));
+  return (t.total - (vatWithheld ? t.vat : 0n)).toString();
+}
+/** An invoice as its customer sees it: in its own currency. The books, and every other screen, use naira. */
+export function asCustomerSees<
+  I extends {
+    foreign: { total: string; outstanding: string } | null;
+    vatWithheld: boolean;
+    settled: string;
+    outstanding: string;
+    totals: {
+      gross: string;
+      discount: string;
+      net: string;
+      vat: string;
+      wht: string;
+      total: string;
+    };
+    lines: Array<{
+      quantityMilli: string;
+      unitPrice: string;
+      foreignUnitPrice: string | null;
+      discountBp: number;
+      taxRateBp: number;
+      whtRateBp: number;
+      net: string;
+      vat: string;
+      wht: string;
+      total: string;
+    }>;
+  },
+>(inv: I): I {
+  if (!inv.foreign) return inv;
+  const own = inv.lines.map((l) => {
+    const unitPrice = l.foreignUnitPrice ?? l.unitPrice;
+    const a = lineAmounts({
+      quantityMilli: BigInt(l.quantityMilli),
+      unitPrice: BigInt(unitPrice),
+      discountBp: l.discountBp,
+      taxRateBp: l.taxRateBp,
+      whtRateBp: l.whtRateBp,
+    });
+    return { l, unitPrice, a };
+  });
+  const t = documentTotals(own.map((x) => x.a));
+  const total = BigInt(inv.foreign.total);
+  return {
+    ...inv,
+    lines: own.map(({ l, unitPrice, a }) => ({
+      ...l,
+      unitPrice,
+      net: a.net.toString(),
+      vat: a.vat.toString(),
+      wht: (a.wht ?? 0n).toString(),
+      total: a.total.toString(),
+    })),
+    totals: {
+      gross: t.gross.toString(),
+      discount: t.discount.toString(),
+      net: t.net.toString(),
+      vat: t.vat.toString(),
+      wht: (t.wht ?? 0n).toString(),
+      ...(inv.vatWithheld && t.vat > 0n ? { vatWithheld: t.vat.toString() } : {}),
+      total: total.toString(),
+    },
+    settled: (BigInt(inv.settled) > 0n ? total - BigInt(inv.foreign.outstanding) : 0n).toString(),
+    outstanding: inv.foreign.outstanding,
+  };
+}
 function buildLines(lines: LineIn[]) {
   return lines.map((l, i) => {
     const input = {
@@ -110,6 +195,7 @@ export class SalesService implements OnModuleInit {
     @Inject(StockService) private readonly stock: StockService,
     @Inject(WebhookQueue) private readonly webhooks: WebhookQueue,
     @Inject(PaymentMethodsService) private readonly methods: PaymentMethodsService,
+    @Inject(EntitlementsService) private readonly entitlements: EntitlementsService,
     @Optional() @Inject(FreeTierQuotaService) private readonly freeQuota?: FreeTierQuotaService,
   ) {}
 
@@ -279,7 +365,8 @@ export class SalesService implements OnModuleInit {
     await this.freeQuota?.assertWithinDocumentLimit(tx, a.tenantId);
     const c = await this.lockContact(tx, i.contactId);
     if (!c.is_active) throw fail('CONTACT_INACTIVE', 422, 'This customer is inactive');
-    const lines = buildLines(i.lines);
+    const doc = await documentCurrency(tx, this.entitlements, i, i.issueDate);
+    const lines = buildLines(doc.lines);
     await this.checkRevenueAccounts(tx, lines);
     const t = documentTotals(lines);
     const vatWithheld = Boolean(i.vatWithheld);
@@ -291,8 +378,8 @@ export class SalesService implements OnModuleInit {
     await this.checkSaleDetails(tx, i.contactId, i);
     const id = randomUUID();
     await tx.query(
-      `INSERT INTO sales_invoices (id, tenant_id, contact_id, branch_id, project_id, issue_date, due_date, gross_total, discount_total, net_total, vat_total, wht_total, vat_withheld, vat_withheld_total, total, notes, created_by, sales_person_id, location_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+      `INSERT INTO sales_invoices (id, tenant_id, contact_id, branch_id, project_id, issue_date, due_date, gross_total, discount_total, net_total, vat_total, wht_total, vat_withheld, vat_withheld_total, total, notes, created_by, sales_person_id, location_id, currency, exchange_rate, foreign_total)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
       [
         id,
         a.tenantId,
@@ -313,9 +400,12 @@ export class SalesService implements OnModuleInit {
         a.userId,
         i.salesPersonId ?? null,
         i.locationId ?? null,
+        doc.currency,
+        doc.rate,
+        ownTotal(doc.own, vatWithheld),
       ],
     );
-    await this.writeLines(tx, a.tenantId, id, lines);
+    await this.writeLines(tx, a.tenantId, id, lines, doc.own);
     // When the company has approval on, the invoice is tracked from the start: draft, then submitted, then approved and issued.
     if (!opts.skipApproval && (await this.wf.isEnabled(tx, 'sales_invoice'))) {
       const w = await this.wf.create(tx, a, {
@@ -407,11 +497,12 @@ export class SalesService implements OnModuleInit {
     tenantId: string,
     invoiceId: string,
     lines: ReturnType<typeof buildLines>,
+    own: LineIn[] | null = null,
   ) {
     for (const l of lines) {
       await tx.query(
-        `INSERT INTO sales_invoice_lines (id, tenant_id, invoice_id, line_no, description, quantity_milli, unit_price, discount_bp, tax_rate_bp, wht_rate_bp, gross, discount, net, vat, wht_amount, total, item_id, unit_cost, revenue_account_id)
-         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, it.id, it.cost_price, $18::uuid
+        `INSERT INTO sales_invoice_lines (id, tenant_id, invoice_id, line_no, description, quantity_milli, unit_price, discount_bp, tax_rate_bp, wht_rate_bp, gross, discount, net, vat, wht_amount, total, item_id, unit_cost, revenue_account_id, fx_unit_price)
+         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, it.id, it.cost_price, $18::uuid, $19::bigint
            FROM (SELECT 1) x LEFT JOIN items it ON it.tenant_id = $2
             AND (($17::uuid IS NOT NULL AND it.id = $17::uuid) OR ($17::uuid IS NULL AND it.is_active AND lower(btrim(it.name)) = lower(btrim($5::text))))`,
         [
@@ -433,6 +524,7 @@ export class SalesService implements OnModuleInit {
           l.total.toString(),
           l.itemId ?? null,
           l.revenueAccountId ?? null,
+          own?.[l.lineNo - 1]?.unitPrice ?? null,
         ],
       );
     }
@@ -451,7 +543,8 @@ export class SalesService implements OnModuleInit {
         );
       if (cur.workflow_id) await this.wf.assertWithAuthor(tx, cur.workflow_id, 'invoice', 'edited');
       const c = await this.lockContact(tx, i.contactId);
-      const lines = buildLines(i.lines);
+      const doc = await documentCurrency(tx, this.entitlements, i, i.issueDate);
+      const lines = buildLines(doc.lines);
       await this.checkRevenueAccounts(tx, lines);
       const t = documentTotals(lines);
       if (t.total <= 0n) throw fail('ZERO_INVOICE', 422, 'An invoice must be for more than zero');
@@ -470,7 +563,7 @@ export class SalesService implements OnModuleInit {
       };
       await this.checkSaleDetails(tx, i.contactId, next);
       await tx.query(`DELETE FROM sales_invoice_lines WHERE invoice_id=$1`, [id]);
-      await this.writeLines(tx, a.tenantId, id, lines);
+      await this.writeLines(tx, a.tenantId, id, lines, doc.own);
       const vatWithheld = Boolean(i.vatWithheld);
       const vatWithheldTotal = vatWithheld ? t.vat : 0n;
       const finalTotal = t.total - vatWithheldTotal;
@@ -478,7 +571,7 @@ export class SalesService implements OnModuleInit {
         throw fail('ZERO_INVOICE', 422, 'An invoice must be for more than zero');
       await tx.query(
         `UPDATE sales_invoices SET contact_id=$2, branch_id=$3, issue_date=$4, due_date=$5, gross_total=$6, discount_total=$7, net_total=$8, vat_total=$9, wht_total=$10, vat_withheld=$11, vat_withheld_total=$12, total=$13, notes=$14, version=version+1, updated_at=$15,
-                sales_person_id=$16, location_id=$17, project_id=$18 WHERE id=$1`,
+                sales_person_id=$16, location_id=$17, project_id=$18, currency=$19, exchange_rate=$20, foreign_total=$21 WHERE id=$1`,
         [
           id,
           i.contactId,
@@ -498,6 +591,9 @@ export class SalesService implements OnModuleInit {
           next.salesPersonId ?? null,
           next.locationId ?? null,
           next.projectId ?? null,
+          doc.currency,
+          doc.rate,
+          ownTotal(doc.own, vatWithheld),
         ],
       );
       if (cur.workflow_id)
@@ -652,7 +748,7 @@ export class SalesService implements OnModuleInit {
       sourceType: 'sales_invoice',
       sourceId: id,
       branchId: inv.branch_id ?? undefined,
-      currency: inv.currency,
+      currency: 'NGN',
       memo: `${debitNote ? 'Debit note' : 'Invoice'} ${number} to ${c.name}`,
       postedBy: a.userId,
       lines: invoiceLines(
@@ -661,6 +757,17 @@ export class SalesService implements OnModuleInit {
         inv.branch_id ?? undefined,
         cost,
         await this.revenueSplit(tx, id),
+      ).map((l) =>
+        l.accountKey === 'AR_CONTROL' && inv.foreign_total !== null
+          ? {
+              ...l,
+              fx: {
+                currency: inv.currency as string,
+                amount: BigInt(inv.foreign_total),
+                rate: String(inv.exchange_rate),
+              },
+            }
+          : l,
       ),
     });
     await tx.query(
@@ -823,6 +930,8 @@ export class SalesService implements OnModuleInit {
       issueDate: i.issue_d,
       dueDate: i.due_d,
       currency: i.currency,
+      /** the amounts in the customer's own currency; every other amount here is naira */
+      foreign: foreignView(i, settled, i.status === 'issued'),
       vatWithheld: Boolean(i.vat_withheld),
       totals: {
         gross: String(i.gross_total),
@@ -852,6 +961,7 @@ export class SalesService implements OnModuleInit {
         itemId: l.item_id ?? null,
         quantityMilli: String(l.quantity_milli),
         unitPrice: String(l.unit_price),
+        foreignUnitPrice: l.fx_unit_price === null ? null : String(l.fx_unit_price),
         discountBp: l.discount_bp,
         taxRateBp: l.tax_rate_bp,
         whtRateBp: l.wht_rate_bp ?? 0,
@@ -888,7 +998,7 @@ export class SalesService implements OnModuleInit {
     return this.db.forTenant(tenantId, async (tx) => {
       const status = STATUS_SQL.replace('$TODAY', '$7');
       const r = await tx.query(
-        `SELECT COUNT(*) OVER()::int AS _total, i.id, i.number, i.contact_id, c.name AS contact_name, i.issue_date::text AS issue_d, i.due_date::text AS due_d, i.total, i.status AS stored,
+        `SELECT COUNT(*) OVER()::int AS _total, i.id, i.number, i.contact_id, c.name AS contact_name, i.issue_date::text AS issue_d, i.due_date::text AS due_d, i.total, i.status AS stored, i.currency, i.exchange_rate, i.foreign_total,
                 ${OUTSTANDING} AS outstanding, ${status} AS status, w.state AS approval
            FROM sales_invoices i JOIN contacts c ON c.id = i.contact_id AND c.tenant_id = i.tenant_id
            LEFT JOIN workflow_instances w ON w.id = i.workflow_id AND w.tenant_id = i.tenant_id
@@ -919,6 +1029,7 @@ export class SalesService implements OnModuleInit {
           dueDate: x.due_d,
           total: String(x.total),
           outstanding: x.stored === 'issued' ? String(x.outstanding) : '0',
+          foreign: foreignView(x, BigInt(x.total) - BigInt(x.outstanding), x.stored === 'issued'),
         })),
       };
     });
@@ -937,7 +1048,7 @@ export class SalesService implements OnModuleInit {
     a: MoneyActor,
     i: z.infer<typeof receiptSchema>,
     idempotencyKey?: string,
-    opts: { channel?: SettlementChannel | 'virtual_account' } = {},
+    opts: { channel?: SettlementChannel | 'virtual_account' | 'marketplace' } = {},
   ) {
     if (idempotencyKey) {
       const again = (
@@ -949,8 +1060,16 @@ export class SalesService implements OnModuleInit {
     const pm = await this.methods.resolve(tx, i.paymentMethodId, i.method);
     i = { ...i, method: pm.kind };
     const c = await this.lockContact(tx, i.contactId, 'any');
-    const amount = BigInt(i.amount);
-    if (amount <= 0n) throw fail('INVALID_AMOUNT', 422, 'The amount must be above zero');
+    const entered = BigInt(i.amount);
+    if (entered <= 0n) throw fail('INVALID_AMOUNT', 422, 'The amount must be above zero');
+    if (i.currency) await assertForeign(tx, this.entitlements, i.currency);
+    const money = i.currency
+      ? {
+          currency: i.currency,
+          amount: entered,
+          rate: await rateOn(tx, i.currency, i.receivedDate, i.exchangeRate),
+        }
+      : null;
     const branchId = await this.branch(tx, i.branchId);
     if (
       i.salesPersonId &&
@@ -963,24 +1082,48 @@ export class SalesService implements OnModuleInit {
     )
       throw fail('SALES_PERSON_NOT_FOUND', 422, 'That sales person is not on your team');
     let parts: Array<{ invoiceId: string; amount: bigint }>;
+    let foreign: Settlement | null = null;
     if (i.allocations) {
       parts = i.allocations.map((p) => ({ invoiceId: p.invoiceId, amount: BigInt(p.amount) }));
       if (new Set(parts.map((p) => p.invoiceId)).size !== parts.length)
         throw fail('DUPLICATE_ALLOCATION', 422, 'An invoice appears twice');
-      if (parts.reduce((s, p) => s + p.amount, 0n) > amount)
+      if (parts.reduce((s, p) => s + p.amount, 0n) > entered)
         throw fail('OVER_ALLOCATION', 422, 'More is allocated than was received');
-    } else {
+      if (!money)
+        await assertNairaDocuments(
+          tx,
+          'sales_invoices',
+          parts.map((p) => p.invoiceId),
+        );
+    } else if (money) parts = [];
+    else {
       const owing = (
         await tx.query(
-          `SELECT i.id, i.due_date::text AS due, ${OUTSTANDING} AS outstanding FROM sales_invoices i WHERE i.contact_id=$1 AND i.status='issued' ORDER BY i.id FOR UPDATE`,
+          `SELECT i.id, i.due_date::text AS due, ${OUTSTANDING} AS outstanding FROM sales_invoices i WHERE i.contact_id=$1 AND i.status='issued' AND i.foreign_total IS NULL ORDER BY i.id FOR UPDATE`,
           [c.id],
         )
       ).rows;
       parts = autoAllocate(
-        amount,
+        entered,
         owing.map((o) => ({ id: o.id, due: o.due, outstanding: BigInt(o.outstanding) })),
       ).allocations.map((x) => ({ invoiceId: x.id, amount: x.amount }));
     }
+    if (money) {
+      foreign = await settleForeign(
+        tx,
+        'customer',
+        c.id,
+        money,
+        i.allocations ? parts.map((p) => ({ id: p.invoiceId, amount: p.amount })) : null,
+      );
+      parts = foreign.parts.map((p) => ({ invoiceId: p.id, amount: p.amount }));
+      if (foreign.total <= 0n || foreign.worth <= 0n)
+        throw fail('INVALID_AMOUNT', 422, 'The amount is less than one kobo at that rate');
+      await ensureMapped(tx, a.tenantId, ['FX_GAIN', 'FX_LOSS']);
+    }
+    // the naira this takes off what the customer owes, or leaves waiting for them
+    const amount = foreign?.total ?? entered;
+    const made = foreign ? foreign.worth - foreign.total : 0n;
     const held = amount - parts.reduce((sum, p) => sum + p.amount, 0n);
     if (held > 0n) await ensureMapped(tx, a.tenantId, ['CUSTOMER_ADVANCES']);
     // card, POS and online money waits to be paid out, where the business tracks that
@@ -989,9 +1132,18 @@ export class SalesService implements OnModuleInit {
     const into =
       channel === 'virtual_account'
         ? ('UNIDENTIFIED_RECEIPTS' as const)
-        : channel && (await this.tracksSettlement(tx))
-          ? SETTLEMENT_KEYS[channel]
-          : undefined;
+        : channel === 'marketplace'
+          ? ('MARKETPLACE_SETTLEMENT' as const)
+          : channel && (await this.tracksSettlement(tx))
+            ? SETTLEMENT_KEYS[channel]
+            : undefined;
+    if (into && money)
+      throw fail(
+        'CURRENCY_MISMATCH',
+        422,
+        'Card and online payouts are followed in naira. Record this as a bank transfer into the account that took it',
+      );
+    const bank = await bankFx(tx, i.method === 'cash' ? null : i.bankAccountId, money);
     if (into) await ensureMapped(tx, a.tenantId, [into]);
     const id = randomUUID();
     const number = await this.nextNumber(tx, a.tenantId, 'receipt', 'RCT-');
@@ -1004,17 +1156,20 @@ export class SalesService implements OnModuleInit {
       currency: 'NGN',
       memo: `Receipt ${number} from ${c.name}`,
       postedBy: a.userId ?? undefined,
-      lines: receiptLines(
-        amount,
-        i.method as Method,
-        c.id,
-        branchId ?? undefined,
-        await bankCodeFor(tx, i.method, i.bankAccountId),
-        { held, into },
-      ),
+      lines: [
+        ...receiptLines(
+          amount,
+          i.method as Method,
+          c.id,
+          branchId ?? undefined,
+          await bankCodeFor(tx, i.method, i.bankAccountId),
+          { held, into },
+        ).map((l) => (l.debit === undefined ? l : { ...l, debit: amount + made, fx: bank })),
+        ...exchangeLines(made, branchId ?? undefined),
+      ],
     });
     await tx.query(
-      `INSERT INTO receipts (id, tenant_id, number, contact_id, branch_id, received_date, method, amount, reference, notes, entry_id, idempotency_key, created_by, bank_account_id, sales_person_id, payment_method_id, method_name, advance_held, settlement_channel) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+      `INSERT INTO receipts (id, tenant_id, number, contact_id, branch_id, received_date, method, amount, reference, notes, entry_id, idempotency_key, created_by, bank_account_id, sales_person_id, payment_method_id, method_name, advance_held, settlement_channel, currency, fx_amount, fx_rate, fx_difference) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
       [
         id,
         a.tenantId,
@@ -1035,6 +1190,10 @@ export class SalesService implements OnModuleInit {
         pm.name,
         held.toString(),
         into ? channel : null,
+        money?.currency ?? 'NGN',
+        money?.amount.toString() ?? null,
+        money?.rate ?? null,
+        made.toString(),
       ],
     );
     await this.allocate(tx, a, c.id, 'receipt', id, parts);
@@ -1105,6 +1264,8 @@ export class SalesService implements OnModuleInit {
         ? { id: r.sales_person_id as string, name: r.sales_person_name as string }
         : null,
       amount: String(r.amount),
+      /** what was really received, when it was not naira */
+      foreign: paymentFxView(r),
       reference: r.reference,
       allocations: al.map((x) => ({
         invoiceId: x.invoice_id,
@@ -1116,7 +1277,7 @@ export class SalesService implements OnModuleInit {
       /** card and online money: whether the bank has paid it out yet */
       settlement: r.settlement_channel
         ? {
-            channel: r.settlement_channel as SettlementChannel | 'virtual_account',
+            channel: r.settlement_channel as SettlementChannel | 'virtual_account' | 'marketplace',
             number: (r.settlement_number as string | null) ?? null,
             date: (r.settled_d as string | null) ?? null,
           }
@@ -1138,6 +1299,12 @@ export class SalesService implements OnModuleInit {
       const r = (await tx.query(`SELECT * FROM receipts WHERE id=$1 FOR UPDATE`, [id])).rows[0];
       if (r.status === 'reversed')
         throw fail('ALREADY_REVERSED', 409, 'This receipt has already been reversed');
+      if (r.settlement_channel === 'marketplace')
+        throw fail(
+          'MARKETPLACE_RECEIPT',
+          409,
+          'This came from a marketplace order. Record a return on the order instead',
+        );
       if (r.settlement_id)
         throw fail(
           'RECEIPT_SETTLED',
@@ -1284,84 +1451,83 @@ export class SalesService implements OnModuleInit {
 
   // ------------------------------------------------------------ credit notes
 
-  async createCreditNote(a: Actor, i: z.infer<typeof creditNoteSchema>) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      const inv = (
-        await tx.query(
-          `SELECT id, contact_id, status, total, number, wht_total, vat_withheld, vat_withheld_total FROM sales_invoices WHERE id=$1`,
-          [i.invoiceId],
-        )
-      ).rows[0];
-      if (!inv) throw fail('INVOICE_NOT_FOUND', 404, 'Invoice not found');
-      if (inv.status !== 'issued')
-        throw fail('INVOICE_NOT_ISSUED', 409, 'Only an issued invoice can be credited');
-      const rateFor = await this.withholdingRates(tx, inv.id);
-      const lines = buildLines(
-        i.lines.map((l) => ({ ...l, whtRateBp: l.whtRateBp ?? rateFor(l) })),
-      );
-      // Tax the customer withheld is given back with the sale, but never more of it than the invoice still holds.
-      const done = await this.withheldCredited(tx, inv.id);
-      let whtLeft = BigInt(inv.wht_total) - done.wht;
-      for (const l of lines) {
-        const asked = l.wht ?? 0n;
-        const wht = asked < whtLeft ? asked : whtLeft > 0n ? whtLeft : 0n;
-        whtLeft -= wht;
-        l.wht = wht;
-        l.total += asked - wht;
-      }
-      const sums = documentTotals(lines);
-      const vatLeft = BigInt(inv.vat_withheld_total) - done.vat;
-      const vatWithheld =
-        !inv.vat_withheld || vatLeft <= 0n ? 0n : sums.vat < vatLeft ? sums.vat : vatLeft;
-      const t = { ...sums, total: sums.total - vatWithheld };
-      if (t.total <= 0n) throw fail('ZERO_CREDIT', 422, 'A credit note must be for more than zero');
-      await this.assertCreditable(tx, inv, t.total);
-      await this.freeQuota?.assertWithinDocumentLimit(tx, a.tenantId);
-      const id = randomUUID();
-      const stored = lines.map((l, k) => ({
-        lineNo: l.lineNo,
-        description: l.description,
-        itemId: l.itemId,
-        returned: i.lines[k]!.returned === true,
-        quantityMilli: l.quantityMilli.toString(),
-        unitPrice: l.unitPrice.toString(),
-        discountBp: l.discountBp,
-        taxRateBp: l.taxRateBp,
-        whtRateBp: l.whtRateBp,
-        net: l.net.toString(),
-        vat: l.vat.toString(),
-        wht: (l.wht ?? 0n).toString(),
-        total: l.total.toString(),
-      }));
+  createCreditNote(a: Actor, i: z.infer<typeof creditNoteSchema>) {
+    return this.db.forTenant(a.tenantId, (tx) => this.createCreditNoteIn(tx, a, i));
+  }
+  async createCreditNoteIn(tx: Tx, a: Actor, i: z.infer<typeof creditNoteSchema>) {
+    const inv = (
       await tx.query(
-        `INSERT INTO credit_notes (id, tenant_id, invoice_id, contact_id, issue_date, reason, lines, net_total, vat_total, wht_total, vat_withheld_total, total, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-        [
-          id,
-          a.tenantId,
-          inv.id,
-          inv.contact_id,
-          i.issueDate,
-          i.reason,
-          JSON.stringify(stored),
-          t.net.toString(),
-          t.vat.toString(),
-          (t.wht ?? 0n).toString(),
-          vatWithheld.toString(),
-          t.total.toString(),
-          a.userId,
-        ],
-      );
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: 'credit_note_drafted',
-        category: 'financial',
-        entityType: 'credit_note',
-        entityId: id,
-        summary: `Draft credit note against ${inv.number}`,
-        changes: { total: { from: null, to: t.total.toString() } },
-      });
-      return this.creditNoteIn(tx, id);
+        `SELECT id, contact_id, status, total, number, wht_total, vat_withheld, vat_withheld_total FROM sales_invoices WHERE id=$1`,
+        [i.invoiceId],
+      )
+    ).rows[0];
+    if (!inv) throw fail('INVOICE_NOT_FOUND', 404, 'Invoice not found');
+    if (inv.status !== 'issued')
+      throw fail('INVOICE_NOT_ISSUED', 409, 'Only an issued invoice can be credited');
+    const rateFor = await this.withholdingRates(tx, inv.id);
+    const lines = buildLines(i.lines.map((l) => ({ ...l, whtRateBp: l.whtRateBp ?? rateFor(l) })));
+    // Tax the customer withheld is given back with the sale, but never more of it than the invoice still holds.
+    const done = await this.withheldCredited(tx, inv.id);
+    let whtLeft = BigInt(inv.wht_total) - done.wht;
+    for (const l of lines) {
+      const asked = l.wht ?? 0n;
+      const wht = asked < whtLeft ? asked : whtLeft > 0n ? whtLeft : 0n;
+      whtLeft -= wht;
+      l.wht = wht;
+      l.total += asked - wht;
+    }
+    const sums = documentTotals(lines);
+    const vatLeft = BigInt(inv.vat_withheld_total) - done.vat;
+    const vatWithheld =
+      !inv.vat_withheld || vatLeft <= 0n ? 0n : sums.vat < vatLeft ? sums.vat : vatLeft;
+    const t = { ...sums, total: sums.total - vatWithheld };
+    if (t.total <= 0n) throw fail('ZERO_CREDIT', 422, 'A credit note must be for more than zero');
+    await this.assertCreditable(tx, inv, t.total);
+    await this.freeQuota?.assertWithinDocumentLimit(tx, a.tenantId);
+    const id = randomUUID();
+    const stored = lines.map((l, k) => ({
+      lineNo: l.lineNo,
+      description: l.description,
+      itemId: l.itemId,
+      returned: i.lines[k]!.returned === true,
+      quantityMilli: l.quantityMilli.toString(),
+      unitPrice: l.unitPrice.toString(),
+      discountBp: l.discountBp,
+      taxRateBp: l.taxRateBp,
+      whtRateBp: l.whtRateBp,
+      net: l.net.toString(),
+      vat: l.vat.toString(),
+      wht: (l.wht ?? 0n).toString(),
+      total: l.total.toString(),
+    }));
+    await tx.query(
+      `INSERT INTO credit_notes (id, tenant_id, invoice_id, contact_id, issue_date, reason, lines, net_total, vat_total, wht_total, vat_withheld_total, total, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      [
+        id,
+        a.tenantId,
+        inv.id,
+        inv.contact_id,
+        i.issueDate,
+        i.reason,
+        JSON.stringify(stored),
+        t.net.toString(),
+        t.vat.toString(),
+        (t.wht ?? 0n).toString(),
+        vatWithheld.toString(),
+        t.total.toString(),
+        a.userId,
+      ],
+    );
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'credit_note_drafted',
+      category: 'financial',
+      entityType: 'credit_note',
+      entityId: id,
+      summary: `Draft credit note against ${inv.number}`,
+      changes: { total: { from: null, to: t.total.toString() } },
     });
+    return this.creditNoteIn(tx, id);
   }
 
   /** The withholding tax rate of the invoice line a credit is for, for a credit that does not say. */
@@ -1413,101 +1579,102 @@ export class SalesService implements OnModuleInit {
       );
   }
 
-  async issueCreditNote(a: Actor, id: string) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      const pre = (await tx.query(`SELECT contact_id FROM credit_notes WHERE id=$1`, [id])).rows[0];
-      if (!pre) throw fail('CREDIT_NOTE_NOT_FOUND', 404, 'Credit note not found');
-      const c = await this.lockContact(tx, pre.contact_id, 'any');
-      const cn = (
-        await tx.query(`SELECT *, issue_date::text AS d FROM credit_notes WHERE id=$1 FOR UPDATE`, [
-          id,
-        ])
-      ).rows[0];
-      if (cn.status !== 'draft')
-        throw fail('ALREADY_ISSUED', 409, 'This credit note is already issued');
-      const inv = (
-        await tx.query(
-          `SELECT id, total, number, status, branch_id, wht_total, vat_withheld_total FROM sales_invoices WHERE id=$1 FOR UPDATE`,
-          [cn.invoice_id],
-        )
-      ).rows[0];
-      if (inv.status !== 'issued')
-        throw fail('INVOICE_NOT_ISSUED', 409, 'The invoice is no longer open');
-      const t = {
-        gross: 0n,
-        discount: 0n,
-        net: BigInt(cn.net_total),
-        vat: BigInt(cn.vat_total),
-        wht: BigInt(cn.wht_total),
-        vatWithheld: BigInt(cn.vat_withheld_total),
-        total: BigInt(cn.total),
-      };
-      await this.assertCreditable(tx, inv, t.total);
-      // Another credit note may have been issued since this draft was made.
-      const done = await this.withheldCredited(tx, inv.id);
-      if (
-        done.wht + t.wht > BigInt(inv.wht_total) ||
-        done.vat + t.vatWithheld > BigInt(inv.vat_withheld_total)
-      )
-        throw fail(
-          'WITHHELD_TAX_ALREADY_CREDITED',
-          409,
-          `The tax withheld on ${inv.number} has since been credited by another credit note. Delete this draft and make it again`,
-        );
-      const number = await this.nextNumber(tx, a.tenantId, 'credit_note', 'CN-');
-      // Stock moves first: what the returned goods cost is what the entry takes off the cost of sales.
-      const cost = await this.stock.forSalesReturn(
-        tx,
-        a.tenantId,
-        a.userId,
+  issueCreditNote(a: Actor, id: string) {
+    return this.db.forTenant(a.tenantId, (tx) => this.issueCreditNoteIn(tx, a, id));
+  }
+  async issueCreditNoteIn(tx: Tx, a: Actor, id: string) {
+    const pre = (await tx.query(`SELECT contact_id FROM credit_notes WHERE id=$1`, [id])).rows[0];
+    if (!pre) throw fail('CREDIT_NOTE_NOT_FOUND', 404, 'Credit note not found');
+    const c = await this.lockContact(tx, pre.contact_id, 'any');
+    const cn = (
+      await tx.query(`SELECT *, issue_date::text AS d FROM credit_notes WHERE id=$1 FOR UPDATE`, [
         id,
-        inv.id,
-        cn.lines as Array<{ itemId?: string; returned?: boolean; quantityMilli: string }>,
-        cn.d,
-      );
-      // The credit first reduces what this invoice still owes. Whatever the invoice no longer needs is owed back to the customer.
-      const outstanding = BigInt(inv.total) - (await this.settledOf(tx, inv.id));
-      const apply = t.total < outstanding ? t.total : outstanding;
-      const held = t.total - apply;
-      if (held > 0n) await ensureMapped(tx, a.tenantId, ['CUSTOMER_REFUNDS']);
-      const entry = await this.posting.post(tx, a.tenantId, {
-        entryDate: cn.d,
-        sourceType: 'credit_note',
-        sourceId: id,
-        branchId: inv.branch_id ?? undefined,
-        currency: 'NGN',
-        memo: `Credit note ${number} to ${c.name}`,
-        postedBy: a.userId,
-        lines: creditNoteLines(
-          t,
-          c.id,
-          inv.branch_id ?? undefined,
-          await this.revenueSplit(tx, inv.id),
-          cost,
-          held,
-        ),
-      });
+      ])
+    ).rows[0];
+    if (cn.status !== 'draft')
+      throw fail('ALREADY_ISSUED', 409, 'This credit note is already issued');
+    const inv = (
       await tx.query(
-        `UPDATE credit_notes SET status='issued', number=$2, entry_id=$3, issued_by=$4, issued_at=$5 WHERE id=$1`,
-        [id, number, entry.id, a.userId, this.clock.now().toISOString()],
+        `SELECT id, total, number, status, branch_id, wht_total, vat_withheld_total FROM sales_invoices WHERE id=$1 FOR UPDATE`,
+        [cn.invoice_id],
+      )
+    ).rows[0];
+    if (inv.status !== 'issued')
+      throw fail('INVOICE_NOT_ISSUED', 409, 'The invoice is no longer open');
+    const t = {
+      gross: 0n,
+      discount: 0n,
+      net: BigInt(cn.net_total),
+      vat: BigInt(cn.vat_total),
+      wht: BigInt(cn.wht_total),
+      vatWithheld: BigInt(cn.vat_withheld_total),
+      total: BigInt(cn.total),
+    };
+    await this.assertCreditable(tx, inv, t.total);
+    // Another credit note may have been issued since this draft was made.
+    const done = await this.withheldCredited(tx, inv.id);
+    if (
+      done.wht + t.wht > BigInt(inv.wht_total) ||
+      done.vat + t.vatWithheld > BigInt(inv.vat_withheld_total)
+    )
+      throw fail(
+        'WITHHELD_TAX_ALREADY_CREDITED',
+        409,
+        `The tax withheld on ${inv.number} has since been credited by another credit note. Delete this draft and make it again`,
       );
-      await setHeld(tx, 'credit_note', id, held);
-      if (apply > 0n)
-        await this.allocate(tx, a, c.id, 'credit_note', id, [{ invoiceId: inv.id, amount: apply }]);
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: 'credit_note_issued',
-        category: 'financial',
-        entityType: 'credit_note',
-        entityId: id,
-        summary: `Credit note ${number} issued against ${inv.number}`,
-        changes: {
-          total: { from: null, to: t.total.toString() },
-          number: { from: null, to: number },
-        },
-      });
-      return this.creditNoteIn(tx, id);
+    const number = await this.nextNumber(tx, a.tenantId, 'credit_note', 'CN-');
+    // Stock moves first: what the returned goods cost is what the entry takes off the cost of sales.
+    const cost = await this.stock.forSalesReturn(
+      tx,
+      a.tenantId,
+      a.userId,
+      id,
+      inv.id,
+      cn.lines as Array<{ itemId?: string; returned?: boolean; quantityMilli: string }>,
+      cn.d,
+    );
+    // The credit first reduces what this invoice still owes. Whatever the invoice no longer needs is owed back to the customer.
+    const outstanding = BigInt(inv.total) - (await this.settledOf(tx, inv.id));
+    const apply = t.total < outstanding ? t.total : outstanding;
+    const held = t.total - apply;
+    if (held > 0n) await ensureMapped(tx, a.tenantId, ['CUSTOMER_REFUNDS']);
+    const entry = await this.posting.post(tx, a.tenantId, {
+      entryDate: cn.d,
+      sourceType: 'credit_note',
+      sourceId: id,
+      branchId: inv.branch_id ?? undefined,
+      currency: 'NGN',
+      memo: `Credit note ${number} to ${c.name}`,
+      postedBy: a.userId,
+      lines: creditNoteLines(
+        t,
+        c.id,
+        inv.branch_id ?? undefined,
+        await this.revenueSplit(tx, inv.id),
+        cost,
+        held,
+      ),
     });
+    await tx.query(
+      `UPDATE credit_notes SET status='issued', number=$2, entry_id=$3, issued_by=$4, issued_at=$5 WHERE id=$1`,
+      [id, number, entry.id, a.userId, this.clock.now().toISOString()],
+    );
+    await setHeld(tx, 'credit_note', id, held);
+    if (apply > 0n)
+      await this.allocate(tx, a, c.id, 'credit_note', id, [{ invoiceId: inv.id, amount: apply }]);
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'credit_note_issued',
+      category: 'financial',
+      entityType: 'credit_note',
+      entityId: id,
+      summary: `Credit note ${number} issued against ${inv.number}`,
+      changes: {
+        total: { from: null, to: t.total.toString() },
+        number: { from: null, to: number },
+      },
+    });
+    return this.creditNoteIn(tx, id);
   }
 
   async deleteCreditNote(a: Actor, id: string) {

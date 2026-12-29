@@ -15,6 +15,7 @@ import {
   TextField,
   useToast,
 } from '@barakah/ui';
+import { ForeignAmount, ForeignTotals } from '@/components/currency-fields';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { ApprovalBanner } from '@/components/approval-banner';
@@ -193,9 +194,18 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
                 {debitNote ? 'Issue debit note' : 'Issue invoice'}
               </Button>
             )}
-            {open && can('accounting:payment:create') && (
-              <Button onClick={() => setPanel('pay')}>Record payment</Button>
-            )}
+            {open &&
+              can('accounting:payment:create') &&
+              (inv.foreign ? (
+                <Link
+                  className={buttonClass('primary')}
+                  href={`/accounting/receipts/new?contactId=${inv.contact.id}&currency=${inv.foreign.currency}&amount=${inv.foreign.outstanding}`}
+                >
+                  Record payment
+                </Link>
+              ) : (
+                <Button onClick={() => setPanel('pay')}>Record payment</Button>
+              ))}
             {inv.status !== 'draft' &&
               inv.status !== 'cancelled' &&
               can('accounting:credit_note:create') && (
@@ -465,6 +475,14 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
                     <td className="num-col">{qty(l.quantityMilli)}</td>
                     <td className="num-col">
                       <Money kobo={l.unitPrice} />
+                      {inv.foreign && l.foreignUnitPrice && (
+                        <div className="muted small">
+                          <ForeignAmount
+                            currency={inv.foreign.currency}
+                            minor={l.foreignUnitPrice}
+                          />
+                        </div>
+                      )}
                     </td>
                     <td className="num-col">
                       {l.discountBp ? `${bpToPercent(l.discountBp)}%` : '—'}
@@ -533,6 +551,7 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
               )}
             </dl>
           </Card>
+          {inv.foreign && <ForeignTotals f={inv.foreign} issued={open} />}
           <Attachments type="invoice" id={inv.id} canAdd={can('accounting:invoice:edit')} />
           <ApprovalTrail workflowId={inv.workflowId ?? null} />
           {inv.payments.length > 0 && (

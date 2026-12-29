@@ -1,4 +1,19 @@
+/** An invoice or bill in another currency: its own amounts, in that currency's smallest unit. */
+export interface ForeignDocument {
+  currency: string;
+  rate: string;
+  total: string;
+  outstanding: string;
+}
+/** Money received or paid in another currency; `difference` is the naira the rate made or lost. */
+export interface ForeignPayment {
+  currency: string;
+  amount: string;
+  rate: string;
+  difference: string;
+}
 export interface InvoiceRow {
+  foreign?: ForeignDocument | null;
   approval?: string | null;
   id: string;
   number: string | null;
@@ -20,6 +35,8 @@ export interface InvoiceLine {
   discountBp: number;
   taxRateBp: number;
   whtRateBp?: number;
+  /** in the document's own currency, when that is not naira */
+  foreignUnitPrice?: string | null;
   net: string;
   vat: string;
   wht?: string;
@@ -27,6 +44,7 @@ export interface InvoiceLine {
 }
 export interface Invoice {
   id: string;
+  foreign?: ForeignDocument | null;
 
   receivableAccount?: { code: string; name: string } | null;
   number: string | null;
@@ -116,6 +134,9 @@ export interface CashAndBank {
     active: boolean;
     bankAccountId: string | null;
     balance: string;
+    currency: string;
+    /** in the account's own currency */
+    ownBalance: string;
   }>;
 }
 export interface ProfitAndLoss {
@@ -392,6 +413,7 @@ export interface Account {
   isActive: boolean;
 }
 export interface BillRow {
+  foreign?: ForeignDocument | null;
   id: string;
   approval?: string | null;
   number: string | null;
@@ -406,6 +428,8 @@ export interface BillRow {
 }
 export interface BillLine {
   lineNo: number;
+  /** in the bill's own currency, when that is not naira */
+  foreignUnitPrice?: string | null;
   description: string;
   account: { id: string; code: string; name: string };
 
@@ -422,6 +446,7 @@ export interface BillLine {
 }
 export interface Bill {
   id: string;
+  foreign?: ForeignDocument | null;
 
   payableAccount?: { code: string; name: string } | null;
   workflowId?: string | null;
@@ -452,6 +477,7 @@ export interface Bill {
   goodsReceipts?: Array<{ id: string; number: string; date: string; value: string }>;
 }
 export interface SupplierPaymentRow {
+  foreign?: ForeignPayment | null;
   id: string;
   number: string | null;
   status: string;
@@ -539,6 +565,7 @@ export interface DeliveryStatus {
 }
 
 export interface ReceiptRow {
+  foreign?: ForeignPayment | null;
   id: string;
   number: string;
   status?: 'posted' | 'reversed';
@@ -624,7 +651,9 @@ export interface BankAccount {
   isDefault: boolean;
   isActive: boolean;
   ledgerAccount: { id: string; code: string; name: string };
+  /** in naira; `balance` is in the account's own currency */
   ledgerBalance: string;
+  balance: string;
   unmatchedStatementLines: number;
   unclearedLedgerLines: number;
   lastReconciledTo: string | null;
@@ -633,13 +662,13 @@ export interface Transfer {
   id: string;
   number: string;
   date: string;
-  from: { id: string; code: string; name: string };
-  to: { id: string; code: string; name: string };
+  from: { id: string; code: string; name: string; currency: string; amount: string };
+  to: { id: string; code: string; name: string; currency: string; amount: string };
   amount: string;
   reference: string | null;
 }
 export interface CashBook {
-  account: { id: string; code: string; name: string };
+  account: { id: string; code: string; name: string; currency: string };
   from: string | null;
   to: string | null;
   openingBalance: string;
@@ -701,7 +730,7 @@ export interface ReconciliationRow {
 }
 export interface Reconciliation {
   id: string;
-  bankAccount: { id: string; name: string };
+  bankAccount: { id: string; name: string; currency: string };
   asOf: string;
   status: string;
   note: string | null;

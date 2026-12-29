@@ -5,7 +5,6 @@ import {
   Button,
   Card,
   formatNaira,
-  Money,
   PageHead,
   parseNairaToKobo,
   SelectField,
@@ -19,6 +18,7 @@ import { type FormEvent, Suspense, useRef, useState, useCallback } from 'react';
 import { api, newIdempotencyKey } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { BankSelect } from '@/components/bank-select';
+import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
 import { SalesPersonSelect } from '@/components/sales-person-select';
 import { useSendOrKeep } from '@/lib/offline';
 import { useApi } from '@/lib/queries';
@@ -39,6 +39,11 @@ function NewReceipt() {
   });
   const [contactId, setContactId] = useState(params.get('contactId') ?? '');
   const preset = params.get('amount');
+  const cur = useMoneyCurrency(
+    params.get('currency')
+      ? { currency: params.get('currency')!, rate: params.get('rate') ?? '' }
+      : null,
+  );
   const [amount, setAmount] = useState(
     preset && /^\d+$/.test(preset) ? formatNaira(preset, { symbol: false }) : '',
   );
@@ -52,6 +57,11 @@ function NewReceipt() {
     { enabled: Boolean(contactId) && can('accounting:invoice:read') },
   );
   const owing = (openQ.data?.invoices ?? [])
+    // an invoice is paid in its own currency
+    .filter((i) => (i.foreign?.currency ?? 'NGN') === cur.code)
+    .map((i) =>
+      i.foreign ? { ...i, total: i.foreign.total, outstanding: i.foreign.outstanding } : i,
+    )
     .filter(
       (i) => ['submitted', 'partially_paid', 'overdue'].includes(i.status) && i.outstanding !== '0',
     )
@@ -90,7 +100,7 @@ function NewReceipt() {
   const rowError = (i: InvoiceRow) => {
     const v = appliedKobo(i.id);
     if (v === null || v < 0n) return 'Enter an amount, or leave it blank.';
-    if (v > BigInt(i.outstanding)) return `Not more than ${formatNaira(i.outstanding)}.`;
+    if (v > BigInt(i.outstanding)) return `Not more than ${cur.show(i.outstanding)}.`;
     return undefined;
   };
   const appliedTotal = owing.reduce((s, i) => s + (appliedKobo(i.id) ?? 0n), 0n);
@@ -131,7 +141,8 @@ function NewReceipt() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (!contactId || kobo === null || kobo <= 0n || badRows || overAllocated) return;
+    if (!contactId || kobo === null || kobo <= 0n || badRows || overAllocated || cur.invalid)
+      return;
     const allocations = allocTouched
       ? owing
           .map((i) => ({ invoiceId: i.id, amount: appliedKobo(i.id) ?? 0n }))
@@ -143,7 +154,7 @@ function NewReceipt() {
         kind: 'receipt',
         path: '/accounting/receipts',
         key: key.current,
-        label: `Receipt of ${formatNaira(kobo.toString())}`,
+        label: `Receipt of ${cur.show(kobo)}`,
         total: kobo.toString(),
         body: {
           contactId,
@@ -151,6 +162,7 @@ function NewReceipt() {
           method,
           ...(methodId ? { paymentMethodId: methodId } : {}),
           amount: kobo.toString(),
+          ...cur.body,
           ...(method !== 'cash' && bankId ? { bankAccountId: bankId } : {}),
           ...(salesPersonId ? { salesPersonId } : {}),
           ...(reference.trim() ? { reference: reference.trim() } : {}),
@@ -192,7 +204,7 @@ function NewReceipt() {
               ))}
             </SelectField>
             <TextField
-              label="Amount (₦)"
+              label={`Amount (${cur.symbol.trim()})`}
               inputMode="decimal"
               value={amount}
               onChange={(e) => {
@@ -206,6 +218,16 @@ function NewReceipt() {
                   : undefined
               }
             />
+            <CurrencyFields
+              c={cur}
+              tried={tried}
+              hint="What the customer paid in, even if your bank turned it into naira."
+              onSwitch={() => {
+                setBankId('');
+                setApplied({});
+                setAllocTouched(false);
+              }}
+            />
             <PaymentMethodSelect value={methodId} kind={method} onChange={pickMethod} />
             <BankSelect
               label="Paid into"
@@ -213,6 +235,7 @@ function NewReceipt() {
               value={bankId}
               onChange={setBankId}
               onMethod={setMethod}
+              currency={cur.code}
             />
             <SalesPersonSelect value={salesPersonId} onChange={setSalesPersonId} />
             <TextField
@@ -242,8 +265,8 @@ function NewReceipt() {
                 <p className="muted small">Looking for unpaid invoices…</p>
               ) : owing.length === 0 ? (
                 <p className="muted small">
-                  This customer has no unpaid invoices. The money is kept as credit and can be
-                  applied to a later invoice.
+                  This customer has no unpaid invoices{cur.foreign ? ` in ${cur.code}` : ''}. The
+                  money is kept as credit and can be applied to a later invoice.
                 </p>
               ) : (
                 <>
@@ -265,7 +288,7 @@ function NewReceipt() {
                           <th>Due</th>
                           <th className="num-col">Total</th>
                           <th className="num-col">Still owed</th>
-                          <th>Apply (₦)</th>
+                          <th>Apply ({cur.symbol.trim()})</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -289,10 +312,10 @@ function NewReceipt() {
                                 )}
                               </td>
                               <td className="num-col">
-                                <Money kobo={i.total} />
+                                <span className="money">{cur.show(i.total)}</span>
                               </td>
                               <td className="num-col">
-                                <Money kobo={i.outstanding} />
+                                <span className="money">{cur.show(i.outstanding)}</span>
                               </td>
                               <td>
                                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -367,12 +390,11 @@ function NewReceipt() {
                     </div>
                     {allocTouched && (
                       <p className="small" aria-live="polite" style={{ margin: 0 }}>
-                        Applied <strong>{formatNaira(appliedTotal.toString())}</strong>
+                        Applied <strong>{cur.show(appliedTotal)}</strong>
                         {kobo !== null && kobo >= appliedTotal && (
                           <>
                             {' '}
-                            · Kept as credit{' '}
-                            <strong>{formatNaira((kobo - appliedTotal).toString())}</strong>
+                            · Kept as credit <strong>{cur.show(kobo - appliedTotal)}</strong>
                           </>
                         )}
                       </p>
@@ -380,9 +402,8 @@ function NewReceipt() {
                   </div>
                   {overAllocated && (
                     <Alert tone="danger">
-                      More is applied ({formatNaira(appliedTotal.toString())}) than was received (
-                      {formatNaira((kobo ?? 0n).toString())}). Lower an amount, or raise the amount
-                      received.
+                      More is applied ({cur.show(appliedTotal)}) than was received (
+                      {cur.show(kobo ?? 0n)}). Lower an amount, or raise the amount received.
                     </Alert>
                   )}
                 </>

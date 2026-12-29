@@ -9,6 +9,7 @@ interface Option {
   bankName: string | null;
   last4: string | null;
   isDefault: boolean;
+  currency: string;
 }
 
 export function BankSelect({
@@ -17,6 +18,7 @@ export function BankSelect({
   onChange,
   onMethod,
   label,
+  currency = 'NGN',
 }: {
   method: string;
   value: string;
@@ -24,12 +26,16 @@ export function BankSelect({
 
   onMethod?: (method: string) => void;
   label: string;
+  /** what the money is in: accounts kept in naira are always offered, one in another currency only for that currency */
+  currency?: string;
 }) {
   const { can } = useSession();
   const banks = useApi<{ bankAccounts: Option[] }>('/accounting/bank-account-options', undefined, {
     enabled: can('accounting:payment:read') || can('accounting:quick_sale:read'),
   });
-  const list = banks.data?.bankAccounts ?? [];
+  const list = (banks.data?.bankAccounts ?? []).filter(
+    (b) => b.currency === 'NGN' || b.currency === currency,
+  );
   // nothing to choose from when the list could not be read (a person who may not see bank accounts), or, without the cash option, for cash
   if (!banks.isSuccess || (!onMethod && method === 'cash')) return null;
   const CASH = '__cash';
@@ -54,6 +60,7 @@ export function BankSelect({
         <option key={b.id} value={b.isDefault ? '' : b.id}>
           {b.name}
           {b.bankName ? ` (${b.bankName}${b.last4 ? ` ····${b.last4}` : ''})` : ''}
+          {b.currency !== 'NGN' ? ` - ${b.currency}` : ''}
           {b.isDefault ? ' - main' : ''}
         </option>
       ))}

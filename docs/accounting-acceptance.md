@@ -2,11 +2,11 @@
 
 Results for the 40 acceptance tests in section 18 of the *Barakah Suite Accounting Module* specification (v1.0), checked on 29 December 2026.
 
-**38 pass, 1 passes in part, and 1 does not apply.** Every result rests on an automated test that anyone can run again. Passing means the software behaves as specified. It does not replace the approvals listed at the end.
+**39 pass, and 1 does not apply.** Every result rests on an automated test that anyone can run again. Passing means the software behaves as specified. It does not replace the approvals listed at the end.
 
 ## Results
 
-Evidence names a test file in `apps/api/test`. "P1" to "P9" stand for `accounting-framework-phase1.test.ts` to `accounting-framework-phase9.test.ts`.
+Evidence names a test file in `apps/api/test`. "P1" to "P13" stand for `accounting-framework-phase1.test.ts` to `accounting-framework-phase13.test.ts`.
 
 | ID | Area | Result | What was shown | Evidence |
 |---|---|---|---|---|
@@ -23,7 +23,7 @@ Evidence names a test file in `apps/api/test`. "P1" to "P9" stand for `accountin
 | AT11 | Waqf | Pass | Capital and income are kept apart | P5 "Waqf" |
 | AT12 | Qard Hasan | Pass | Principal, repayments and forgiveness agree | P5 "Qard Hasan" |
 | AT13 | Sadaqah | Pass | Donations and distributions agree | P5 "money held for others" |
-| AT14 | Cooperative | **In part** | A member's savings are recorded as owed to the member, never as income. There is no Cooperative module: contributions are entered by journal | P7 "what is not a sale" |
+| AT14 | Cooperative | Pass | Shares, savings, contributions, welfare and Ajo agree with the members' records, and never count as income | P12 "cooperative members"; P7 "what is not a sale" |
 | AT15 | Fund accounting | Pass | Restricted money is refused for other uses | P5 "money held for others" |
 | AT16 | Journals | Pass | Unbalanced and repeated postings are refused, by the app and by the database | P7 "deliberate failures"; P4 "journals"; `ledger.db`; `ledger.engine` |
 | AT17 | Trial balance | Pass | The difference between debits and credits is zero | P7 "one business, every register"; P4 "Appendix B" |
@@ -65,13 +65,13 @@ Evidence names a test file in `apps/api/test`. "P1" to "P9" stand for `accountin
 | Posting cut off halfway | Nothing is saved |
 | Personal spending | Recorded as drawings when the user chooses that account |
 | Using another business's entry | "Not found" |
-| Leaving out an exchange rate | A journal in another currency is refused without its rate. The books themselves are in naira |
+| Leaving out an exchange rate | Refused, unless a rate is saved for that day or before it |
 | Skipping approval | Refused |
 | Paying another customer's invoice | Refused |
 | Restoring from a backup | Restored books match the original |
 | Sharing the same profit twice | Refused |
 | Treating a deposit as a sale | Recorded as owed to the customer |
-| One sale through POS and the marketplace | POS sales are recorded once. Marketplace sales are not posted to the books, so this pair could not be tested |
+| One sale through POS and the marketplace | Stopped as a possible repeat. The user can go on only by saying it is a different sale |
 
 ## Fields and features added after the acceptance tests
 
@@ -95,15 +95,21 @@ The 40 tests do not cover every field and feature the specification asks for. A 
 | Recurring invoices and bills | Made on their dates as drafts, or issued without review where an approver allows it | P9 "recurring invoices and bills" |
 | Landed costs | Freight and duty added to the cost of the goods they brought in | P9 "landed costs" |
 | Till counts | A float at opening, a count at closing, and a difference recorded only once agreed | P9 "the till" |
+| Sales commission | Worked out from rates, approved by a second person, paid, and taken back when a sale is credited | P10 "sales commission" |
+| Marketplace sales | Own goods count as sales in full; goods sold for someone else count only the commission. Payouts, fees and returns are recorded | P10 "marketplace sales" |
+| Foreign currency | Invoices, bills, payments and bank accounts in other currencies, with exchange gains and losses and their line in the cash flow. The books stay in naira | P11 "money in other currencies" |
+| Cooperative | Members, shares, savings, contributions, welfare, Ajo, sharing of surplus and group buying | P12 "cooperative members" |
+| Group of companies | One profit and loss and one balance sheet for a company and those it owns more than half of, without what they sold and owe each other | P13 "a group of companies" |
 
 ## Not built
 
-- A Cooperative module
 - AI accounting
-- Posting marketplace sales to the books
-- Books in more than one currency: balances held in a foreign currency, exchange gains and losses, and the foreign currency line in the cash flow
-- Working out sales commission. It can be recorded by journal
-- Combining several companies into one set of statements
+- Books kept in a currency other than naira
+- Importing marketplace orders from a file. They are entered one at a time, and a return covers the whole order
+- Credit notes in a foreign currency. They are entered in naira
+- Refunds from a foreign bank account, and online payment of foreign invoices
+- A cash flow statement for a group of companies, companies owned by half or less, and goodwill
+- Taking out profit on goods still in stock inside a group automatically. It is entered by hand and approved
 
 ## Approvals still needed
 
@@ -111,13 +117,16 @@ The specification asks each of these to approve its own controls before release.
 
 | Who | What to approve |
 |---|---|
-| Finance | The 14 accounts added to the specification's list, including Waqf income and upkeep and 1713 "Murabaha goods awaiting sale" |
+| Finance | The 15 accounts added to the specification's list, including Waqf income and upkeep, 1713 "Murabaha goods awaiting sale" and 1215 "Exchange differences on open balances" |
+| Finance | How commission, marketplace sales and exchange differences are recorded, and what is taken out of the group statements |
 | Finance | A difference between the order price and the bill price goes to cost of sales |
 | Finance | A card dispute that is lost goes to 6703 "Other operating expenses", and a bad debt recovered lowers 6504 "Receivable impairment" |
 | Finance | VAT already charged on a bad debt is not claimed back by the app |
 | Finance and Shariah | Whether each charity holds Zakah and Sadaqah for others or as its own fund |
 | Finance and Shariah | Murabaha and long Ijarah profit is counted in proportion to each payment |
 | Finance and Shariah | When a partner's capital is a debt and when it is a share in the business |
+| Finance and Shariah | Whether a cooperative's shares are owed back to members or are part ownership, chosen by each cooperative |
+| Shariah | Surplus is shared by shares, purchases or equally, never by savings, because a return on savings would be interest |
 | Shariah | Non-halal income is held as money to give away, not as income |
 | Shariah | The accounting for Kafala, Rahn and Hawala, which are records only until approved |
 | Compliance | Who may record goods received, and whether staff limited to one branch may see whole-company reports |

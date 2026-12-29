@@ -222,6 +222,12 @@ export class InvoicePaymentsService implements OnModuleInit {
     const owing = BigInt(inv.outstanding);
     if (!OPEN.includes(inv.status) || owing <= 0n)
       throw fail('NOTHING_TO_PAY', 409, 'This invoice has nothing left to pay');
+    if (inv.foreign)
+      throw fail(
+        'NAIRA_ONLY',
+        409,
+        `This invoice is in ${inv.foreign.currency}. Use the bank details on the invoice`,
+      );
     const reference = newReference(tenantId);
     const sub = await this.db.forTenant(tenantId, async (tx) => {
       const acct = (await tx.query(`SELECT subaccount_code FROM payment_accounts WHERE is_enabled`))

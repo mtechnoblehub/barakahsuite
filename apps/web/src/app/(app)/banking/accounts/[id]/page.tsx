@@ -18,6 +18,13 @@ import {
   TextField,
   useToast,
 } from '@barakah/ui';
+import {
+  AccountCurrencyProvider,
+  Amount,
+  RateField,
+  useAccountMoney,
+  validRate,
+} from '@/components/currency-fields';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { use, useState } from 'react';
@@ -56,7 +63,7 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
     );
   const b = acct.data;
   return (
-    <>
+    <AccountCurrencyProvider currency={b.currency}>
       <PageHead
         title={b.name}
         sub={[b.bankName, b.accountNumber].filter(Boolean).join(' · ') || 'Bank account'}
@@ -105,7 +112,7 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
           icon="landmark"
           value={
             <span data-testid="book-balance">
-              <Money kobo={b.ledgerBalance} />
+              <Amount kobo={b.balance} />
             </span>
           }
           hint="What the ledger says is in this account"
@@ -135,7 +142,11 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
           }
         />
       </div>
-      <BankOpeningBalance accountId={b.id} canEdit={can('accounting:account:edit')} />
+      <BankOpeningBalance
+        currency={b.currency}
+        accountId={b.id}
+        canEdit={can('accounting:account:edit')}
+      />
       <nav className="tabs" aria-label="Bank account sections">
         {(['statement', 'reconcile'] as const).map((s) => (
           <button
@@ -158,7 +169,7 @@ export default function BankAccountPage({ params }: { params: Promise<{ id: stri
       ) : (
         <ReconcileSection id={id} />
       )}
-    </>
+    </AccountCurrencyProvider>
   );
 }
 
@@ -362,6 +373,8 @@ function LineRow({
   );
   const [accountId, setAccountId] = useState('');
   const out = BigInt(l.amount) < 0n;
+  const money = useAccountMoney();
+  const [rate, setRate] = useState('');
   return (
     <>
       <tr>
@@ -370,7 +383,7 @@ function LineRow({
           {l.description}
           {l.reference ? <span className="muted small"> · {l.reference}</span> : null}
         </td>
-        <td className={`num-col ${out ? 'out' : 'in'}`}>{formatNaira(l.amount)}</td>
+        <td className={`num-col ${out ? 'out' : 'in'}`}>{money.show(l.amount)}</td>
         <td>
           {l.matched ? (
             <Badge tone="success">
@@ -424,7 +437,7 @@ function LineRow({
               <div className="match-head">
                 <strong>{out ? 'Money that left the bank' : 'Money that reached the bank'}</strong>
                 <span className="muted small">
-                  {showDate(l.date)} · {l.description} · {formatNaira(l.amount)}
+                  {showDate(l.date)} · {l.description} · {money.show(l.amount)}
                 </span>
               </div>
               {open && !booking && <p className="match-title">Possible matches in your books</p>}
@@ -446,7 +459,7 @@ function LineRow({
                           <Badge tone="info">{x.reason}</Badge>
                         </span>
                         <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
-                          <Money kobo={x.amount} />
+                          <Amount kobo={x.amount} />
                           <Button
                             small
                             loading={s.pending}
@@ -496,15 +509,16 @@ function LineRow({
                         </option>
                       ))}
                   </SelectField>
+                  <RateField code={money.code} value={rate} onChange={setRate} />
                   <div style={{ alignSelf: 'end' }}>
                     <Button
                       loading={s.pending}
-                      disabled={!accountId}
+                      disabled={!accountId || !validRate(rate)}
                       onClick={() =>
                         void s.run(async () => {
                           await api(`/accounting/statement-lines/${l.id}/book`, {
                             method: 'POST',
-                            body: { accountId },
+                            body: { accountId, ...(rate.trim() ? { rate: rate.trim() } : {}) },
                           });
                           await onDone('Recorded in your books');
                         })
@@ -579,6 +593,7 @@ function ReconcileSection({ id }: { id: string }) {
   );
   const [asOf, setAsOf] = useState(lagosToday());
   const [balance, setBalance] = useState('');
+  const money = useAccountMoney();
   const [view, setView] = useState<string | null>(null);
   const s = useSubmit();
   const kobo = parseNairaToKobo(balance, { allowNegative: true });
@@ -615,7 +630,7 @@ function ReconcileSection({ id }: { id: string }) {
               required
             />
             <TextField
-              label="Closing balance on the statement (₦)"
+              label={`Closing balance on the statement (${money.symbol.trim()})`}
               inputMode="decimal"
               value={balance}
               onChange={(e) => setBalance(e.target.value)}
@@ -678,7 +693,7 @@ function ReconcileSection({ id }: { id: string }) {
                   <tr key={r.id}>
                     <td>{showDate(r.asOf)}</td>
                     <td className="num-col">
-                      <Money kobo={r.statementBalance} />
+                      <Amount kobo={r.statementBalance} />
                     </td>
                     <td>
                       <Badge tone={r.status === 'finished' ? 'success' : 'warning'}>
@@ -706,7 +721,7 @@ function Row({ label, kobo, strong }: { label: string; kobo: string; strong?: bo
     <div className={`recon-row${strong ? ' strong' : ''}`}>
       <dt>{label}</dt>
       <dd>
-        <Money kobo={kobo} />
+        <Amount kobo={kobo} />
       </dd>
     </div>
   );
@@ -716,6 +731,7 @@ function ReconView({ id, onClose }: { id: string; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
   const { can } = useSession();
+  const money = useAccountMoney();
   const q = useApi<Reconciliation>(`/accounting/reconciliations/${id}`);
   const s = useSubmit();
   if (q.isPending) return <Skeleton lines={4} />;
@@ -762,7 +778,7 @@ function ReconView({ id, onClose }: { id: string; onClose: () => void }) {
       </div>
       <div className={`recon-diff${r.balanced ? ' ok' : ''}`}>
         <span>Difference</span>
-        <strong data-testid="difference">{formatNaira(r.difference)}</strong>
+        <strong data-testid="difference">{money.show(r.difference)}</strong>
       </div>
       {r.balanced ? (
         <Alert tone="success">The books and the bank agree.</Alert>
@@ -781,7 +797,7 @@ function ReconView({ id, onClose }: { id: string; onClose: () => void }) {
                   <Badge tone="info">On the statement only</Badge> {showDate(l.date)} ·{' '}
                   {l.description}
                 </span>
-                <Money kobo={l.amount} />
+                <Amount kobo={l.amount} />
               </li>
             ))}
             {r.outstandingLedger.lines.map((l) => (
@@ -790,7 +806,7 @@ function ReconView({ id, onClose }: { id: string; onClose: () => void }) {
                   <Badge tone="warning">In your books only</Badge> {showDate(l.date)} ·{' '}
                   {l.memo ?? l.type.replace(/_/g, ' ')}
                 </span>
-                <Money kobo={l.amount} />
+                <Amount kobo={l.amount} />
               </li>
             ))}
           </ul>
