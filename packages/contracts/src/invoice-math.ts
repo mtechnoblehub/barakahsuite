@@ -46,16 +46,21 @@ export interface Totals {
 }
 
 export function documentTotals(lines: LineAmounts[]): Totals {
-  const t: Totals = { gross: 0n, discount: 0n, net: 0n, vat: 0n, wht: 0n, total: 0n };
+  let gross = 0n;
+  let discount = 0n;
+  let net = 0n;
+  let vat = 0n;
+  let wht = 0n;
+  let total = 0n;
   for (const l of lines) {
-    t.gross += l.gross;
-    t.discount += l.discount;
-    t.net += l.net;
-    t.vat += l.vat;
-    t.wht = (t.wht ?? 0n) + (l.wht ?? 0n);
-    t.total += l.total;
+    gross += l.gross;
+    discount += l.discount;
+    net += l.net;
+    vat += l.vat;
+    wht += l.wht ?? 0n;
+    total += l.total;
   }
-  return t;
+  return { gross, discount, net, vat, ...(wht > 0n ? { wht } : {}), total };
 }
 
 export function toMilli(q: string): bigint {
