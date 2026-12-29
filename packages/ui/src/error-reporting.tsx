@@ -14,6 +14,7 @@ const IGNORE = [
   /^Script error\.?$/i, // a cross-origin script: no details to act on
   /chrome-extension:|moz-extension:|safari-extension:/i,
   /AbortError|The user aborted a request/i,
+  /^(Load failed|Failed to fetch|NetworkError when attempting to fetch resource\.?)$/i, // transient browser network drops
 ];
 
 export function reportError(err: unknown, extra: { digest?: string } = {}): void {
