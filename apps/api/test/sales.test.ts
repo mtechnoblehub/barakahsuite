@@ -244,6 +244,7 @@ describe('invoices', () => {
       discount: '10000',
       net: '2140000',
       vat: '156750',
+      wht: '0',
       total: '2296750',
     });
     expect(d.number).toBeNull();
