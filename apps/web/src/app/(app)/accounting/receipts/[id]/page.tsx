@@ -25,6 +25,7 @@ import { useSession } from '@/lib/session';
 import type { InvoiceRow, Receipt } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
 import { whatsappUrl } from '@/lib/whatsapp';
+import { CreditRefund } from '@/components/credit-refund';
 import { ReceiptPrintButton } from '@/components/receipt-print';
 
 export default function ReceiptPage({ params }: { params: Promise<{ id: string }> }) {
@@ -181,7 +182,16 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
         )}
         <div>
           <span className="muted small">Paid into</span>
-          <strong>{r.bank?.name ?? 'Cash'}</strong>
+          <strong>
+            {r.settlement?.channel === 'virtual_account'
+              ? 'Virtual account'
+              : r.settlement
+                ? r.settlement.number
+                  ? `Paid out ${showDate(r.settlement.date!)}`
+                  : 'Waiting to be paid out'
+                : (r.bank?.name ?? 'Cash')}
+          </strong>
+          {r.settlement?.number && <span className="muted small">{r.settlement.number}</span>}
         </div>
         <div>
           <span className="muted small">Paid by</span>
@@ -276,6 +286,14 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
             </>
           )}
         </Card>
+      )}
+      {!isReversed && (
+        <CreditRefund
+          sourceType="receipt"
+          sourceId={r.id}
+          left={r.unallocated}
+          party={r.contact.name}
+        />
       )}
       <Modal
         open={reverseOpen}

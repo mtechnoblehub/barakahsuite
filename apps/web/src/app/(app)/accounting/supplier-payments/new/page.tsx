@@ -57,6 +57,7 @@ function NewPayment() {
     undefined,
     { enabled: can('accounting:expense:create') },
   );
+  const [wht, setWht] = useState('');
   const [tried, setTried] = useState(false);
   const key = useRef(newIdempotencyKey());
   const s = useSubmit();
@@ -67,10 +68,20 @@ function NewPayment() {
       </Alert>
     );
   const kobo = parseNairaToKobo(amount);
+  const whtKobo = wht.trim() === '' ? 0n : parseNairaToKobo(wht);
+  const badWht =
+    whtKobo === null || whtKobo < 0n || (kobo !== null && whtKobo >= kobo && whtKobo > 0n);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (!contactId || kobo === null || kobo <= 0n || (purpose === 'expense' && !expenseId)) return;
+    if (
+      !contactId ||
+      kobo === null ||
+      kobo <= 0n ||
+      badWht ||
+      (purpose === 'expense' && !expenseId)
+    )
+      return;
     void s.run(async () => {
       const p = await api<SupplierPayment>('/accounting/supplier-payments', {
         method: 'POST',
@@ -81,6 +92,7 @@ function NewPayment() {
           method,
           ...(methodId ? { paymentMethodId: methodId } : {}),
           amount: kobo.toString(),
+          ...(whtKobo ? { whtAmount: whtKobo.toString() } : {}),
           ...(method !== 'cash' && bankId ? { bankAccountId: bankId } : {}),
           ...(purpose === 'expense' ? { expenseAccountId: expenseId } : {}),
           ...(reference.trim() ? { reference: reference.trim() } : {}),
@@ -152,6 +164,22 @@ function NewPayment() {
               error={
                 tried && (kobo === null || kobo <= 0n)
                   ? 'Enter an amount, for example 25,000.00.'
+                  : undefined
+              }
+            />
+            <TextField
+              label="Withholding tax to keep back (₦)"
+              inputMode="decimal"
+              value={wht}
+              onChange={(e) => setWht(e.target.value)}
+              hint={
+                whtKobo && kobo && !badWht
+                  ? `The supplier receives ${formatNaira((kobo - whtKobo).toString())}. You pay the rest to the tax authority.`
+                  : 'Optional. Part of the amount above that you pay to the tax authority instead.'
+              }
+              error={
+                badWht && wht.trim()
+                  ? 'Enter an amount less than the one being settled.'
                   : undefined
               }
             />

@@ -17,10 +17,13 @@ import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { WorkflowService } from '../workflow/workflow.service.js';
 import { payableBalance } from './contacts.service.js';
+import { creditUsed, releaseHeld, setHeld } from './credits.js';
+import { matchGoodsReceived, unmatchGoodsReceived } from './goods-received.js';
 import { StockService } from './stock.service.js';
 import {
   bankCodeFor,
   costAccount,
+  ensureMapped,
   fail,
   lagosDate,
   lockContact,
@@ -390,11 +393,15 @@ export class PurchasesService implements OnModuleInit {
       }
       const lines = (
         await tx.query(
-          `SELECT bl.net, a.id AS account_id, a.code FROM bill_lines bl JOIN accounts a ON a.id = bl.account_id WHERE bl.bill_id=$1 ORDER BY bl.line_no`,
+          `SELECT bl.line_no, bl.net, a.id AS account_id, a.code FROM bill_lines bl JOIN accounts a ON a.id = bl.account_id WHERE bl.bill_id=$1 ORDER BY bl.line_no`,
           [id],
         )
       ).rows;
       for (const l of lines) await costAccount(tx, l.account_id); // the account may have been deactivated since the draft was written
+      // goods already taken in from a goods receipt are in stock: the bill settles what was accrued for them
+      const received = await matchGoodsReceived(tx, a.tenantId, id, c.id);
+      if (received.value > 0n)
+        await ensureMapped(tx, a.tenantId, ['GOODS_RECEIVED', 'PURCHASE_VARIANCE']);
       const number = await nextNumber(tx, a.tenantId, 'bill', 'BILL-');
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: b.d,
@@ -405,11 +412,15 @@ export class PurchasesService implements OnModuleInit {
         memo: `Bill ${number} from ${c.name}${b.supplier_ref ? ` (${b.supplier_ref})` : ''}`,
         postedBy: a.userId,
         lines: billPostingLines(
-          lines.map((l) => ({ code: l.code, net: BigInt(l.net) })),
+          lines.map((l) => ({
+            code: l.code,
+            net: BigInt(l.net) - (received.billedByLine.get(l.line_no) ?? 0n),
+          })),
           BigInt(b.vat_total),
           BigInt(b.total),
           c.id,
           b.branch_id ?? undefined,
+          received,
         ),
       });
       await tx.query(
@@ -423,6 +434,7 @@ export class PurchasesService implements OnModuleInit {
         id,
         b.d,
         (b.warehouse_id as string | null) ?? undefined,
+        received.byItem,
       );
       if (b.workflow_id) await this.wf.transitionSystem(tx, a.tenantId, b.workflow_id, 'post');
       await this.audit.record(tx, {
@@ -463,6 +475,7 @@ export class PurchasesService implements OnModuleInit {
         [id, this.clock.now().toISOString(), reason],
       );
       await this.stock.reverseDocument(tx, a.tenantId, a.userId, 'bill', id, this.today());
+      await unmatchGoodsReceived(tx, id);
       if (b.workflow_id)
         await this.wf.transitionSystem(tx, a.tenantId, b.workflow_id, 'void', reason);
       await this.audit.record(tx, {
@@ -497,6 +510,16 @@ export class PurchasesService implements OnModuleInit {
     const allocs = (
       await tx.query(
         `SELECT source_type, source_id, amount, created_at FROM payables_allocations WHERE bill_id=$1 ORDER BY created_at, id`,
+        [id],
+      )
+    ).rows;
+    const received = (
+      await tx.query(
+        `SELECT r.id, r.grn_no, r.received_date::text AS d, SUM(m.value)::text AS value
+           FROM bill_receipt_matches m
+           JOIN goods_receipt_stock g ON g.id = m.receipt_stock_id AND g.tenant_id = m.tenant_id
+           JOIN procurement_goods_receipts r ON r.id = g.receipt_id AND r.tenant_id = g.tenant_id
+          WHERE m.bill_id=$1 GROUP BY r.id, r.grn_no, r.received_date ORDER BY r.received_date, r.grn_no`,
         [id],
       )
     ).rows;
@@ -554,6 +577,13 @@ export class PurchasesService implements OnModuleInit {
         net: String(l.net),
         vat: String(l.vat),
         total: String(l.total),
+      })),
+      /** goods receipts this bill covers */
+      goodsReceipts: received.map((x) => ({
+        id: x.id as string,
+        number: x.grn_no as string,
+        date: x.d as string,
+        value: x.value as string,
       })),
       payments: allocs.map((x) => ({
         type: x.source_type,
@@ -626,6 +656,7 @@ export class PurchasesService implements OnModuleInit {
     sourceType: 'payment' | 'credit_note',
     sourceId: string,
     parts: Array<{ billId: string; amount: bigint }>,
+    entryId: string | null = null,
   ) {
     for (const p of [...parts].sort((x, y) => (x.billId < y.billId ? -1 : 1))) {
       const b = (
@@ -643,7 +674,7 @@ export class PurchasesService implements OnModuleInit {
       if (p.amount > outstanding)
         throw fail('OVER_ALLOCATION', 409, `${b.number} has only ${outstanding} kobo outstanding`);
       await tx.query(
-        `INSERT INTO payables_allocations (id, tenant_id, bill_id, contact_id, source_type, source_id, amount, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        `INSERT INTO payables_allocations (id, tenant_id, bill_id, contact_id, source_type, source_id, amount, created_by, entry_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [
           randomUUID(),
           a.tenantId,
@@ -653,6 +684,7 @@ export class PurchasesService implements OnModuleInit {
           sourceId,
           p.amount.toString(),
           a.userId,
+          entryId,
         ],
       );
     }
@@ -676,6 +708,13 @@ export class PurchasesService implements OnModuleInit {
         throw fail('DUPLICATE_ALLOCATION', 422, 'A bill appears twice');
       if (parts.reduce((s, p) => s + p.amount, 0n) > amount)
         throw fail('OVER_ALLOCATION', 422, 'More is allocated than is being paid');
+      const wht = BigInt(i.whtAmount ?? '0');
+      if (wht >= amount)
+        throw fail(
+          'INVALID_WITHHOLDING',
+          422,
+          'The tax kept back must be less than the amount being settled',
+        );
       const branchId = await resolveBranch(tx, i.branchId);
       await bankCodeFor(tx, i.method, i.bankAccountId); // refuse a bad bank account now, not at posting
       if (i.expenseAccountId) {
@@ -698,7 +737,7 @@ export class PurchasesService implements OnModuleInit {
         branchId,
       });
       await tx.query(
-        `INSERT INTO supplier_payments (id, tenant_id, contact_id, branch_id, payment_date, method, amount, reference, notes, allocations, workflow_id, created_by, bank_account_id, expense_account_id, payment_method_id, method_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        `INSERT INTO supplier_payments (id, tenant_id, contact_id, branch_id, payment_date, method, amount, reference, notes, allocations, workflow_id, created_by, bank_account_id, expense_account_id, payment_method_id, method_name, wht_total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
         [
           id,
           a.tenantId,
@@ -716,6 +755,7 @@ export class PurchasesService implements OnModuleInit {
           i.expenseAccountId ?? null,
           pm.id,
           pm.name,
+          wht.toString(),
         ],
       );
       await this.audit.record(tx, {
@@ -754,36 +794,6 @@ export class PurchasesService implements OnModuleInit {
           `This payment is ${String(state).replace(/_/g, ' ')}. It must be approved before it is paid`,
         );
       const amount = BigInt(p.amount);
-      const number = await nextNumber(tx, a.tenantId, 'payment', 'PAY-');
-      const entry = await this.posting.post(tx, a.tenantId, {
-        entryDate: p.d,
-        sourceType: 'supplier_payment',
-        sourceId: id,
-        branchId: p.branch_id ?? undefined,
-        currency: 'NGN',
-        memo: `Payment ${number} to ${c.name}`,
-        postedBy: a.userId,
-        // For something paid directly the expense itself is posted: expense up, bank or cash down. Otherwise the supplier's payable goes down.
-        lines: p.expense_account_id
-          ? requisitionLines(
-              amount,
-              (await costAccount(tx, p.expense_account_id)).code,
-              p.method as Method,
-              p.branch_id ?? undefined,
-              await bankCodeFor(tx, p.method, p.bank_account_id ?? undefined),
-            )
-          : supplierPaymentLines(
-              amount,
-              p.method as Method,
-              c.id,
-              p.branch_id ?? undefined,
-              await bankCodeFor(tx, p.method, p.bank_account_id ?? undefined),
-            ),
-      });
-      await tx.query(
-        `UPDATE supplier_payments SET status='posted', number=$2, entry_id=$3, posted_at=$4, posted_by=$5 WHERE id=$1`,
-        [id, number, entry.id, this.clock.now().toISOString(), a.userId],
-      );
       let parts = p.expense_account_id
         ? []
         : (p.allocations as Array<{ billId: string; amount: string }>).map((x) => ({
@@ -802,6 +812,46 @@ export class PurchasesService implements OnModuleInit {
           owing.map((o) => ({ id: o.id, due: o.due, outstanding: BigInt(o.outstanding) })),
         ).allocations.map((x) => ({ billId: x.id, amount: x.amount }));
       }
+      const held = p.expense_account_id
+        ? 0n
+        : amount - parts.reduce((sum, x) => sum + x.amount, 0n);
+      const wht = BigInt(p.wht_total);
+      await ensureMapped(tx, a.tenantId, [
+        ...(held > 0n ? (['SUPPLIER_ADVANCES'] as const) : []),
+        ...(wht > 0n ? (['WHT_PAYABLE'] as const) : []),
+      ]);
+      const number = await nextNumber(tx, a.tenantId, 'payment', 'PAY-');
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: p.d,
+        sourceType: 'supplier_payment',
+        sourceId: id,
+        branchId: p.branch_id ?? undefined,
+        currency: 'NGN',
+        memo: `Payment ${number} to ${c.name}`,
+        postedBy: a.userId,
+        // For something paid directly the expense itself is posted: expense up, bank or cash down. Otherwise the supplier's payable goes down.
+        lines: p.expense_account_id
+          ? requisitionLines(
+              amount,
+              (await costAccount(tx, p.expense_account_id)).code,
+              p.method as Method,
+              p.branch_id ?? undefined,
+              await bankCodeFor(tx, p.method, p.bank_account_id ?? undefined),
+              wht,
+            )
+          : supplierPaymentLines(
+              amount,
+              p.method as Method,
+              c.id,
+              p.branch_id ?? undefined,
+              await bankCodeFor(tx, p.method, p.bank_account_id ?? undefined),
+              { held, wht },
+            ),
+      });
+      await tx.query(
+        `UPDATE supplier_payments SET status='posted', number=$2, entry_id=$3, posted_at=$4, posted_by=$5, advance_held=$6 WHERE id=$1`,
+        [id, number, entry.id, this.clock.now().toISOString(), a.userId, held.toString()],
+      );
       if (!p.expense_account_id) await this.allocate(tx, a, c.id, 'payment', id, parts);
       await this.wf.transitionSystem(tx, a.tenantId, p.workflow_id, 'post');
       await this.audit.record(tx, {
@@ -835,6 +885,7 @@ export class PurchasesService implements OnModuleInit {
       )
     ).rows;
     const applied = al.reduce((s, x) => s + BigInt(x.amount), 0n);
+    const { refunded } = await creditUsed(tx, 'payment', id);
     return {
       id: p.id,
       number: p.number,
@@ -857,6 +908,9 @@ export class PurchasesService implements OnModuleInit {
           }
         : null,
       amount: String(p.amount),
+      /** kept back for the tax authority: the supplier was paid `amount` less this */
+      wht: String(p.wht_total),
+      refunded: refunded.toString(),
       reference: p.reference,
       allocations:
         p.status === 'posted'
@@ -865,7 +919,7 @@ export class PurchasesService implements OnModuleInit {
       unallocated: p.expense_account_id
         ? '0'
         : p.status === 'posted'
-          ? (BigInt(p.amount) - applied).toString()
+          ? (BigInt(p.amount) - applied - refunded).toString()
           : String(p.amount),
       entryId: p.entry_id,
     };
@@ -919,21 +973,15 @@ export class PurchasesService implements OnModuleInit {
       const src = (
         await tx.query(
           sourceType === 'payment'
-            ? `SELECT contact_id, amount FROM supplier_payments WHERE id=$1 AND status='posted'`
-            : `SELECT contact_id, total AS amount FROM supplier_credit_notes WHERE id=$1 AND status='issued'`,
+            ? `SELECT contact_id, amount, number, branch_id, payment_date::text AS d FROM supplier_payments WHERE id=$1 AND status='posted' AND expense_account_id IS NULL`
+            : `SELECT n.contact_id, n.total AS amount, n.number, b.branch_id, n.issue_date::text AS d FROM supplier_credit_notes n JOIN bills b ON b.id = n.bill_id WHERE n.id=$1 AND n.status='issued'`,
           [sourceId],
         )
       ).rows[0];
       if (!src) throw fail('SOURCE_NOT_FOUND', 404, 'Nothing to apply was found');
       await lockContact(tx, src.contact_id);
-      const used = BigInt(
-        (
-          await tx.query(
-            `SELECT COALESCE(SUM(amount),0) AS s FROM payables_allocations WHERE source_type=$1 AND source_id=$2`,
-            [sourceType, sourceId],
-          )
-        ).rows[0].s,
-      );
+      const creditType = sourceType === 'payment' ? 'payment' : 'supplier_credit_note';
+      const { used } = await creditUsed(tx, creditType, sourceId);
       const parts = allocations.map((p) => ({ billId: p.billId, amount: BigInt(p.amount) }));
       if (new Set(parts.map((p) => p.billId)).size !== parts.length)
         throw fail('DUPLICATE_ALLOCATION', 422, 'A bill appears twice');
@@ -944,7 +992,16 @@ export class PurchasesService implements OnModuleInit {
           409,
           `Only ${BigInt(src.amount) - used} kobo is left to apply`,
         );
-      await this.allocate(tx, a, src.contact_id, sourceType, sourceId, parts);
+      const entryId = await releaseHeld(tx, this.posting, a, {
+        type: creditType,
+        id: sourceId,
+        number: src.number,
+        contactId: src.contact_id,
+        branchId: src.branch_id ?? undefined,
+        want,
+        date: src.d > this.today() ? src.d : this.today(),
+      });
+      await this.allocate(tx, a, src.contact_id, sourceType, sourceId, parts, entryId);
       await this.audit.record(tx, {
         module: 'accounting',
         action: 'supplier_credit_applied',
@@ -1071,6 +1128,10 @@ export class PurchasesService implements OnModuleInit {
         net: BigInt(l.net),
       }));
       const number = await nextNumber(tx, a.tenantId, 'supplier_credit_note', 'SCN-');
+      const outstanding = BigInt(b.total) - (await this.settledOf(tx, b.id));
+      const apply = total < outstanding ? total : outstanding;
+      const held = total - apply;
+      if (held > 0n) await ensureMapped(tx, a.tenantId, ['SUPPLIER_REFUNDS']);
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: cn.d,
         sourceType: 'supplier_credit_note',
@@ -1085,6 +1146,7 @@ export class PurchasesService implements OnModuleInit {
           total,
           c.id,
           b.branch_id ?? undefined,
+          held,
         ),
       });
       await this.stock.forPurchaseReturn(
@@ -1099,8 +1161,7 @@ export class PurchasesService implements OnModuleInit {
         `UPDATE supplier_credit_notes SET status='issued', number=$2, entry_id=$3, issued_by=$4, issued_at=$5 WHERE id=$1`,
         [id, number, entry.id, a.userId, this.clock.now().toISOString()],
       );
-      const outstanding = BigInt(b.total) - (await this.settledOf(tx, b.id));
-      const apply = total < outstanding ? total : outstanding;
+      await setHeld(tx, 'supplier_credit_note', id, held);
       if (apply > 0n)
         await this.allocate(tx, a, c.id, 'credit_note', id, [{ billId: b.id, amount: apply }]);
       await this.audit.record(tx, {
@@ -1147,14 +1208,7 @@ export class PurchasesService implements OnModuleInit {
       )
     ).rows[0];
     if (!c) throw fail('CREDIT_NOTE_NOT_FOUND', 404, 'Credit note not found');
-    const used = BigInt(
-      (
-        await tx.query(
-          `SELECT COALESCE(SUM(amount),0) AS s FROM payables_allocations WHERE source_type='credit_note' AND source_id=$1`,
-          [id],
-        )
-      ).rows[0].s,
-    );
+    const { applied, refunded, used } = await creditUsed(tx, 'supplier_credit_note', id);
     return {
       id: c.id,
       number: c.number,
@@ -1166,7 +1220,8 @@ export class PurchasesService implements OnModuleInit {
       reason: c.reason,
       lines: c.lines,
       totals: { net: String(c.net_total), vat: String(c.vat_total), total: String(c.total) },
-      applied: used.toString(),
+      applied: applied.toString(),
+      refunded: refunded.toString(),
       unapplied: c.status === 'issued' ? (BigInt(c.total) - used).toString() : '0',
     };
   }
@@ -1236,9 +1291,11 @@ export class PurchasesService implements OnModuleInit {
       const credit = (
         await tx.query(
           `SELECT s.contact_id, c.name, SUM(s.amount - s.applied) AS credit FROM (
-          SELECT p.contact_id, p.amount, COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.source_type='payment' AND a.source_id=p.id AND a.created_at::date <= $1::date),0) AS applied FROM supplier_payments p WHERE p.status='posted' AND p.payment_date <= $1::date
+          SELECT p.contact_id, p.amount, COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.source_type='payment' AND a.source_id=p.id AND a.created_at::date <= $1::date),0) AS applied FROM supplier_payments p WHERE p.status='posted' AND p.expense_account_id IS NULL AND p.payment_date <= $1::date
           UNION ALL
           SELECT n.contact_id, n.total, COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.source_type='credit_note' AND a.source_id=n.id AND a.created_at::date <= $1::date),0) FROM supplier_credit_notes n WHERE n.status='issued' AND n.issued_at::date <= $1::date
+          UNION ALL
+          SELECT f.contact_id, 0, f.amount FROM refunds f WHERE f.side='supplier' AND f.status='posted' AND f.refund_date <= $1::date
         ) s JOIN contacts c ON c.id=s.contact_id GROUP BY s.contact_id, c.name HAVING SUM(s.amount - s.applied) <> 0`,
           [date],
         )

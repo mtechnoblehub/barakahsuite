@@ -329,6 +329,20 @@ describe('choosing the bank for money in and out', () => {
         lines: [{ description: 'Cement', quantity: '1', unitPrice: '100000' }],
       })
       .expect(201);
+    // a POS sale waits for the bank to pay it out, and the payout names the bank
+    expect(await bal(c, b.ledgerAccount.id)).toBe(0n);
+    const [sold] = await rows(c, `SELECT id FROM receipts`);
+    await http
+      .post('/accounting/settlements')
+      .set(bearer(c.token))
+      .send({
+        channel: 'pos',
+        receiptIds: [sold!.id],
+        date: TODAY,
+        received: '107500',
+        bankAccountId: b.id,
+      })
+      .expect(201);
     expect(await bal(c, b.ledgerAccount.id)).toBe(107_500n);
     const s = await supplier(c);
     const exp = (

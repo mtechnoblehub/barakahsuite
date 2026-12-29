@@ -290,6 +290,23 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
           </Card>
           <Attachments type="bill" id={b.id} canAdd={can('accounting:bill:edit')} />
           <ApprovalTrail workflowId={b.workflowId ?? null} />
+          {(b.goodsReceipts?.length ?? 0) > 0 && (
+            <Card title="Goods already received">
+              <p className="muted small">
+                These goods went into stock when they arrived, so the bill does not add them again.
+              </p>
+              <ul className="list">
+                {b.goodsReceipts!.map((g) => (
+                  <li key={g.id}>
+                    <span>
+                      {g.number} · {showDate(g.date)}
+                    </span>
+                    <Money kobo={g.value} />
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
           {b.payments.length > 0 && (
             <Card title="Payments and credits">
               <ul className="list">

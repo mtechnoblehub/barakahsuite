@@ -38,6 +38,7 @@ export const APP_PAGES: readonly string[] = [
   '/banking',
   '/banking/accounts',
   '/banking/pos',
+  '/banking/settlements',
   '/banking/virtual-account',
   '/banking/wallet',
   '/billing',

@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { AccountingModule } from '../accounting/accounting.module.js';
+import { LedgerModule } from '../core/ledger/ledger.module.js';
 import { type Env, ENV } from '../config/env.js';
 import { FakeVirtualAccountProvider } from './fake.provider.js';
 import { MtechProvider } from './mtech.provider.js';
@@ -20,6 +22,7 @@ export const virtualAccountProviderFor = (env: Env): VirtualAccountProvider | nu
 };
 
 @Module({
+  imports: [LedgerModule, AccountingModule],
   controllers: [
     VirtualAccountsController,
     VirtualAccountWebhooksController,

@@ -1,3 +1,4 @@
+import { accountsOf, CUSTOMER_KEYS, SUPPLIER_KEYS } from './credits.js';
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { z } from 'zod';
@@ -49,9 +50,8 @@ export async function receivableBalance(tx: Tx, contactId: string, upTo?: string
   const r = await tx.query(
     `SELECT COALESCE(SUM(jl.debit - jl.credit), 0) AS bal
        FROM journal_lines jl
-       JOIN account_mappings am ON am.account_id = jl.account_id AND am.key = 'AR_CONTROL'
        JOIN journal_entries je ON je.id = jl.entry_id
-      WHERE jl.contact_id = $1 AND ($2::date IS NULL OR je.entry_date <= $2::date)`,
+      WHERE jl.account_id IN ${accountsOf(CUSTOMER_KEYS)} AND jl.contact_id = $1 AND ($2::date IS NULL OR je.entry_date <= $2::date)`,
     [contactId, upTo ?? null],
   );
   return BigInt(r.rows[0].bal);
@@ -60,9 +60,8 @@ export async function receivableBalance(tx: Tx, contactId: string, upTo?: string
 export async function payableBalance(tx: Tx, contactId: string, upTo?: string): Promise<bigint> {
   const r = await tx.query(
     `SELECT COALESCE(SUM(jl.credit - jl.debit), 0) AS bal FROM journal_lines jl
-       JOIN account_mappings am ON am.account_id = jl.account_id AND am.key = 'AP_CONTROL'
        JOIN journal_entries je ON je.id = jl.entry_id
-      WHERE jl.contact_id = $1 AND ($2::date IS NULL OR je.entry_date <= $2::date)`,
+      WHERE jl.account_id IN ${accountsOf(SUPPLIER_KEYS)} AND jl.contact_id = $1 AND ($2::date IS NULL OR je.entry_date <= $2::date)`,
     [contactId, upTo ?? null],
   );
   return BigInt(r.rows[0].bal);
@@ -428,9 +427,10 @@ export class ContactsService {
       // What each person owes us (receivable) or holds as unused credit, and the same for what we owe them, in one query for the page.
       const ids = r.rows.map((x) => x.id as string);
       const bal = await tx.query(
-        `SELECT jl.contact_id, am.key, SUM(jl.debit - jl.credit) AS net
-           FROM journal_lines jl JOIN account_mappings am ON am.account_id = jl.account_id AND am.key IN ('AR_CONTROL','AP_CONTROL')
-          WHERE jl.contact_id = ANY($1::uuid[]) GROUP BY jl.contact_id, am.key`,
+        `SELECT contact_id, CASE WHEN account_id IN ${accountsOf(CUSTOMER_KEYS)} THEN 'AR_CONTROL' ELSE 'AP_CONTROL' END AS key, SUM(debit - credit) AS net
+           FROM journal_lines
+          WHERE contact_id = ANY($1::uuid[]) AND (account_id IN ${accountsOf(CUSTOMER_KEYS)} OR account_id IN ${accountsOf(SUPPLIER_KEYS)})
+          GROUP BY 1, 2`,
         [ids],
       );
       const net = new Map<string, bigint>();
@@ -584,16 +584,18 @@ export class ContactsService {
           )
         : 0n;
       const r = await tx.query(
-        `SELECT je.entry_date::text AS date, je.entry_no, je.source_type, je.source_id, je.memo, je.reversal_of_id IS NOT NULL AS is_reversal, jl.debit, jl.credit,
-                COALESCE(si.number, rc.number, cn.number) AS document
+        `SELECT je.entry_date::text AS date, je.entry_no, je.source_type, je.source_id, je.memo, je.reversal_of_id IS NOT NULL AS is_reversal, GREATEST(SUM(jl.debit - jl.credit), 0) AS debit, GREATEST(SUM(jl.credit - jl.debit), 0) AS credit,
+                COALESCE(si.number, rc.number, cn.number, rf.number) AS document
            FROM journal_lines jl
-           JOIN account_mappings am ON am.account_id = jl.account_id AND am.key = 'AR_CONTROL'
            JOIN journal_entries je ON je.id = jl.entry_id
            LEFT JOIN sales_invoices si ON je.source_type = 'sales_invoice' AND si.id = je.source_id
            LEFT JOIN receipts rc ON je.source_type = 'receipt' AND rc.id = je.source_id
            LEFT JOIN credit_notes cn ON je.source_type = 'credit_note' AND cn.id = je.source_id
-          WHERE jl.contact_id = $1 AND ($2::date IS NULL OR je.entry_date >= $2::date) AND ($3::date IS NULL OR je.entry_date <= $3::date)
-          ORDER BY je.entry_date, je.entry_no, jl.line_no`,
+           LEFT JOIN refunds rf ON je.source_type = 'customer_refund' AND rf.id = je.source_id
+          WHERE jl.account_id IN ${accountsOf(CUSTOMER_KEYS)} AND jl.contact_id = $1 AND ($2::date IS NULL OR je.entry_date >= $2::date) AND ($3::date IS NULL OR je.entry_date <= $3::date)
+          GROUP BY je.id, je.entry_date, je.entry_no, je.source_type, je.source_id, je.memo, je.reversal_of_id, si.number, rc.number, cn.number, rf.number
+         HAVING SUM(jl.debit - jl.credit) <> 0
+          ORDER BY je.entry_date, je.entry_no`,
         [id, from ?? null, to ?? null],
       );
       let bal = opening;
@@ -636,16 +638,18 @@ export class ContactsService {
         : 0n;
       const r = await tx.query(
         `SELECT je.entry_date::text AS date, je.entry_no, je.source_type, je.source_id, je.memo,
-                je.reversal_of_id IS NOT NULL AS is_reversal, jl.debit, jl.credit,
-                COALESCE(b.number, b.supplier_ref, sp.number, scn.number) AS document
+                je.reversal_of_id IS NOT NULL AS is_reversal, GREATEST(SUM(jl.debit - jl.credit), 0) AS debit, GREATEST(SUM(jl.credit - jl.debit), 0) AS credit,
+                COALESCE(b.number, b.supplier_ref, sp.number, scn.number, rf.number) AS document
            FROM journal_lines jl
-           JOIN account_mappings am ON am.account_id = jl.account_id AND am.key = 'AP_CONTROL'
            JOIN journal_entries je ON je.id = jl.entry_id
            LEFT JOIN bills b ON je.source_type = 'bill' AND b.id = je.source_id
            LEFT JOIN supplier_payments sp ON je.source_type IN ('supplier_payment','payment') AND sp.id = je.source_id
            LEFT JOIN supplier_credit_notes scn ON je.source_type = 'supplier_credit_note' AND scn.id = je.source_id
-          WHERE jl.contact_id = $1 AND ($2::date IS NULL OR je.entry_date >= $2::date) AND ($3::date IS NULL OR je.entry_date <= $3::date)
-          ORDER BY je.entry_date, je.entry_no, jl.line_no`,
+           LEFT JOIN refunds rf ON je.source_type = 'supplier_refund' AND rf.id = je.source_id
+          WHERE jl.account_id IN ${accountsOf(SUPPLIER_KEYS)} AND jl.contact_id = $1 AND ($2::date IS NULL OR je.entry_date >= $2::date) AND ($3::date IS NULL OR je.entry_date <= $3::date)
+          GROUP BY je.id, je.entry_date, je.entry_no, je.source_type, je.source_id, je.memo, je.reversal_of_id, b.number, b.supplier_ref, sp.number, scn.number, rf.number
+         HAVING SUM(jl.debit - jl.credit) <> 0
+          ORDER BY je.entry_date, je.entry_no`,
         [id, from ?? null, to ?? null],
       );
       let bal = opening;

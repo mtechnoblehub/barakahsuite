@@ -2,7 +2,11 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { DomainError } from '../common/domain-error.js';
-import { DbService } from '../db/db.service.js';
+import { Clock } from '../common/clock.js';
+import { PostingEngine } from '../core/ledger/posting.engine.js';
+import { DbService, type Tx } from '../db/db.service.js';
+import { StockService } from '../accounting/stock.service.js';
+import { ensureMapped, lagosDate } from '../accounting/shared.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 
@@ -32,6 +36,9 @@ export class ProcurementService {
   constructor(
     @Inject(DbService) private readonly db: DbService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(PostingEngine) private readonly posting: PostingEngine,
+    @Inject(StockService) private readonly stock: StockService,
+    @Inject(Clock) private readonly clock: Clock,
   ) {}
 
   async summary(tenantId: string) {
@@ -377,7 +384,9 @@ export class ProcurementService {
     return this.db.forTenant(tenantId, async (tx) => {
       const { rows } = await tx.query(
         `SELECT g.id, g.grn_no, g.po_id, po.po_no, g.warehouse_id, w.name AS warehouse_name,
-                g.received_date::text, g.items, g.notes, g.created_at::text
+                g.received_date::text, g.items, g.notes, g.status, g.cancel_reason, g.created_at::text,
+                (SELECT SUM(s.value)::text FROM goods_receipt_stock s WHERE s.receipt_id = g.id) AS stock_value_kobo,
+                COALESCE((SELECT SUM(s.billed_value)::text FROM goods_receipt_stock s WHERE s.receipt_id = g.id), '0') AS billed_value_kobo
            FROM procurement_goods_receipts g
            JOIN procurement_purchase_orders po ON po.id = g.po_id
            LEFT JOIN warehouses w ON w.id = g.warehouse_id
@@ -407,7 +416,7 @@ export class ProcurementService {
     return this.db.forTenant(tenantId, async (tx) => {
       const [{ rows: pos }, { rows: whs }] = await Promise.all([
         tx.query(
-          `SELECT id, po_no, status, items FROM procurement_purchase_orders WHERE id = $1 FOR UPDATE`,
+          `SELECT id, po_no, status, items, contact_id FROM procurement_purchase_orders WHERE id = $1 FOR UPDATE`,
           [input.poId],
         ),
         tx.query(`SELECT id, name FROM warehouses WHERE id = $1`, [input.warehouseId]),
@@ -489,6 +498,21 @@ export class ProcurementService {
         [input.poId, JSON.stringify(poLines), nextPoStatus],
       );
 
+      await this.takeIntoStock(tx, {
+        tenantId,
+        userId,
+        id,
+        grnNo,
+        contactId: po.contact_id,
+        warehouseId: input.warehouseId,
+        date: input.receivedDate,
+        lines: receiptLines.map((l) => ({
+          itemId: poLines[l.lineIdx]!.itemId,
+          quantity: l.acceptedQty,
+          unitPrice: BigInt(poLines[l.lineIdx]!.unitPriceKobo),
+        })),
+      });
+
       await this.audit.record(tx, {
         module: 'procurement',
         action: 'grn.created',
@@ -498,6 +522,163 @@ export class ProcurementService {
       });
 
       return { ...rows[0], po_no: po.po_no, po_status: nextPoStatus, warehouse_name: whs[0].name };
+    });
+  }
+
+  /**
+   * Accepted goods the business counts go into stock at the order price, and what they cost is owed until the
+   * supplier's bill arrives. Lines that are not stock items, or have no price, wait for the bill.
+   */
+  private async takeIntoStock(
+    tx: Tx,
+    g: {
+      tenantId: string;
+      userId: string;
+      id: string;
+      grnNo: string;
+      contactId: string;
+      warehouseId: string;
+      date: string;
+      lines: Array<{ itemId?: string; quantity: number; unitPrice: bigint }>;
+    },
+  ) {
+    const wanted = g.lines.filter((l) => l.itemId && l.quantity > 0 && l.unitPrice > 0n);
+    if (!wanted.length) return;
+    const tracked = new Set(
+      (
+        await tx.query(`SELECT id FROM items WHERE track_stock AND id = ANY($1::uuid[])`, [
+          wanted.map((l) => l.itemId),
+        ])
+      ).rows.map((r) => r.id as string),
+    );
+    const lines = wanted
+      .filter((l) => tracked.has(l.itemId!))
+      .map((l) => ({
+        itemId: l.itemId!,
+        quantityMilli: BigInt(l.quantity) * 1000n,
+        unitPrice: l.unitPrice,
+        value: BigInt(l.quantity) * l.unitPrice,
+      }));
+    if (!lines.length) return;
+    await ensureMapped(tx, g.tenantId, ['GOODS_RECEIVED']);
+    const value = lines.reduce((s, l) => s + l.value, 0n);
+    const entry = await this.posting.post(tx, g.tenantId, {
+      entryDate: g.date,
+      sourceType: 'goods_receipt',
+      sourceId: g.id,
+      currency: 'NGN',
+      memo: `Goods received ${g.grnNo}`,
+      postedBy: g.userId,
+      journalType: 'J12',
+      lines: [
+        { accountKey: 'INVENTORY', debit: value },
+        { accountKey: 'GOODS_RECEIVED', credit: value, contactId: g.contactId },
+      ],
+    });
+    await this.stock.record(
+      tx,
+      g.tenantId,
+      g.userId,
+      lines.map((l) => ({
+        itemId: l.itemId,
+        warehouseId: g.warehouseId,
+        quantityMilli: l.quantityMilli,
+        unitCost: l.unitPrice,
+        kind: 'purchase' as const,
+        sourceType: 'goods_receipt',
+        sourceId: g.id,
+        date: g.date,
+      })),
+    );
+    for (const l of lines)
+      await tx.query(
+        `INSERT INTO goods_receipt_stock (id, tenant_id, receipt_id, contact_id, item_id, received_date, quantity_milli, value)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          randomUUID(),
+          g.tenantId,
+          g.id,
+          g.contactId,
+          l.itemId,
+          g.date,
+          l.quantityMilli.toString(),
+          l.value.toString(),
+        ],
+      );
+    await tx.query(`UPDATE procurement_goods_receipts SET entry_id=$2 WHERE id=$1`, [
+      g.id,
+      entry.id,
+    ]);
+  }
+
+  async cancelGoodsReceipt(tenantId: string, userId: string, id: string, reason: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const pre = (await tx.query(`SELECT po_id FROM procurement_goods_receipts WHERE id=$1`, [id]))
+        .rows[0];
+      if (!pre) throw fail('GRN_NOT_FOUND', 404, 'Goods receipt not found');
+      // the order first, then the receipt: the same order receiving takes them in
+      const po = (
+        await tx.query(`SELECT * FROM procurement_purchase_orders WHERE id=$1 FOR UPDATE`, [
+          pre.po_id,
+        ])
+      ).rows[0];
+      const g = (
+        await tx.query(`SELECT * FROM procurement_goods_receipts WHERE id=$1 FOR UPDATE`, [id])
+      ).rows[0];
+      if (g.status === 'cancelled')
+        throw fail('ALREADY_CANCELLED', 409, 'This goods receipt is already cancelled');
+      const stock = (
+        await tx.query(
+          `SELECT billed_milli FROM goods_receipt_stock WHERE receipt_id=$1 ORDER BY id FOR UPDATE`,
+          [id],
+        )
+      ).rows;
+      if (stock.some((s) => BigInt(s.billed_milli) > 0n))
+        throw fail(
+          'GRN_BILLED',
+          409,
+          'A supplier bill covers these goods. Cancel the bill first, or record a supplier credit note',
+        );
+      if (g.entry_id) {
+        const today = lagosDate(this.clock.now());
+        await this.posting.reverse(tx, tenantId, g.entry_id, {
+          entryDate: today,
+          memo: `Cancellation of ${g.grn_no}: ${reason}`,
+          postedBy: userId,
+        });
+        await this.stock.reverseDocument(tx, tenantId, userId, 'goods_receipt', id, today);
+        // nothing of a cancelled receipt may be matched to a bill
+        await tx.query(
+          `UPDATE goods_receipt_stock SET billed_milli = quantity_milli, billed_value = value WHERE receipt_id=$1`,
+          [id],
+        );
+      }
+      const poLines = (po.items as PoLine[]).map((l) => ({ ...l }));
+      for (const l of g.items as Array<{ lineIdx: number; receivedQty: number }>)
+        poLines[l.lineIdx]!.receivedQty -= l.receivedQty;
+      const status =
+        po.status === 'cancelled'
+          ? 'cancelled'
+          : poLines.some((l) => l.receivedQty > 0)
+            ? 'partially_received'
+            : 'approved';
+      await tx.query(
+        `UPDATE procurement_purchase_orders SET items=$2::jsonb, status=$3, updated_at=now() WHERE id=$1`,
+        [po.id, JSON.stringify(poLines), status],
+      );
+      await tx.query(
+        `UPDATE procurement_goods_receipts SET status='cancelled', cancel_reason=$2 WHERE id=$1`,
+        [id, reason],
+      );
+      await this.audit.record(tx, {
+        module: 'procurement',
+        action: 'grn.cancelled',
+        category: 'financial',
+        entityType: 'procurement_grn',
+        entityId: id,
+        summary: `Goods Receipt ${g.grn_no} cancelled: ${reason}`,
+      });
+      return { id, status: 'cancelled' as const, po_status: status };
     });
   }
 

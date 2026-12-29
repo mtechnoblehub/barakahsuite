@@ -1,6 +1,17 @@
-import { Body, Controller, Get, Inject, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+} from '@nestjs/common';
+import { cancelSchema } from '@barakah/contracts';
 import { z } from 'zod';
-import { TenantMember } from '../access/require.decorators.js';
+import { RequirePermission, TenantMember } from '../access/require.decorators.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
 import { ProcurementService } from './procurement.service.js';
@@ -267,6 +278,17 @@ export class ProcurementController {
   ) {
     const a = actor();
     return this.svc.createGoodsReceipt(a.tenantId, a.userId, body);
+  }
+
+  @Post('goods-receipts/:id/cancel')
+  @HttpCode(200)
+  @RequirePermission('accounting:bill:approve')
+  cancelGoodsReceipt(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(cancelSchema)) body: z.infer<typeof cancelSchema>,
+  ) {
+    const a = actor();
+    return this.svc.cancelGoodsReceipt(a.tenantId, a.userId, id, body.reason);
   }
 
   @Get('contracts')

@@ -345,6 +345,8 @@ export class StockService {
     billId: string,
     date: string,
     warehouseId?: string,
+    /** goods already in stock from a goods receipt, which the bill does not bring in again */
+    already: Map<string, { quantityMilli: bigint; billed: bigint }> = new Map(),
   ) {
     const r = await tx.query(
       `SELECT item_id, SUM(quantity_milli) AS q, SUM(net) AS net_total
@@ -358,8 +360,9 @@ export class StockService {
       tenantId,
       userId,
       r.rows.map((x) => {
-        const qty = BigInt(x.q);
-        const net = BigInt(x.net_total ?? 0);
+        const got = already.get(x.item_id as string);
+        const qty = BigInt(x.q) - (got?.quantityMilli ?? 0n);
+        const net = BigInt(x.net_total ?? 0) - (got?.billed ?? 0n);
         const unitCost = qty > 0n ? divHalfUp(net * 1000n, qty) : 0n;
         return {
           itemId: x.item_id as string,

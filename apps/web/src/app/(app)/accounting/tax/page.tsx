@@ -14,6 +14,7 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { ExportRows } from '@/components/list-export';
+import { TaxToPay } from '@/components/tax-to-pay';
 
 interface TaxRate {
   id: string;
@@ -119,6 +120,8 @@ export default function TaxSettingsPage() {
           </div>
         }
       />
+
+      <TaxToPay />
 
       {loading && <Skeleton lines={5} />}
 

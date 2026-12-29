@@ -886,7 +886,9 @@ describe('status, list and reports', () => {
     const beta = rep.rows.find((r: any) => r.name === 'Beta Ltd');
     expect(beta).toMatchObject({ d31_60: '322500', over_90: '430000', total: '752500' });
     expect(BigInt(beta.unappliedCredit)).toBe(10_000_000n);
-    expect(rep.totals.net).toBe(String((await ledger(c)).AR_CONTROL));
+    const l = await ledger(c);
+    // what is owed, less what customers paid in advance
+    expect(rep.totals.net).toBe(String(l.AR_CONTROL! + (l.CUSTOMER_ADVANCES ?? 0n)));
   });
 
   it('a customer statement runs from the ledger, with a running balance that ends at their balance', async () => {

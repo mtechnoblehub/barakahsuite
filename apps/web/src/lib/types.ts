@@ -441,6 +441,7 @@ export interface Bill {
   cancelReason: string | null;
   lines: BillLine[];
   payments: Array<{ type: string; id: string; amount: string; at: string }>;
+  goodsReceipts?: Array<{ id: string; number: string; date: string; value: string }>;
 }
 export interface SupplierPaymentRow {
   id: string;
@@ -462,6 +463,9 @@ export interface SupplierPayment extends Omit<SupplierPaymentRow, 'bank'> {
   reference: string | null;
   allocations: Array<{ billId: string; bill?: string; amount: string }>;
   unallocated: string;
+  /** kept back for the tax authority, out of `amount` */
+  wht?: string;
+  refunded?: string;
 }
 
 export interface Requisition {
@@ -548,6 +552,12 @@ export interface Receipt extends Omit<ReceiptRow, 'bank'> {
   reversalReason?: string | null;
   reversalEntryId?: string | null;
   entryId?: string;
+  refunded?: string;
+  settlement?: {
+    channel: 'pos' | 'gateway' | 'virtual_account';
+    number: string | null;
+    date: string | null;
+  } | null;
 }
 export interface CreditNote {
   id: string;

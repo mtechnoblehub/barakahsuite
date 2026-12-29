@@ -30,12 +30,14 @@ const TONE: Record<string, 'info' | 'success' | 'warning' | 'neutral'> = {
   supplier_payment: 'success',
   payment: 'success',
   supplier_credit_note: 'warning',
+  supplier_refund: 'neutral',
 };
 const TYPE: Record<string, string> = {
   bill: 'Bill',
   supplier_payment: 'Payment',
   payment: 'Payment',
   supplier_credit_note: 'Credit note',
+  supplier_refund: 'Refund',
 };
 
 export default function SupplierPage({ params }: { params: Promise<{ id: string }> }) {

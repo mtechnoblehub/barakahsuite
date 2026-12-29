@@ -20,7 +20,9 @@ import {
 import Link from 'next/link';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { ReasonModal } from '@/components/credit-refund';
 import { ExportRows, nairaCell } from '@/components/list-export';
+import { useSession } from '@/lib/session';
 
 type Tab = 'rfqs' | 'pos' | 'grns' | 'contracts' | 'evaluations' | 'biddings';
 
@@ -86,6 +88,9 @@ interface GrnRow {
     acceptedQty: number;
     rejectedQty: number;
   }>;
+  status: 'posted' | 'cancelled';
+  stock_value_kobo: string | null;
+  billed_value_kobo: string;
 }
 
 interface ContractRow {
@@ -194,6 +199,27 @@ export default function ProcurementPage() {
   const [subSupplierId, setSubSupplierId] = useState('');
   const [subAmount, setSubAmount] = useState('');
   const [subProposal, setSubProposal] = useState('');
+
+  const { can } = useSession();
+  const [grnCancel, setGrnCancel] = useState<GrnRow | null>(null);
+  const [grnReason, setGrnReason] = useState('');
+  const [grnBusy, setGrnBusy] = useState(false);
+  const cancelGrn = async () => {
+    setGrnBusy(true);
+    try {
+      await api(`/procurement/goods-receipts/${grnCancel!.id}/cancel`, {
+        method: 'POST',
+        body: { reason: grnReason.trim() },
+      });
+      toast('Goods receipt cancelled', 'success');
+      setGrnCancel(null);
+      await load();
+    } catch (err) {
+      toast((err as Error).message, 'danger');
+    } finally {
+      setGrnBusy(false);
+    }
+  };
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -702,6 +728,9 @@ export default function ProcurementPage() {
                     <th>Warehouse</th>
                     <th>Date</th>
                     <th>Accepted / Received</th>
+                    <th className="num">Put into stock</th>
+                    <th>Bill</th>
+                    <th />
                   </tr>
                 </thead>
                 <tbody>
@@ -720,6 +749,38 @@ export default function ProcurementPage() {
                           </div>
                         ))}
                       </td>
+                      <td className="num">
+                        {g.stock_value_kobo ? formatNaira(g.stock_value_kobo) : '—'}
+                      </td>
+                      <td>
+                        {g.status === 'cancelled' ? (
+                          <Badge tone="neutral">Cancelled</Badge>
+                        ) : !g.stock_value_kobo ? (
+                          '—'
+                        ) : g.billed_value_kobo === g.stock_value_kobo ? (
+                          <Badge tone="success">Billed</Badge>
+                        ) : g.billed_value_kobo === '0' ? (
+                          <Badge tone="warning">Waiting for bill</Badge>
+                        ) : (
+                          <Badge tone="info">Partly billed</Badge>
+                        )}
+                      </td>
+                      <td>
+                        {g.status === 'posted' &&
+                          g.billed_value_kobo === '0' &&
+                          can('accounting:bill:approve') && (
+                            <Button
+                              small
+                              variant="ghost"
+                              onClick={() => {
+                                setGrnReason('');
+                                setGrnCancel(g);
+                              }}
+                            >
+                              Cancel
+                            </Button>
+                          )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -728,6 +789,18 @@ export default function ProcurementPage() {
           )}
         </Card>
       )}
+
+      <ReasonModal
+        open={grnCancel !== null}
+        title={`Cancel ${grnCancel?.grn_no ?? ''}`}
+        text="The goods come back out of stock, and the purchase order shows them as not yet received."
+        reason={grnReason}
+        onReason={setGrnReason}
+        onClose={() => setGrnCancel(null)}
+        onConfirm={() => void cancelGrn()}
+        pending={grnBusy}
+        confirmLabel="Cancel goods receipt"
+      />
 
       {!loading && tab === 'contracts' && (
         <Card title="Supplier Contracts">

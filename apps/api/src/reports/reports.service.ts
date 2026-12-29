@@ -362,17 +362,18 @@ export class ReportsService {
       const to = q.to ?? this.today();
       const from = q.from ?? fiscalYearStart(to, co.fyStart);
       this.checkRange(from, to);
-      const mv = async (key: string) => {
+      // Paying VAT over is not a change to the VAT charged, so payments are left out of the VAT figures.
+      const mv = async (key: string, payments = true) => {
         const r = (
           await tx.query(
-            `SELECT COALESCE(SUM(jl.debit),0) AS d, COALESCE(SUM(jl.credit),0) AS c FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN account_mappings am ON am.account_id = jl.account_id AND am.key=$3 WHERE je.entry_date BETWEEN $1::date AND $2::date`,
-            [from, to, key],
+            `SELECT COALESCE(SUM(jl.debit),0) AS d, COALESCE(SUM(jl.credit),0) AS c FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN account_mappings am ON am.account_id = jl.account_id AND am.key=$3 WHERE je.entry_date BETWEEN $1::date AND $2::date AND ($4 OR je.source_type <> 'tax_payment')`,
+            [from, to, key, payments],
           )
         ).rows[0];
         return { debit: BigInt(r.d), credit: BigInt(r.c) };
       };
-      const out = await mv('VAT_OUTPUT');
-      const inn = await mv('VAT_INPUT');
+      const out = await mv('VAT_OUTPUT', false);
+      const inn = await mv('VAT_INPUT', false);
       const v = vatPosition(out.credit - out.debit, inn.debit - inn.credit);
       // For reference: what the documents in the period say.
       const sales = (
@@ -414,6 +415,7 @@ export class ReportsService {
         ['PAYE_PAYABLE', 'PAYE (staff income tax)'],
         ['PENSION_PAYABLE', 'Pension'],
         ['NHF_PAYABLE', 'National Housing Fund (NHF)'],
+        ['INCOME_TAX_PAYABLE', 'Company income tax'],
       ] as const) {
         const m = await mv(key);
         if (m.debit || m.credit)

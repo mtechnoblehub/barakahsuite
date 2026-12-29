@@ -6,7 +6,9 @@ import {
   buttonClass,
   Card,
   EmptyState,
+  formatNaira,
   Icon,
+  Modal,
   Money,
   PageHead,
   SelectField,
@@ -14,6 +16,7 @@ import {
   Stat,
   useToast,
 } from '@barakah/ui';
+import Link from 'next/link';
 import { type FormEvent, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
@@ -42,6 +45,8 @@ interface VirtualAccountView {
     currency: string;
     status: 'received' | 'review' | 'reversed';
     receivedAt: string;
+    canAssign: boolean;
+    receipt: { id: string; number: string; customer: string } | null;
   }>;
   totals: null | { received: string; inReview: string; count: number };
 }
@@ -122,12 +127,80 @@ function ChooseBank({
   );
 }
 
+/** Names the customer a payment came from, which pays their oldest invoices first. */
+function AssignPayment({
+  payment,
+  onClose,
+  onDone,
+}: {
+  payment: VirtualAccountView['payments'][number] | null;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const [contactId, setContactId] = useState('');
+  const s = useSubmit();
+  const toast = useToast();
+  const customers = useApi<{ contacts: Array<{ id: string; name: string }> }>(
+    '/accounting/contacts',
+    { kind: 'customer', active: 'true', limit: 200 },
+    { enabled: payment !== null },
+  );
+  return (
+    <Modal open={payment !== null} onClose={onClose} title="Who paid this?">
+      <div className="stack">
+        <p className="small muted">
+          {formatNaira(payment?.amount ?? '0')}
+          {payment?.payerName ? ` from ${payment.payerName}` : ''}. It becomes a receipt for the
+          customer you choose and pays their oldest invoices first. Anything over stays as their
+          credit.
+        </p>
+        <SelectField
+          label="Customer"
+          value={contactId}
+          onChange={(e) => setContactId(e.target.value)}
+          required
+        >
+          <option value="">Choose a customer…</option>
+          {customers.data?.contacts.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </SelectField>
+        <div className="actions" style={{ justifyContent: 'flex-end' }}>
+          <Button variant="ghost" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            loading={s.pending}
+            disabled={!contactId}
+            onClick={() =>
+              void s.run(async () => {
+                await api(`/virtual-account/payments/${payment!.id}/assign`, {
+                  method: 'POST',
+                  body: { contactId },
+                });
+                toast('Payment matched to the customer', 'success');
+                setContactId('');
+                onDone();
+              })
+            }
+          >
+            Match payment
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export default function VirtualAccountPage() {
   const { can } = useSession();
   const toast = useToast();
   const va = useApi<VirtualAccountView>('/virtual-account', undefined, { refetchMs: 30_000 });
   const reload = () => void va.refetch();
   const canOpen = can('accounting:account:create');
+  const [matching, setMatching] = useState<VirtualAccountView['payments'][number] | null>(null);
 
   const copy = async (text: string) => {
     try {
@@ -292,6 +365,7 @@ export default function VirtualAccountPage() {
                     <th>From</th>
                     <th>Reference</th>
                     <th>Status</th>
+                    <th>Customer</th>
                     <th className="num-col">Amount</th>
                   </tr>
                 </thead>
@@ -306,6 +380,19 @@ export default function VirtualAccountPage() {
                           {PAYMENT[p.status]?.label ?? p.status}
                         </Badge>
                       </td>
+                      <td>
+                        {p.receipt ? (
+                          <Link className="link" href={`/accounting/receipts/${p.receipt.id}`}>
+                            {p.receipt.customer} · {p.receipt.number}
+                          </Link>
+                        ) : p.canAssign && can('accounting:payment:create') ? (
+                          <Button small variant="secondary" onClick={() => setMatching(p)}>
+                            Match to a customer
+                          </Button>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
                       <td className="num-col">
                         <Money kobo={p.amount} />
                       </td>
@@ -317,6 +404,14 @@ export default function VirtualAccountPage() {
           )}
         </Card>
       ) : null}
+      <AssignPayment
+        payment={matching}
+        onClose={() => setMatching(null)}
+        onDone={() => {
+          setMatching(null);
+          reload();
+        }}
+      />
     </>
   );
 }

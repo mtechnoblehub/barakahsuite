@@ -538,6 +538,7 @@
       "expenses": "Expenses",
       "banking": "Cash and bank",
       "banking-virtual-account": "Virtual account",
+      "banking-settlements": "Card and online payouts",
       "banking-wallet": "Wallet",
       "banking-pos": "POS transactions",
       "journal-entries": "Journal entries",

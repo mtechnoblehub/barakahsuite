@@ -14,6 +14,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { use } from 'react';
+import { CreditRefund } from '@/components/credit-refund';
 import { DeleteDraft } from '@/components/confirm';
 import { api, apiFile, saveFile } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
@@ -168,6 +169,14 @@ export default function CreditNotePage({ params }: { params: Promise<{ id: strin
               </div>
             </dl>
           </Card>
+          {c.status === 'issued' && (
+            <CreditRefund
+              sourceType="credit_note"
+              sourceId={c.id}
+              left={c.unapplied}
+              party={c.contact.name}
+            />
+          )}
           {c.status === 'draft' && can('accounting:credit_note:edit') && (
             <DeleteDraft
               noun="credit note"

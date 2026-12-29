@@ -4,7 +4,7 @@ import { DbService, type Tx } from '../db/db.service.js';
 import { insertAccounts, insertMappings } from '../platform/provisioning/chart-setup.js';
 import { CLASSIC_CHART, CLASSIC_TO_FRAMEWORK } from '../platform/provisioning/classic-chart.js';
 import { DEFAULT_CHART, DEFAULT_MAPPINGS } from '../platform/provisioning/default-chart.js';
-import { fail } from './shared.js';
+import { fail, LATER_MAPPINGS, type LaterMapping } from './shared.js';
 
 interface Account {
   id: string;
@@ -13,6 +13,7 @@ interface Account {
   type: string;
   subtype: string;
   is_bank: boolean;
+  later: LaterMapping | null;
 }
 export interface MoveRow {
   id: string;
@@ -58,8 +59,10 @@ export class ChartMoveService {
     const accounts = (
       await tx.query(
         `SELECT a.id, a.code, a.name, a.type, a.subtype,
-                EXISTS (SELECT 1 FROM bank_accounts b WHERE b.ledger_account_id = a.id) AS is_bank
+                EXISTS (SELECT 1 FROM bank_accounts b WHERE b.ledger_account_id = a.id) AS is_bank,
+                (SELECT m.key FROM account_mappings m WHERE m.account_id = a.id AND a.is_system AND m.key = ANY($1::text[]) ORDER BY m.key LIMIT 1) AS later
            FROM accounts a ORDER BY a.code FOR UPDATE OF a`,
+        [Object.keys(LATER_MAPPINGS)],
       )
     ).rows as Account[];
     const taken = new Set<string>();
@@ -68,7 +71,11 @@ export class ChartMoveService {
     for (const a of accounts) {
       const old = CLASSIC.get(a.code);
       const target =
-        old && old.type === a.type ? CLASSIC_TO_FRAMEWORK[a.code] : BY_CLASS[a.subtype];
+        old && old.type === a.type
+          ? CLASSIC_TO_FRAMEWORK[a.code]
+          : a.later
+            ? DEFAULT_MAPPINGS[a.later]
+            : BY_CLASS[a.subtype];
       if (!target || taken.has(target)) {
         rest.push(a);
         continue;

@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
+import { SalesService } from '../accounting/sales.service.js';
+import { ensureMapped, lagosDate } from '../accounting/shared.js';
 import { Clock } from '../common/clock.js';
+import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DomainError } from '../common/domain-error.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { Logger } from '../logger/logger.js';
@@ -42,6 +45,8 @@ export class VirtualAccountsService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
     @Inject(Logger) private readonly log: Logger,
+    @Inject(PostingEngine) private readonly posting: PostingEngine,
+    @Inject(SalesService) private readonly sales: SalesService,
   ) {}
 
   /** The partner banks offered at sign-up: switched on by staff, and with a provider connection on this server. */
@@ -204,8 +209,12 @@ export class VirtualAccountsService {
       if (!a) return { account: null, banks, payments: [], totals: null };
       const payments = (
         await tx.query(
-          `SELECT id, payer_name, reference, amount, currency, status, received_at
-             FROM virtual_account_payments ORDER BY received_at DESC LIMIT 100`,
+          `SELECT p.id, p.payer_name, p.reference, p.amount, p.currency, p.status, p.received_at, p.entry_id, p.receipt_id,
+                  r.number AS receipt_number, c.name AS customer
+             FROM virtual_account_payments p
+             LEFT JOIN receipts r ON r.id = p.receipt_id AND r.tenant_id = p.tenant_id
+             LEFT JOIN contacts c ON c.id = r.contact_id AND c.tenant_id = r.tenant_id
+            ORDER BY p.received_at DESC LIMIT 100`,
         )
       ).rows;
       const totals = (
@@ -239,6 +248,14 @@ export class VirtualAccountsService {
           currency: p.currency,
           status: p.status,
           receivedAt: p.received_at,
+          canAssign: p.status === 'received' && Boolean(p.entry_id) && !p.receipt_id,
+          receipt: p.receipt_id
+            ? {
+                id: p.receipt_id as string,
+                number: p.receipt_number as string,
+                customer: p.customer as string,
+              }
+            : null,
         })),
         totals: { received: totals.received, inReview: totals.in_review, count: totals.count },
       };
@@ -369,8 +386,120 @@ export class VirtualAccountsService {
       } catch (e) {
         this.log.error({ err: e, tenantId }, 'could not record virtual account payments');
       }
+      await this.postToBooks(tenantId);
     }
     return added;
+  }
+
+  /**
+   * Puts recorded payments in the books, as money whose sender is not yet known, and takes out what the bank reversed.
+   * Each on its own: a payment that cannot be posted (its period is closed, say) is kept and tried again next time.
+   */
+  private async postToBooks(tenantId: string) {
+    const waiting = await this.db
+      .forTenantJob(tenantId, async (tx) =>
+        tx.query<{ id: string }>(
+          `SELECT id FROM virtual_account_payments
+            WHERE (status = 'received' AND posts_to_books AND entry_id IS NULL)
+               OR (status = 'reversed' AND entry_id IS NOT NULL AND reversal_entry_id IS NULL)
+            ORDER BY received_at, id LIMIT 500`,
+        ),
+      )
+      .catch((e) => {
+        this.log.error({ err: e, tenantId }, 'could not list virtual account payments to post');
+        return { rows: [] as Array<{ id: string }> };
+      });
+    for (const { id } of waiting.rows) {
+      try {
+        await this.db.forTenantJob(tenantId, (tx) => this.postOne(tx, tenantId, id));
+      } catch (e) {
+        this.log.warn(
+          { err: e, tenantId, paymentId: id },
+          'virtual account payment not posted yet',
+        );
+      }
+    }
+  }
+
+  private async postOne(tx: Tx, tenantId: string, id: string) {
+    const p = (
+      await tx.query(`SELECT * FROM virtual_account_payments WHERE id=$1 FOR UPDATE`, [id])
+    ).rows[0];
+    if (p.status === 'received' && !p.entry_id) {
+      await ensureMapped(tx, tenantId, ['VIRTUAL_ACCOUNT', 'UNIDENTIFIED_RECEIPTS']);
+      const amount = BigInt(p.amount);
+      const entry = await this.posting.post(tx, tenantId, {
+        entryDate: lagosDate(new Date(p.received_at)),
+        sourceType: 'virtual_account_payment',
+        sourceId: id,
+        currency: p.currency,
+        memo: `Paid into the virtual account${p.payer_name ? ` by ${p.payer_name}` : ''}`,
+        journalType: 'J09',
+        lines: [
+          { accountKey: 'VIRTUAL_ACCOUNT', debit: amount },
+          { accountKey: 'UNIDENTIFIED_RECEIPTS', credit: amount },
+        ],
+      });
+      await tx.query(`UPDATE virtual_account_payments SET entry_id=$2 WHERE id=$1`, [id, entry.id]);
+    } else if (p.status === 'reversed' && p.entry_id && !p.reversal_entry_id) {
+      const reason = 'The bank reversed the payment';
+      if (p.receipt_id)
+        await this.sales.reverseReceiptIn(tx, { tenantId, userId: null }, p.receipt_id, reason);
+      const rev = await this.posting.reverse(tx, tenantId, p.entry_id, {
+        entryDate: lagosDate(this.clock.now()),
+        memo: reason,
+      });
+      await tx.query(`UPDATE virtual_account_payments SET reversal_entry_id=$2 WHERE id=$1`, [
+        id,
+        rev.id,
+      ]);
+    }
+  }
+
+  /** Names the customer a payment came from: it becomes their receipt and pays their invoices. */
+  async assign(
+    a: { tenantId: string; userId: string },
+    id: string,
+    i: { contactId: string; allocations?: Array<{ invoiceId: string; amount: string }> },
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const p = (
+        await tx.query(`SELECT * FROM virtual_account_payments WHERE id=$1 FOR UPDATE`, [id])
+      ).rows[0];
+      if (!p) throw fail('PAYMENT_NOT_FOUND', 404, 'Payment not found');
+      if (p.receipt_id)
+        throw fail('ALREADY_ASSIGNED', 409, 'This payment already belongs to a customer');
+      if (p.status !== 'received' || !p.entry_id)
+        throw fail('PAYMENT_NOT_POSTED', 409, 'This payment is not in the books yet');
+      // the day the money came in, unless those books have since been closed
+      const paid = lagosDate(new Date(p.received_at));
+      const open = (
+        await tx.query(
+          `SELECT 1 FROM fiscal_periods WHERE status='open' AND $1::date BETWEEN start_date AND end_date`,
+          [paid],
+        )
+      ).rowCount;
+      const receipt = await this.sales.receiptWithin(
+        tx,
+        a,
+        {
+          contactId: i.contactId,
+          receivedDate: open ? paid : lagosDate(this.clock.now()),
+          method: 'bank_transfer',
+          amount: String(p.amount),
+          reference: p.reference?.slice(0, 120) || undefined,
+          notes: `Paid into the virtual account${p.payer_name ? ` by ${p.payer_name}` : ''}`,
+          allocations: i.allocations,
+        },
+        undefined,
+        { channel: 'virtual_account' },
+      );
+      await tx.query(`UPDATE virtual_account_payments SET receipt_id=$2 WHERE id=$1`, [
+        id,
+        receipt.id,
+      ]);
+      return receipt;
+    });
   }
 
   /** Fetches recent payments on one connection (or all) and records them. */

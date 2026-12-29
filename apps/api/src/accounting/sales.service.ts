@@ -9,6 +9,7 @@ import type {
   creditNoteSchema,
   invoiceSchema,
   receiptSchema,
+  SettlementChannel,
 } from '@barakah/contracts';
 import { toMilli } from '@barakah/contracts';
 import { AuditService } from '../audit/audit.service.js';
@@ -19,9 +20,12 @@ import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { WorkflowService } from '../workflow/workflow.service.js';
 import { receivableBalance } from './contacts.service.js';
+import { creditUsed, refundedSql, releaseHeld, setHeld } from './credits.js';
+import { SETTLEMENT_KEYS } from './settlements.service.js';
 import { StockService } from './stock.service.js';
 import {
   bankCodeFor,
+  ensureMapped,
   ensureVatWithheld,
   ensureWhtReceivable,
   lagosDate,
@@ -203,6 +207,7 @@ export class SalesService implements OnModuleInit {
     sourceType: 'receipt' | 'credit_note',
     sourceId: string,
     parts: Array<{ invoiceId: string; amount: bigint }>,
+    entryId: string | null = null,
   ) {
     const settled: string[] = [];
     for (const p of [...parts].sort((x, y) => (x.invoiceId < y.invoiceId ? -1 : 1))) {
@@ -229,7 +234,7 @@ export class SalesService implements OnModuleInit {
           `${inv.number} has only ${outstanding} kobo outstanding`,
         );
       await tx.query(
-        `INSERT INTO allocations (id, tenant_id, invoice_id, contact_id, source_type, source_id, amount, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        `INSERT INTO allocations (id, tenant_id, invoice_id, contact_id, source_type, source_id, amount, created_by, entry_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [
           randomUUID(),
           a.tenantId,
@@ -239,6 +244,7 @@ export class SalesService implements OnModuleInit {
           sourceId,
           p.amount.toString(),
           a.userId,
+          entryId,
         ],
       );
       if (p.amount === outstanding) settled.push(inv.id);
@@ -891,6 +897,7 @@ export class SalesService implements OnModuleInit {
     a: MoneyActor,
     i: z.infer<typeof receiptSchema>,
     idempotencyKey?: string,
+    opts: { channel?: SettlementChannel | 'virtual_account' } = {},
   ) {
     if (idempotencyKey) {
       const again = (
@@ -915,47 +922,6 @@ export class SalesService implements OnModuleInit {
       ).rowCount
     )
       throw fail('SALES_PERSON_NOT_FOUND', 422, 'That sales person is not on your team');
-    const id = randomUUID();
-    const number = await this.nextNumber(tx, a.tenantId, 'receipt', 'RCT-');
-    await this.freeQuota?.assertWithinDocumentLimit(tx, a.tenantId);
-    const entry = await this.posting.post(tx, a.tenantId, {
-      entryDate: i.receivedDate,
-      sourceType: 'receipt',
-      sourceId: id,
-      branchId: branchId ?? undefined,
-      currency: 'NGN',
-      memo: `Receipt ${number} from ${c.name}`,
-      postedBy: a.userId ?? undefined,
-      lines: receiptLines(
-        amount,
-        i.method as Method,
-        c.id,
-        branchId ?? undefined,
-        await bankCodeFor(tx, i.method, i.bankAccountId),
-      ),
-    });
-    await tx.query(
-      `INSERT INTO receipts (id, tenant_id, number, contact_id, branch_id, received_date, method, amount, reference, notes, entry_id, idempotency_key, created_by, bank_account_id, sales_person_id, payment_method_id, method_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
-      [
-        id,
-        a.tenantId,
-        number,
-        c.id,
-        branchId,
-        i.receivedDate,
-        i.method,
-        amount.toString(),
-        i.reference ?? null,
-        i.notes ?? null,
-        entry.id,
-        idempotencyKey ?? null,
-        a.userId,
-        i.method === 'cash' ? null : (i.bankAccountId ?? null),
-        i.salesPersonId ?? null,
-        pm.id,
-        pm.name,
-      ],
-    );
     let parts: Array<{ invoiceId: string; amount: bigint }>;
     if (i.allocations) {
       parts = i.allocations.map((p) => ({ invoiceId: p.invoiceId, amount: BigInt(p.amount) }));
@@ -975,6 +941,62 @@ export class SalesService implements OnModuleInit {
         owing.map((o) => ({ id: o.id, due: o.due, outstanding: BigInt(o.outstanding) })),
       ).allocations.map((x) => ({ invoiceId: x.id, amount: x.amount }));
     }
+    const held = amount - parts.reduce((sum, p) => sum + p.amount, 0n);
+    if (held > 0n) await ensureMapped(tx, a.tenantId, ['CUSTOMER_ADVANCES']);
+    // card, POS and online money waits to be paid out, where the business tracks that
+    const channel =
+      opts.channel ?? (i.method === 'card' || i.method === 'pos' ? ('pos' as const) : null);
+    const into =
+      channel === 'virtual_account'
+        ? ('UNIDENTIFIED_RECEIPTS' as const)
+        : channel && (await this.tracksSettlement(tx))
+          ? SETTLEMENT_KEYS[channel]
+          : undefined;
+    if (into) await ensureMapped(tx, a.tenantId, [into]);
+    const id = randomUUID();
+    const number = await this.nextNumber(tx, a.tenantId, 'receipt', 'RCT-');
+    await this.freeQuota?.assertWithinDocumentLimit(tx, a.tenantId);
+    const entry = await this.posting.post(tx, a.tenantId, {
+      entryDate: i.receivedDate,
+      sourceType: 'receipt',
+      sourceId: id,
+      branchId: branchId ?? undefined,
+      currency: 'NGN',
+      memo: `Receipt ${number} from ${c.name}`,
+      postedBy: a.userId ?? undefined,
+      lines: receiptLines(
+        amount,
+        i.method as Method,
+        c.id,
+        branchId ?? undefined,
+        await bankCodeFor(tx, i.method, i.bankAccountId),
+        { held, into },
+      ),
+    });
+    await tx.query(
+      `INSERT INTO receipts (id, tenant_id, number, contact_id, branch_id, received_date, method, amount, reference, notes, entry_id, idempotency_key, created_by, bank_account_id, sales_person_id, payment_method_id, method_name, advance_held, settlement_channel) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+      [
+        id,
+        a.tenantId,
+        number,
+        c.id,
+        branchId,
+        i.receivedDate,
+        i.method,
+        amount.toString(),
+        i.reference ?? null,
+        i.notes ?? null,
+        entry.id,
+        idempotencyKey ?? null,
+        a.userId,
+        i.method === 'cash' ? null : (i.bankAccountId ?? null),
+        i.salesPersonId ?? null,
+        pm.id,
+        pm.name,
+        held.toString(),
+        into ? channel : null,
+      ],
+    );
     await this.allocate(tx, a, c.id, 'receipt', id, parts);
     await this.audit.record(tx, {
       module: 'accounting',
@@ -993,10 +1015,17 @@ export class SalesService implements OnModuleInit {
     return received;
   }
 
+  private async tracksSettlement(tx: Tx): Promise<boolean> {
+    return Boolean(
+      (await tx.query(`SELECT settlement_tracking FROM tenant_settings`)).rows[0]
+        ?.settlement_tracking,
+    );
+  }
+
   private async receiptIn(tx: Tx, id: string) {
     const r = (
       await tx.query(
-        `SELECT r.*, r.received_date::text AS d, c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, ba.id AS bank_id, ba.name AS bank_name, su.name AS sales_person_name, ru.name AS reversed_by_name FROM receipts r LEFT JOIN users su ON su.id = r.sales_person_id LEFT JOIN users ru ON ru.id = r.reversed_by JOIN contacts c ON c.id=r.contact_id AND c.tenant_id=r.tenant_id LEFT JOIN bank_accounts ba ON ba.tenant_id=r.tenant_id AND r.method <> 'cash' AND ((r.bank_account_id IS NOT NULL AND ba.id = r.bank_account_id) OR (r.bank_account_id IS NULL AND ba.is_default)) WHERE r.id=$1`,
+        `SELECT r.*, r.received_date::text AS d, c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, ba.id AS bank_id, ba.name AS bank_name, su.name AS sales_person_name, ru.name AS reversed_by_name, ps.number AS settlement_number, ps.settled_date::text AS settled_d FROM receipts r LEFT JOIN payment_settlements ps ON ps.id = r.settlement_id AND ps.tenant_id = r.tenant_id LEFT JOIN users su ON su.id = r.sales_person_id LEFT JOIN users ru ON ru.id = r.reversed_by JOIN contacts c ON c.id=r.contact_id AND c.tenant_id=r.tenant_id LEFT JOIN bank_accounts ba ON ba.tenant_id=r.tenant_id AND r.method <> 'cash' AND r.settlement_channel IS NULL AND ((r.bank_account_id IS NOT NULL AND ba.id = r.bank_account_id) OR (r.bank_account_id IS NULL AND ba.is_default)) WHERE r.id=$1`,
         [id],
       )
     ).rows[0];
@@ -1009,6 +1038,7 @@ export class SalesService implements OnModuleInit {
     ).rows;
     const applied = al.reduce((s, x) => s + BigInt(x.amount), 0n);
     const reversed = r.status === 'reversed';
+    const { refunded } = await creditUsed(tx, 'receipt', id);
     return {
       id: r.id,
       number: r.number,
@@ -1041,7 +1071,16 @@ export class SalesService implements OnModuleInit {
         invoice: x.number,
         amount: String(x.amount),
       })),
-      unallocated: reversed ? '0' : (BigInt(r.amount) - applied).toString(),
+      refunded: refunded.toString(),
+      unallocated: reversed ? '0' : (BigInt(r.amount) - applied - refunded).toString(),
+      /** card and online money: whether the bank has paid it out yet */
+      settlement: r.settlement_channel
+        ? {
+            channel: r.settlement_channel as SettlementChannel | 'virtual_account',
+            number: (r.settlement_number as string | null) ?? null,
+            date: (r.settled_d as string | null) ?? null,
+          }
+        : null,
       entryId: r.entry_id,
     };
   }
@@ -1049,22 +1088,49 @@ export class SalesService implements OnModuleInit {
     return this.db.forTenant(tenantId, (tx) => this.receiptIn(tx, id));
   }
   async reverseReceipt(a: Actor, id: string, reason: string) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
+    return this.db.forTenant(a.tenantId, (tx) => this.reverseReceiptIn(tx, a, id, reason));
+  }
+  async reverseReceiptIn(tx: Tx, a: MoneyActor, id: string, reason: string) {
+    {
       const pre = (await tx.query(`SELECT contact_id FROM receipts WHERE id=$1`, [id])).rows[0];
       if (!pre) throw fail('RECEIPT_NOT_FOUND', 404, 'Receipt not found');
       await this.lockContact(tx, pre.contact_id, 'any');
       const r = (await tx.query(`SELECT * FROM receipts WHERE id=$1 FOR UPDATE`, [id])).rows[0];
       if (r.status === 'reversed')
         throw fail('ALREADY_REVERSED', 409, 'This receipt has already been reversed');
-      const rev = await this.posting.reverse(tx, a.tenantId, r.entry_id, {
-        entryDate: this.today(),
-        memo: `Reversal of ${r.number}: ${reason}`,
-        postedBy: a.userId,
-      });
+      if (r.settlement_id)
+        throw fail(
+          'RECEIPT_SETTLED',
+          409,
+          'The bank has paid this receipt out. Reverse the payout first',
+        );
+      if ((await creditUsed(tx, 'receipt', id)).refunded > 0n)
+        throw fail(
+          'RECEIPT_REFUNDED',
+          409,
+          'Part of this receipt was refunded. Reverse the refund first',
+        );
+      const undo = (entryId: string) =>
+        this.posting.reverse(tx, a.tenantId, entryId, {
+          entryDate: this.today(),
+          memo: `Reversal of ${r.number}: ${reason}`,
+          postedBy: a.userId ?? undefined,
+        });
+      const rev = await undo(r.entry_id);
+      // credit from this receipt used later was moved by entries of its own
+      const moved = await tx.query(
+        `SELECT DISTINCT entry_id FROM allocations WHERE source_type='receipt' AND source_id=$1 AND entry_id IS NOT NULL ORDER BY entry_id`,
+        [id],
+      );
+      for (const m of moved.rows) await undo(m.entry_id);
+      // money from the virtual account goes back to waiting for its sender to be named
+      await tx.query(`UPDATE virtual_account_payments SET receipt_id=NULL WHERE receipt_id=$1`, [
+        id,
+      ]);
       await tx.query(`DELETE FROM allocations WHERE source_type='receipt' AND source_id=$1`, [id]);
       await tx.query(
         `UPDATE receipts
-            SET status='reversed', reversed_at=$2, reversed_by=$3, reversal_reason=$4, reversal_entry_id=$5
+            SET status='reversed', advance_held=0, reversed_at=$2, reversed_by=$3, reversal_reason=$4, reversal_entry_id=$5
           WHERE id=$1`,
         [id, this.clock.now().toISOString(), a.userId, reason, rev.id],
       );
@@ -1077,7 +1143,7 @@ export class SalesService implements OnModuleInit {
         summary: `Receipt ${r.number} reversed: ${reason}`,
       });
       return this.receiptIn(tx, id);
-    });
+    }
   }
   async listReceipts(
     tenantId: string,
@@ -1086,8 +1152,8 @@ export class SalesService implements OnModuleInit {
     return this.db.forTenant(tenantId, async (tx) => {
       const r = await tx.query(
         `SELECT COUNT(*) OVER()::int AS _total, r.id, r.number, r.status, r.received_date::text AS d, r.method, r.method_name, r.amount, r.contact_id, c.name AS contact_name, ba.name AS bank_name,
-                r.amount - COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='receipt' AND a.source_id=r.id),0) AS unallocated
-           FROM receipts r JOIN contacts c ON c.id=r.contact_id AND c.tenant_id=r.tenant_id LEFT JOIN bank_accounts ba ON ba.tenant_id=r.tenant_id AND r.method <> 'cash' AND ((r.bank_account_id IS NOT NULL AND ba.id = r.bank_account_id) OR (r.bank_account_id IS NULL AND ba.is_default)) WHERE ($1::uuid IS NULL OR r.contact_id=$1) AND ($4::text IS NULL OR r.number ILIKE $4 OR c.name ILIKE $4) ORDER BY r.received_date DESC, r.created_at DESC LIMIT $2 OFFSET $3`,
+                r.amount - COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='receipt' AND a.source_id=r.id),0) - ${refundedSql('receipt', 'r.id')} AS unallocated
+           FROM receipts r JOIN contacts c ON c.id=r.contact_id AND c.tenant_id=r.tenant_id LEFT JOIN bank_accounts ba ON ba.tenant_id=r.tenant_id AND r.method <> 'cash' AND r.settlement_channel IS NULL AND ((r.bank_account_id IS NOT NULL AND ba.id = r.bank_account_id) OR (r.bank_account_id IS NULL AND ba.is_default)) WHERE ($1::uuid IS NULL OR r.contact_id=$1) AND ($4::text IS NULL OR r.number ILIKE $4 OR c.name ILIKE $4) ORDER BY r.received_date DESC, r.created_at DESC LIMIT $2 OFFSET $3`,
         [q.contactId ?? null, Math.min(q.limit ?? 50, 200), q.offset ?? 0, likePattern(q.search)],
       );
       return {
@@ -1118,8 +1184,8 @@ export class SalesService implements OnModuleInit {
       const src = (
         await tx.query(
           sourceType === 'receipt'
-            ? `SELECT contact_id, amount, status FROM receipts WHERE id=$1`
-            : `SELECT contact_id, total AS amount, status FROM credit_notes WHERE id=$1 AND status='issued'`,
+            ? `SELECT contact_id, amount, status, number, branch_id, received_date::text AS d FROM receipts WHERE id=$1`
+            : `SELECT n.contact_id, n.total AS amount, n.status, n.number, i.branch_id, n.issue_date::text AS d FROM credit_notes n JOIN sales_invoices i ON i.id = n.invoice_id WHERE n.id=$1 AND n.status='issued'`,
           [sourceId],
         )
       ).rows[0];
@@ -1127,14 +1193,7 @@ export class SalesService implements OnModuleInit {
       if (sourceType === 'receipt' && src.status === 'reversed')
         throw fail('RECEIPT_REVERSED', 409, 'A reversed receipt cannot be applied to an invoice');
       await this.lockContact(tx, src.contact_id, 'any');
-      const used = BigInt(
-        (
-          await tx.query(
-            `SELECT COALESCE(SUM(amount),0) AS s FROM allocations WHERE source_type=$1 AND source_id=$2`,
-            [sourceType, sourceId],
-          )
-        ).rows[0].s,
-      );
+      const { used } = await creditUsed(tx, sourceType, sourceId);
       const parts = allocations.map((p) => ({ invoiceId: p.invoiceId, amount: BigInt(p.amount) }));
       if (new Set(parts.map((p) => p.invoiceId)).size !== parts.length)
         throw fail('DUPLICATE_ALLOCATION', 422, 'An invoice appears twice');
@@ -1145,7 +1204,16 @@ export class SalesService implements OnModuleInit {
           409,
           `Only ${BigInt(src.amount) - used} kobo is left to apply`,
         );
-      await this.allocate(tx, a, src.contact_id, sourceType, sourceId, parts);
+      const entryId = await releaseHeld(tx, this.posting, a, {
+        type: sourceType,
+        id: sourceId,
+        number: src.number,
+        contactId: src.contact_id,
+        branchId: src.branch_id ?? undefined,
+        want,
+        date: src.d > this.today() ? src.d : this.today(),
+      });
+      await this.allocate(tx, a, src.contact_id, sourceType, sourceId, parts, entryId);
       await this.audit.record(tx, {
         module: 'accounting',
         action: 'credit_applied',
@@ -1344,6 +1412,11 @@ export class SalesService implements OnModuleInit {
         cn.lines as Array<{ itemId?: string; returned?: boolean; quantityMilli: string }>,
         cn.d,
       );
+      // The credit first reduces what this invoice still owes. Whatever the invoice no longer needs is owed back to the customer.
+      const outstanding = BigInt(inv.total) - (await this.settledOf(tx, inv.id));
+      const apply = t.total < outstanding ? t.total : outstanding;
+      const held = t.total - apply;
+      if (held > 0n) await ensureMapped(tx, a.tenantId, ['CUSTOMER_REFUNDS']);
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: cn.d,
         sourceType: 'credit_note',
@@ -1358,15 +1431,14 @@ export class SalesService implements OnModuleInit {
           inv.branch_id ?? undefined,
           await this.revenueSplit(tx, inv.id),
           cost,
+          held,
         ),
       });
       await tx.query(
         `UPDATE credit_notes SET status='issued', number=$2, entry_id=$3, issued_by=$4, issued_at=$5 WHERE id=$1`,
         [id, number, entry.id, a.userId, this.clock.now().toISOString()],
       );
-      // The credit first reduces what this invoice still owes. Whatever the invoice no longer needs stays as customer credit.
-      const outstanding = BigInt(inv.total) - (await this.settledOf(tx, inv.id));
-      const apply = t.total < outstanding ? t.total : outstanding;
+      await setHeld(tx, 'credit_note', id, held);
       if (apply > 0n)
         await this.allocate(tx, a, c.id, 'credit_note', id, [{ invoiceId: inv.id, amount: apply }]);
       await this.audit.record(tx, {
@@ -1412,14 +1484,7 @@ export class SalesService implements OnModuleInit {
       )
     ).rows[0];
     if (!c) throw fail('CREDIT_NOTE_NOT_FOUND', 404, 'Credit note not found');
-    const used = BigInt(
-      (
-        await tx.query(
-          `SELECT COALESCE(SUM(amount),0) AS s FROM allocations WHERE source_type='credit_note' AND source_id=$1`,
-          [id],
-        )
-      ).rows[0].s,
-    );
+    const { applied, refunded, used } = await creditUsed(tx, 'credit_note', id);
     return {
       id: c.id,
       number: c.number,
@@ -1436,7 +1501,8 @@ export class SalesService implements OnModuleInit {
         ...(BigInt(c.vat_withheld_total) > 0n ? { vatWithheld: String(c.vat_withheld_total) } : {}),
         total: String(c.total),
       },
-      applied: used.toString(),
+      applied: applied.toString(),
+      refunded: refunded.toString(),
       unapplied: c.status === 'issued' ? (BigInt(c.total) - used).toString() : '0',
     };
   }
@@ -1512,6 +1578,8 @@ export class SalesService implements OnModuleInit {
               SELECT r.contact_id, r.amount, COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='receipt' AND a.source_id=r.id AND a.created_at::date <= $1::date),0) AS applied FROM receipts r WHERE r.status = 'posted' AND r.received_date <= $1::date
               UNION ALL
               SELECT n.contact_id, n.total, COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='credit_note' AND a.source_id=n.id AND a.created_at::date <= $1::date),0) FROM credit_notes n WHERE n.status='issued' AND n.issued_at::date <= $1::date
+              UNION ALL
+              SELECT f.contact_id, 0, f.amount FROM refunds f WHERE f.side='customer' AND f.status='posted' AND f.refund_date <= $1::date
            ) s JOIN contacts c ON c.id = s.contact_id GROUP BY s.contact_id, c.name HAVING SUM(s.amount - s.applied) <> 0`,
           [date],
         )

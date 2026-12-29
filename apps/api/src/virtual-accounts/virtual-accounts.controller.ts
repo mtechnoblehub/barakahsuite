@@ -5,11 +5,17 @@ import {
   HttpCode,
   Inject,
   NotFoundException,
+  Param,
+  ParseUUIDPipe,
   Post,
   Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { openVirtualAccountSchema, simulateVirtualPaymentSchema } from '@barakah/contracts';
+import {
+  assignVirtualPaymentSchema,
+  openVirtualAccountSchema,
+  simulateVirtualPaymentSchema,
+} from '@barakah/contracts';
 import { z } from 'zod';
 import { RequirePermission, TenantMember } from '../access/require.decorators.js';
 import { Public } from '../common/public.decorator.js';
@@ -48,6 +54,17 @@ export class VirtualAccountsController {
   ) {
     const a = actor();
     return this.va.open(a, body.bankKey);
+  }
+
+  @Post('payments/:id/assign')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:create')
+  assign(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body(new ZodValidationPipe(assignVirtualPaymentSchema))
+    body: z.infer<typeof assignVirtualPaymentSchema>,
+  ) {
+    return this.va.assign(actor(), id, body);
   }
 }
 

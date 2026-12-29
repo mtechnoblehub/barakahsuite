@@ -653,12 +653,12 @@ export class IslamicService {
                             WHEN a.type = 'asset' AND (a.subtype IN ('cash', 'bank')
                               OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id AND m.key IN ('CASH', 'BANK_DEFAULT'))) THEN 'cash'
                             WHEN a.type = 'asset' AND (a.subtype = 'receivable'
-                              OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id AND m.key = 'AR_CONTROL')) THEN 'receivable'
+                              OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id AND m.key IN ('AR_CONTROL', 'POS_SETTLEMENT', 'GATEWAY_SETTLEMENT', 'SUPPLIER_REFUNDS'))) THEN 'receivable'
                             WHEN a.type = 'asset' AND (a.subtype = 'inventory'
                               OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id AND m.key = 'INVENTORY')) THEN 'inventory'
                             WHEN a.type = 'liability' AND (a.subtype IN ('payable', 'reimbursements', 'tax', 'tax_payable', 'payroll_tax', 'payroll')
                               OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id
-                                          AND m.key IN ('AP_CONTROL', 'EMP_PAYABLE', 'VAT_OUTPUT', 'PAYE_PAYABLE', 'PENSION_PAYABLE', 'NHF_PAYABLE', 'SALARIES_PAYABLE'))) THEN 'liability'
+                                          AND m.key IN ('AP_CONTROL', 'CUSTOMER_ADVANCES', 'CUSTOMER_REFUNDS', 'GOODS_RECEIVED', 'UNIDENTIFIED_RECEIPTS', 'WHT_PAYABLE', 'INCOME_TAX_PAYABLE', 'EMP_PAYABLE', 'VAT_OUTPUT', 'PAYE_PAYABLE', 'PENSION_PAYABLE', 'NHF_PAYABLE', 'SALARIES_PAYABLE'))) THEN 'liability'
                           END AS bucket,
                           jl.debit - jl.credit AS net
                      FROM journal_lines jl

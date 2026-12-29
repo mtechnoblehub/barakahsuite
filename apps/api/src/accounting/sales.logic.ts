@@ -100,6 +100,8 @@ export function creditNoteLines(
 
   revenue?: Array<{ accountCode?: string; net: bigint }>,
   cost: bigint = 0n,
+  /** the part the invoice no longer needs: owed back to the customer */
+  held: bigint = 0n,
 ): PostingLine[] {
   const one = (code: string | undefined, amount: bigint): PostingLine =>
     code
@@ -121,7 +123,10 @@ export function creditNoteLines(
   return [
     ...debits,
     ...(t.vat > 0n ? [{ accountKey: 'VAT_OUTPUT', debit: t.vat, branchId }] : []),
-    { accountKey: 'AR_CONTROL', credit: t.total, contactId, branchId },
+    ...(t.total > held
+      ? [{ accountKey: 'AR_CONTROL', credit: t.total - held, contactId, branchId }]
+      : []),
+    ...(held > 0n ? [{ accountKey: 'CUSTOMER_REFUNDS', credit: held, contactId, branchId }] : []),
     ...(wht > 0n ? [{ accountKey: 'WHT_RECEIVABLE', credit: wht, branchId }] : []),
     ...(vatWithheld > 0n ? [{ accountKey: 'VAT_WITHHELD', credit: vatWithheld, branchId }] : []),
     ...(cost > 0n
@@ -135,7 +140,7 @@ export function creditNoteLines(
 export const METHODS = ['cash', 'bank_transfer', 'cheque', 'card', 'pos', 'mobile_money'] as const;
 export type Method = (typeof METHODS)[number];
 
-const holding = (
+export const holding = (
   method: Method,
   bankCode?: string,
 ): Pick<PostingLine, 'accountKey' | 'accountCode'> =>
@@ -151,10 +156,22 @@ export const receiptLines = (
   contactId: string,
   branchId?: string,
   bankCode?: string,
-): PostingLine[] => [
-  { ...holding(method, bankCode), debit: amount, branchId },
-  { accountKey: 'AR_CONTROL', credit: amount, contactId, branchId },
-];
+  /** `held`: the part paid ahead of any invoice. `into`: where the money sits when not in cash or the bank. */
+  opts: { held?: bigint; into?: string } = {},
+): PostingLine[] => {
+  const held = opts.held ?? 0n;
+  return [
+    {
+      ...(opts.into ? { accountKey: opts.into } : holding(method, bankCode)),
+      debit: amount,
+      branchId,
+    },
+    ...(amount > held
+      ? [{ accountKey: 'AR_CONTROL', credit: amount - held, contactId, branchId }]
+      : []),
+    ...(held > 0n ? [{ accountKey: 'CUSTOMER_ADVANCES', credit: held, contactId, branchId }] : []),
+  ];
+};
 
 export function autoAllocate(
   amount: bigint,
@@ -186,10 +203,18 @@ export function billPostingLines(
   total: bigint,
   contactId: string,
   branchId?: string,
+  /** goods already taken in from a goods receipt: what they were received at, and what the bill charges for them */
+  received: { value: bigint; billed: bigint } = { value: 0n, billed: 0n },
 ): PostingLine[] {
   const byCode = new Map<string, bigint>();
   for (const p of parts) byCode.set(p.code, (byCode.get(p.code) ?? 0n) + p.net);
+  const variance = received.billed - received.value;
   return [
+    ...(received.value > 0n
+      ? [{ accountKey: 'GOODS_RECEIVED', debit: received.value, contactId, branchId }]
+      : []),
+    ...(variance > 0n ? [{ accountKey: 'PURCHASE_VARIANCE', debit: variance, branchId }] : []),
+    ...(variance < 0n ? [{ accountKey: 'PURCHASE_VARIANCE', credit: -variance, branchId }] : []),
     ...[...byCode.entries()]
       .filter(([, n]) => n > 0n)
       .map(([code, net]): PostingLine => ({ accountCode: code, debit: net, branchId })),
@@ -204,11 +229,16 @@ export function supplierCreditPostingLines(
   total: bigint,
   contactId: string,
   branchId?: string,
+  /** the part the bill no longer needs: owed back by the supplier */
+  held: bigint = 0n,
 ): PostingLine[] {
   const byCode = new Map<string, bigint>();
   for (const p of parts) byCode.set(p.code, (byCode.get(p.code) ?? 0n) + p.net);
   return [
-    { accountKey: 'AP_CONTROL', debit: total, contactId, branchId },
+    ...(total > held
+      ? [{ accountKey: 'AP_CONTROL', debit: total - held, contactId, branchId }]
+      : []),
+    ...(held > 0n ? [{ accountKey: 'SUPPLIER_REFUNDS', debit: held, contactId, branchId }] : []),
     ...[...byCode.entries()]
       .filter(([, n]) => n > 0n)
       .map(([code, net]): PostingLine => ({ accountCode: code, credit: net, branchId })),
@@ -222,10 +252,20 @@ export const supplierPaymentLines = (
   contactId: string,
   branchId?: string,
   bankCode?: string,
-): PostingLine[] => [
-  { accountKey: 'AP_CONTROL', debit: amount, contactId, branchId },
-  { ...holding(method, bankCode), credit: amount, branchId },
-];
+  /** `held`: the part paid ahead of any bill. `wht`: the part kept back for the tax authority. */
+  opts: { held?: bigint; wht?: bigint } = {},
+): PostingLine[] => {
+  const held = opts.held ?? 0n;
+  const wht = opts.wht ?? 0n;
+  return [
+    ...(amount > held
+      ? [{ accountKey: 'AP_CONTROL', debit: amount - held, contactId, branchId }]
+      : []),
+    ...(held > 0n ? [{ accountKey: 'SUPPLIER_ADVANCES', debit: held, contactId, branchId }] : []),
+    { ...holding(method, bankCode), credit: amount - wht, branchId },
+    ...(wht > 0n ? [{ accountKey: 'WHT_PAYABLE', credit: wht, branchId }] : []),
+  ];
+};
 
 export const requisitionLines = (
   amount: bigint,
@@ -233,7 +273,9 @@ export const requisitionLines = (
   method: Method,
   branchId?: string,
   bankCode?: string,
+  wht: bigint = 0n,
 ): PostingLine[] => [
   { accountCode: code, debit: amount, branchId },
-  { ...holding(method, bankCode), credit: amount, branchId },
+  { ...holding(method, bankCode), credit: amount - wht, branchId },
+  ...(wht > 0n ? [{ accountKey: 'WHT_PAYABLE', credit: wht, branchId }] : []),
 ];

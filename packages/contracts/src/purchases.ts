@@ -41,6 +41,9 @@ export const supplierPaymentSchema = z
 
     allocations: payableAllocationsSchema.optional(),
 
+    /** the part of `amount` kept back for the tax authority instead of being paid to the supplier */
+    whtAmount: kobo.optional(),
+
     expenseAccountId: z.string().uuid().optional(),
   })
   .strict()

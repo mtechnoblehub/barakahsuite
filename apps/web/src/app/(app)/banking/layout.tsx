@@ -20,6 +20,11 @@ const TABS = [
     label: 'Virtual account',
     permission: 'accounting:bank_reconciliation:read',
   },
+  {
+    href: '/banking/settlements',
+    label: 'Card and online payouts',
+    permission: 'accounting:payment:read',
+  },
   { href: '/banking/wallet', label: 'Wallet', permission: 'accounting:bank_reconciliation:read' },
   { href: '/banking/pos', label: 'POS', permission: 'accounting:quick_sale:read' },
 ];

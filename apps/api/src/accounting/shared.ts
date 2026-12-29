@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import type { AccountMappingKey } from '@barakah/contracts';
 import { DomainError } from '../common/domain-error.js';
 import { currentContext } from '../common/request-context.js';
 import type { Tx } from '../db/db.service.js';
+import { isControl } from '../platform/provisioning/chart-setup.js';
+import { DEFAULT_CHART, DEFAULT_MAPPINGS } from '../platform/provisioning/default-chart.js';
 
 export const fail = (code: string, status: number, msg: string) =>
   new DomainError(code, status, msg);
@@ -258,4 +261,89 @@ export async function nextBankCode(tx: Tx): Promise<{ code: string; parent: stri
     (await tx.query(`SELECT id FROM accounts WHERE code=$1`, [framework ? '1100' : '1000'])).rows[0]
       ?.id ?? null;
   return { code, parent };
+}
+
+/** Posting accounts that came after the classic chart, and the number a classic business's own is given from. */
+export const LATER_MAPPINGS = {
+  POS_SETTLEMENT: 1210,
+  GATEWAY_SETTLEMENT: 1211,
+  SUPPLIER_ADVANCES: 1212,
+  SUPPLIER_REFUNDS: 1213,
+  VIRTUAL_ACCOUNT: 1214,
+  CUSTOMER_ADVANCES: 2160,
+  CUSTOMER_REFUNDS: 2161,
+  GOODS_RECEIVED: 2162,
+  UNIDENTIFIED_RECEIPTS: 2163,
+  WHT_PAYABLE: 2310,
+  INCOME_TAX_PAYABLE: 2311,
+  PURCHASE_VARIANCE: 6550,
+  PROCESSING_FEES: 6610,
+} satisfies Partial<Record<AccountMappingKey, number>>;
+export type LaterMapping = keyof typeof LATER_MAPPINGS;
+
+/**
+ * Makes sure these postings have an account, for a business set up before they existed: the framework's own account
+ * where the business has it, otherwise a new one under the classic numbering.
+ */
+export async function ensureMapped(tx: Tx, tenantId: string, keys: LaterMapping[]): Promise<void> {
+  const missing = async () => {
+    const have = new Set(
+      (
+        await tx.query(`SELECT key FROM account_mappings WHERE key = ANY($1::text[])`, [keys])
+      ).rows.map((r) => r.key as string),
+    );
+    return [...new Set(keys)].filter((k) => !have.has(k));
+  };
+  if (!(await missing()).length) return;
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`later-mappings:${tenantId}`]);
+  const framework = Boolean(
+    (await tx.query(`SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1'`)).rowCount,
+  );
+  for (const key of await missing()) {
+    const def = DEFAULT_CHART.find((a) => a.code === DEFAULT_MAPPINGS[key])!;
+    let id = framework
+      ? ((await tx.query(`SELECT id FROM accounts WHERE code=$1 AND type=$2`, [def.code, def.type]))
+          .rows[0]?.id as string | undefined)
+      : undefined;
+    if (!id) {
+      const start = LATER_MAPPINGS[key];
+      const used = new Set(
+        (
+          await tx.query(`SELECT code FROM accounts WHERE code BETWEEN $1 AND $2`, [
+            String(start),
+            String(start + 80),
+          ])
+        ).rows.map((r) => r.code as string),
+      );
+      let code = start;
+      while (used.has(String(code))) code++;
+      const parent = { asset: '1000', liability: '2000', expense: '6000' }[def.type as 'asset'];
+      id = randomUUID();
+      await tx.query(
+        `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, is_system)
+         VALUES ($1,$2,$3,$4,$5,$6,(SELECT id FROM accounts WHERE code=$7 AND type=$5 AND subtype='header'),true)`,
+        [id, tenantId, String(code), def.name, def.type, def.subtype, parent],
+      );
+    }
+    await tx.query(
+      `UPDATE accounts SET is_active = true, is_system = true, is_control = is_control OR $2 WHERE id = $1`,
+      [id, isControl(key)],
+    );
+    await tx.query(
+      `INSERT INTO account_mappings (tenant_id, key, account_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
+      [tenantId, key, id],
+    );
+  }
+}
+
+/** Ledger code of the account a posting name stands for. */
+export async function mappedCode(tx: Tx, key: AccountMappingKey): Promise<string> {
+  const r = (
+    await tx.query(
+      `SELECT a.code FROM account_mappings m JOIN accounts a ON a.id = m.account_id WHERE m.key=$1`,
+      [key],
+    )
+  ).rows[0];
+  if (!r) throw fail('ACCOUNT_NOT_MAPPED', 422, `No account is mapped for ${key}`);
+  return r.code as string;
 }

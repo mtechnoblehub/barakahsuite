@@ -727,7 +727,9 @@ describe('payables ageing', () => {
     ).body;
     const alpha = rep.rows.find((r: any) => r.name === 'Alpha Supplies');
     expect(alpha).toMatchObject({ current: '107500', d1_30: '215000', total: '322500' });
-    expect(rep.totals.net).toBe(String(-(await ledger(c)).AP_CONTROL!));
+    const l = await ledger(c);
+    // what we owe, less what suppliers were paid in advance
+    expect(rep.totals.net).toBe(String(-(l.AP_CONTROL! + (l.SUPPLIER_ADVANCES ?? 0n))));
     expect(BigInt(rep.totals.unappliedCredit)).toBeGreaterThan(0n);
   });
 });

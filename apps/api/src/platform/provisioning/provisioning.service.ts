@@ -137,7 +137,7 @@ export class ProvisioningService {
       );
     }
     await tx.query(
-      `INSERT INTO tenant_settings (tenant_id, chart_version) VALUES ($1, 'framework_v1')`,
+      `INSERT INTO tenant_settings (tenant_id, chart_version, settlement_tracking) VALUES ($1, 'framework_v1', true)`,
       [t],
     );
 

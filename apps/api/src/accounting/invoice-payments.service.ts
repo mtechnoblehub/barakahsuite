@@ -372,6 +372,7 @@ export class InvoicePaymentsService implements OnModuleInit {
           allocations: apply > 0n ? [{ invoiceId: at.invoice_id, amount: apply.toString() }] : [],
         },
         `online-${reference}`,
+        { channel: 'gateway' },
       );
       await tx.query(
         `UPDATE invoice_payment_attempts SET status='paid', provider_ref=$2, receipt_id=$3, settled_at=$4 WHERE id=$1`,

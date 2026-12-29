@@ -15,6 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { use } from 'react';
+import { CreditRefund } from '@/components/credit-refund';
 import { DeleteDraft } from '@/components/confirm';
 import { api } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
@@ -171,6 +172,14 @@ export default function SupplierCreditNotePage({ params }: { params: Promise<{ i
               </div>
             </dl>
           </Card>
+          {!draft && (
+            <CreditRefund
+              sourceType="supplier_credit_note"
+              sourceId={c.id}
+              left={c.unapplied}
+              party={c.contact.name}
+            />
+          )}
           {draft && can('accounting:bill:edit') && (
             <DeleteDraft
               noun="supplier credit note"

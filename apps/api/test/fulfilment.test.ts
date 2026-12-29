@@ -227,12 +227,14 @@ describe('quick sale', () => {
     expect(l.AR_CONTROL).toBe(0n);
   });
 
-  it('every sale after the first reuses the one walk-in customer; pos and transfer go to the bank', async () => {
+  it('every sale after the first reuses the one walk-in customer; pos waits to be paid out and transfer goes to the bank', async () => {
     const c = await company();
     await sale(c, {}).expect(201);
     await sale(c, { method: 'pos' }).expect(201);
+    await sale(c, { method: 'bank_transfer' }).expect(201);
     expect(await rows(c, `SELECT 1 FROM contacts WHERE is_walk_in`)).toHaveLength(1);
-    expect((await ledger(c)).BANK_DEFAULT).toBe(107_500n);
+    const l = await ledger(c);
+    expect([l.POS_SETTLEMENT, l.BANK_DEFAULT]).toEqual([107_500n, 107_500n]);
   });
 
   it('a named customer can buy on the spot past their credit limit, because they owe nothing afterwards', async () => {

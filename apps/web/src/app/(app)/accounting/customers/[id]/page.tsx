@@ -30,12 +30,14 @@ const TONE: Record<string, 'info' | 'success' | 'warning' | 'neutral'> = {
   receipt: 'success',
   credit_note: 'warning',
   quick_sale: 'neutral',
+  customer_refund: 'neutral',
 };
 const TYPE: Record<string, string> = {
   sales_invoice: 'Invoice',
   receipt: 'Payment',
   credit_note: 'Credit note',
   quick_sale: 'Quick sale',
+  customer_refund: 'Refund',
 };
 
 export default function CustomerPage({ params }: { params: Promise<{ id: string }> }) {

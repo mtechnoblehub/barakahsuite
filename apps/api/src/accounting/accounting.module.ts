@@ -34,6 +34,10 @@ import { ImportsController } from './imports.controller.js';
 import { ImportsService } from './imports.service.js';
 import { JournalsService } from './journals.service.js';
 import { SalesService } from './sales.service.js';
+import { MoneyController } from './money.controller.js';
+import { RefundsService } from './refunds.service.js';
+import { SettlementsService } from './settlements.service.js';
+import { TaxPaymentsService } from './tax-payments.service.js';
 
 import { PaymentMethodsController } from './payment-methods.controller.js';
 import { PaymentMethodsService } from './payment-methods.service.js';
@@ -57,6 +61,7 @@ import { CurrenciesService } from './currencies.service.js';
     InvoicePaymentsController,
     PublicInvoicePaymentsController,
     AccountingExtrasController,
+    MoneyController,
   ],
   providers: [
     PaymentMethodsService,
@@ -78,6 +83,9 @@ import { CurrenciesService } from './currencies.service.js';
     JournalsService,
     ImportsService,
     AccountingExtrasService,
+    RefundsService,
+    SettlementsService,
+    TaxPaymentsService,
   ],
   exports: [
     PaymentMethodsService,
@@ -87,6 +95,7 @@ import { CurrenciesService } from './currencies.service.js';
     PurchasesService,
     RequisitionsService,
     BankingService,
+    StockService,
   ],
 })
 export class AccountingModule {}

@@ -288,6 +288,15 @@ const COMMANDS: CommandItem[] = [
     permission: 'accounting:bank_reconciliation:read',
   },
   {
+    id: 'banking-settlements',
+    label: 'Card and online payouts',
+    group: 'Banking',
+    href: '/banking/settlements',
+    icon: 'landmark',
+    module: 'accounting',
+    permission: 'accounting:payment:read',
+  },
+  {
     id: 'banking-wallet',
     label: 'Wallet',
     group: 'Banking',

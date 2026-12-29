@@ -5,6 +5,7 @@ import {
   Button,
   buttonClass,
   Card,
+  formatNaira,
   Money,
   PageHead,
   Skeleton,
@@ -17,6 +18,7 @@ import { use } from 'react';
 import { InlineApproveButton } from '@/components/approval-actions';
 import { ApprovalTrail } from '@/components/approval-trail';
 import { Attachments } from '@/components/attachments';
+import { CreditRefund } from '@/components/credit-refund';
 import { ApprovalBanner } from '@/components/approval-banner';
 import { api } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
@@ -84,6 +86,17 @@ export default function PaymentPage({ params }: { params: Promise<{ id: string }
             <Money kobo={p.amount} />
           </strong>
         </div>
+        {p.wht && p.wht !== '0' && (
+          <div>
+            <span className="muted small">Withholding tax kept back</span>
+            <strong>
+              <Money kobo={p.wht} />
+            </strong>
+            <span className="muted small">
+              Supplier receives {formatNaira((BigInt(p.amount) - BigInt(p.wht)).toString())}
+            </span>
+          </div>
+        )}
         <div>
           <span className="muted small">Supplier</span>
           <strong>
@@ -139,6 +152,14 @@ export default function PaymentPage({ params }: { params: Promise<{ id: string }
             </ul>
           )}
         </Card>
+      )}
+      {posted && !p.expenseAccount && (
+        <CreditRefund
+          sourceType="payment"
+          sourceId={p.id}
+          left={p.unallocated}
+          party={p.contact.name}
+        />
       )}
       <Attachments type="supplier_payment" id={p.id} canAdd={can('accounting:payment:create')} />
       <ApprovalTrail workflowId={p.workflowId} />
