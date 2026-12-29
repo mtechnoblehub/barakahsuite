@@ -926,6 +926,14 @@ describe('the chart of accounts', () => {
     expect(r.body.accounts.length).toBeGreaterThan(1);
     expect(r.body.accounts.every((a: { type: string }) => a.type === 'expense')).toBe(true);
     expect(r.body.accounts.map((a: { id: string }) => a.id)).toEqual(expect.arrayContaining(c.exp));
+    // a heading groups accounts and cannot be posted to, so it is not offered
+    expect(r.body.accounts.map((a: { subtype: string }) => a.subtype)).not.toContain('header');
+    const ledger = await http
+      .get('/accounting/reports/ledger-accounts')
+      .set(bearer(c.token))
+      .expect(200);
+    expect(ledger.body.accounts.map((a: { code: string }) => a.code)).not.toContain('5000');
+    expect(ledger.body.accounts.map((a: { code: string }) => a.code)).toContain('5101');
     await http.get('/accounting/accounts?type=nonsense').set(bearer(c.token)).expect(422);
     // another business sees none of these
     const other = await company();

@@ -856,7 +856,9 @@ export class ReportsService {
   async ledgerAccounts(tenantId: string) {
     return this.db.forTenant(tenantId, async (tx) => ({
       accounts: (
-        await tx.query(`SELECT id, code, name, type FROM accounts ORDER BY code`)
+        await tx.query(
+          `SELECT id, code, name, type FROM accounts WHERE subtype IS DISTINCT FROM 'header' ORDER BY code`,
+        )
       ).rows.map((x) => ({
         id: x.id as string,
         code: x.code as string,

@@ -320,8 +320,8 @@ describe('manual journals need approval, and can be reversed', () => {
     ).toBe(422);
     expect((await draft(c, { date: '2999-01-01' })).status).toBe(422);
     const header = (
-      await http.get('/accounting/accounts?active=true').set(auth(c))
-    ).body.accounts.find((a: any) => a.subtype === 'header');
+      await http.get('/accounting/chart').set(auth(c)).expect(200)
+    ).body.accounts.find((a: any) => a.isGroup);
     expect(
       (
         await draft(c, {

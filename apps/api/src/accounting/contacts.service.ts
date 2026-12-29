@@ -21,6 +21,7 @@ export function phoneDigits(p: string | undefined | null): string | null {
   return d.length >= 7 ? d : null;
 }
 
+/** The accounts that can be posted to. Headings only group others, so they are never offered. */
 export async function listAccounts(
   db: DbService,
   tenantId: string,
@@ -29,7 +30,8 @@ export async function listAccounts(
   return db.forTenant(tenantId, async (tx) => {
     const r = await tx.query(
       `SELECT id, code, name, type, subtype, is_control, is_active FROM accounts
-        WHERE ($1::text IS NULL OR type = $1) AND ($2::boolean IS NULL OR is_active = $2) ORDER BY code`,
+        WHERE ($1::text IS NULL OR type = $1) AND ($2::boolean IS NULL OR is_active = $2)
+          AND subtype IS DISTINCT FROM 'header' ORDER BY code`,
       [q.type ?? null, q.active ?? null],
     );
     return {

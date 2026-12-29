@@ -30,7 +30,7 @@ export class BudgetingService {
         ),
         tx.query(`SELECT id, name FROM departments WHERE is_active = true ORDER BY name ASC`),
         tx.query(
-          `SELECT id, code, name, type FROM accounts WHERE is_active = true ORDER BY code ASC`,
+          `SELECT id, code, name, type FROM accounts WHERE is_active = true AND subtype IS DISTINCT FROM 'header' ORDER BY code ASC`,
         ),
       ]);
 

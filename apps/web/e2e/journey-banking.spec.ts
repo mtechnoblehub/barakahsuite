@@ -89,7 +89,7 @@ test.describe('banking', () => {
     await page.getByLabel('From').selectOption({ index: 1 });
     const savings = await page
       .getByLabel('To', { exact: true })
-      .locator('option', { hasText: 'Savings' })
+      .locator('option', { hasText: 'Bank - Savings' })
       .getAttribute('value');
     await page.getByLabel('To', { exact: true }).selectOption(savings!);
     await page.getByLabel('Amount (₦)').fill('10000');
