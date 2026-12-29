@@ -19,8 +19,10 @@ export interface InvoiceLine {
   unitPrice: string;
   discountBp: number;
   taxRateBp: number;
+  whtRateBp?: number;
   net: string;
   vat: string;
+  wht?: string;
   total: string;
 }
 export interface Invoice {
@@ -49,7 +51,14 @@ export interface Invoice {
   issueDate: string;
   dueDate: string;
   currency: string;
-  totals: { gross: string; discount: string; net: string; vat: string; total: string };
+  totals: {
+    gross: string;
+    discount: string;
+    net: string;
+    vat: string;
+    wht?: string;
+    total: string;
+  };
   settled: string;
   outstanding: string;
   notes: string | null;
@@ -397,8 +406,10 @@ export interface BillLine {
   unitPrice: string;
   discountBp: number;
   taxRateBp: number;
+  whtRateBp?: number;
   net: string;
   vat: string;
+  wht?: string;
   total: string;
 }
 export interface Bill {
@@ -413,7 +424,14 @@ export interface Bill {
   contact: { id: string; name: string };
   billDate: string;
   dueDate: string;
-  totals: { gross: string; discount: string; net: string; vat: string; total: string };
+  totals: {
+    gross: string;
+    discount: string;
+    net: string;
+    vat: string;
+    wht?: string;
+    total: string;
+  };
   settled: string;
   outstanding: string;
   notes: string | null;

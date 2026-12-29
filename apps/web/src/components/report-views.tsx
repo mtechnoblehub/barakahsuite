@@ -312,12 +312,91 @@ export function VatSummary({ d }: { d: Json }) {
         and {d.documents.bills} bill{d.documents.bills === 1 ? '' : 's'} with purchases of{' '}
         {formatNaira(d.documents.purchasesNet)}, both excluding VAT.
       </p>
+      {d.whtSummary && (
+        <>
+          <h3 style={{ marginBlockStart: 24 }}>Withholding tax (WHT)</h3>
+          <div className="kpis" style={{ marginBlockEnd: 12 }}>
+            <div className="card stat">
+              <div className="top">
+                <span className="label">WHT withheld on sales</span>
+              </div>
+              <div className="value money">
+                <Money kobo={d.whtSummary.salesWhtTotal} />
+              </div>
+              <span className="muted small">
+                Tax credit to claim from customers&apos; remittances
+              </span>
+            </div>
+            <div className="card stat">
+              <div className="top">
+                <span className="label">Taxable sales base</span>
+              </div>
+              <div className="value money">
+                <Money kobo={d.whtSummary.salesTaxableBase} />
+              </div>
+              <span className="muted small">
+                {d.whtSummary.salesInvoiceCount}{' '}
+                {d.whtSummary.salesInvoiceCount === 1 ? 'invoice' : 'invoices'} with WHT
+              </span>
+            </div>
+          </div>
+          {(d.whtSummary.byRate ?? []).length > 0 ? (
+            <div
+              className="table-wrap"
+              tabIndex={0}
+              role="region"
+              aria-label="Withholding tax breakdown"
+            >
+              <table className="table">
+                <caption className="visually-hidden">Withholding tax by rate</caption>
+                <thead>
+                  <tr>
+                    <th>WHT category / rate</th>
+                    <th className="num-col">Invoices</th>
+                    <th className="num-col">Taxable base</th>
+                    <th className="num-col">WHT amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(
+                    d.whtSummary.byRate as Array<{
+                      rateBp: number;
+                      label: string;
+                      invoices: number;
+                      base: string;
+                      amount: string;
+                    }>
+                  ).map((r) => (
+                    <tr key={r.rateBp}>
+                      <td>{r.label}</td>
+                      <td className="num-col">{r.invoices}</td>
+                      <td className="num-col">
+                        <Money kobo={r.base} />
+                      </td>
+                      <td className="num-col">
+                        <strong>
+                          <Money kobo={r.amount} />
+                        </strong>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="muted small">
+              No withholding tax was applied on sales invoices in this period. Select a WHT rate on
+              any invoice line to track it automatically (manage rates under Accounting &rarr; Tax
+              rates).
+            </p>
+          )}
+        </>
+      )}
       <h3 style={{ marginBlockStart: 24 }}>Other taxes</h3>
       {(d.otherTaxes ?? []).length === 0 ? (
         <p className="muted small">
-          No PAYE, pension, NHF or withholding tax was recorded in this period.
-          {d.whtAccounts === 0 &&
-            ' Withholding tax shows here once it has its own ledger account. In Accounting, Chart of accounts, add an account with "WHT" or "Withholding" in its name: a liability such as "WHT payable" for tax you deduct from suppliers, or an asset such as "WHT receivable" for tax your customers deduct from you. Then record the WHT against that account, and this summary shows what was deducted, paid and is still owed.'}
+          No PAYE, pension, NHF or manual withholding tax ledger entries were recorded in this
+          period.
         </p>
       ) : (
         <div className="table-wrap" tabIndex={0} role="region" aria-label="Other taxes">

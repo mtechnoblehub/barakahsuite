@@ -9,6 +9,7 @@ export interface FormLine {
   unitPrice: string; // naira text, as typed
   discountPercent: string;
   vatPercent: string;
+  whtPercent?: string;
 
   itemId?: string;
 }
@@ -19,6 +20,7 @@ export const blankLine = (): FormLine => ({
   unitPrice: '',
   discountPercent: '0',
   vatPercent: '7.5',
+  whtPercent: '0',
 });
 
 export function percentToBp(text: string): number | null {
@@ -41,6 +43,7 @@ export interface LineCheck {
     unitPrice: string;
     discountBp: number;
     taxRateBp: number;
+    whtRateBp?: number;
     itemId?: string;
   };
 }
@@ -58,11 +61,14 @@ export function checkLine(l: FormLine): LineCheck {
     return { ok: false, problem: 'Discount must be a percentage from 0 to 100.' };
   const taxRateBp = percentToBp(l.vatPercent);
   if (taxRateBp === null) return { ok: false, problem: 'VAT must be a percentage from 0 to 100.' };
+  const whtRateBp = percentToBp((l.whtPercent ?? '0').trim() || '0');
+  if (whtRateBp === null) return { ok: false, problem: 'WHT must be a percentage from 0 to 100.' };
   const amounts = lineAmounts({
     quantityMilli: toMilli(l.quantity.trim()),
     unitPrice: price,
     discountBp,
     taxRateBp,
+    whtRateBp,
   });
   return {
     ok: true,
@@ -73,6 +79,7 @@ export function checkLine(l: FormLine): LineCheck {
       unitPrice: price.toString(),
       discountBp,
       taxRateBp,
+      ...(whtRateBp > 0 ? { whtRateBp } : {}),
       ...(l.itemId ? { itemId: l.itemId } : {}),
     },
   };

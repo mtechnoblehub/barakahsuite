@@ -88,6 +88,7 @@ export const lineSchema = z
     unitPrice: kobo,
     discountBp: z.number().int().min(0).max(10_000).optional(),
     taxRateBp: z.number().int().min(0).max(10_000).optional(),
+    whtRateBp: z.number().int().min(0).max(10_000).optional(),
 
     itemId: z.string().uuid().optional(),
 

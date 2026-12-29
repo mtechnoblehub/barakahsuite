@@ -239,6 +239,9 @@ export class DocumentsService {
           { label: 'Subtotal', value: BigInt(inv.totals.gross) },
           ...(discount > 0n ? [{ label: 'Discount', value: -discount }] : []),
           { label: 'VAT', value: BigInt(inv.totals.vat) },
+          ...(BigInt(inv.totals.wht ?? '0') > 0n
+            ? [{ label: 'Less: Withholding tax (WHT)', value: -BigInt(inv.totals.wht) }]
+            : []),
           { label: 'Total', value: BigInt(inv.totals.total), strong: true },
           ...(settled > 0n ? [{ label: 'Paid or credited', value: -settled }] : []),
           ...(inv.status !== 'draft' && inv.status !== 'cancelled'

@@ -75,8 +75,10 @@ export function invoiceLines(
             : { accountKey: 'SALES_REVENUE', credit: r.net, branchId },
         )
     : [{ accountKey: 'SALES_REVENUE', credit: t.net, branchId }];
+  const wht = t.wht ?? 0n;
   return [
     { accountKey: 'AR_CONTROL', debit: t.total, contactId, branchId },
+    ...(wht > 0n ? [{ accountKey: 'WHT_RECEIVABLE', debit: wht, branchId }] : []),
     ...earned,
     ...(t.vat > 0n ? [{ accountKey: 'VAT_OUTPUT', credit: t.vat, branchId }] : []),
     ...(cost > 0n

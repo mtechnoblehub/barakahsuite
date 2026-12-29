@@ -20,7 +20,7 @@ import { DbService, type Tx } from '../db/db.service.js';
 import { WorkflowService } from '../workflow/workflow.service.js';
 import { receivableBalance } from './contacts.service.js';
 import { StockService } from './stock.service.js';
-import { bankCodeFor, lagosDate, likePattern } from './shared.js';
+import { bankCodeFor, ensureWhtReceivable, lagosDate, likePattern } from './shared.js';
 import {
   ageingBucket,
   autoAllocate,
@@ -61,6 +61,7 @@ function buildLines(lines: LineIn[]) {
       unitPrice: BigInt(l.unitPrice),
       discountBp: l.discountBp ?? 0,
       taxRateBp: l.taxRateBp ?? DEFAULT_VAT_BP,
+      whtRateBp: l.whtRateBp ?? 0,
     };
     let a: LineAmounts;
     try {
@@ -274,8 +275,8 @@ export class SalesService implements OnModuleInit {
     await this.checkSaleDetails(tx, i.contactId, i);
     const id = randomUUID();
     await tx.query(
-      `INSERT INTO sales_invoices (id, tenant_id, contact_id, branch_id, project_id, issue_date, due_date, gross_total, discount_total, net_total, vat_total, total, notes, created_by, sales_person_id, location_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      `INSERT INTO sales_invoices (id, tenant_id, contact_id, branch_id, project_id, issue_date, due_date, gross_total, discount_total, net_total, vat_total, wht_total, total, notes, created_by, sales_person_id, location_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
       [
         id,
         a.tenantId,
@@ -288,6 +289,7 @@ export class SalesService implements OnModuleInit {
         t.discount.toString(),
         t.net.toString(),
         t.vat.toString(),
+        (t.wht ?? 0n).toString(),
         t.total.toString(),
         i.notes ?? null,
         a.userId,
@@ -360,10 +362,10 @@ export class SalesService implements OnModuleInit {
   ) {
     for (const l of lines) {
       await tx.query(
-        `INSERT INTO sales_invoice_lines (id, tenant_id, invoice_id, line_no, description, quantity_milli, unit_price, discount_bp, tax_rate_bp, gross, discount, net, vat, total, item_id, unit_cost, revenue_account_id)
-         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14, it.id, it.cost_price, $16::uuid
+        `INSERT INTO sales_invoice_lines (id, tenant_id, invoice_id, line_no, description, quantity_milli, unit_price, discount_bp, tax_rate_bp, wht_rate_bp, gross, discount, net, vat, wht_amount, total, item_id, unit_cost, revenue_account_id)
+         SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16, it.id, it.cost_price, $18::uuid
            FROM (SELECT 1) x LEFT JOIN items it ON it.tenant_id = $2
-            AND (($15::uuid IS NOT NULL AND it.id = $15::uuid) OR ($15::uuid IS NULL AND it.is_active AND lower(btrim(it.name)) = lower(btrim($5::text))))`,
+            AND (($17::uuid IS NOT NULL AND it.id = $17::uuid) OR ($17::uuid IS NULL AND it.is_active AND lower(btrim(it.name)) = lower(btrim($5::text))))`,
         [
           randomUUID(),
           tenantId,
@@ -374,10 +376,12 @@ export class SalesService implements OnModuleInit {
           l.unitPrice.toString(),
           l.discountBp,
           l.taxRateBp,
+          l.whtRateBp,
           l.gross.toString(),
           l.discount.toString(),
           l.net.toString(),
           l.vat.toString(),
+          (l.wht ?? 0n).toString(),
           l.total.toString(),
           l.itemId ?? null,
           l.revenueAccountId ?? null,
@@ -420,8 +424,8 @@ export class SalesService implements OnModuleInit {
       await tx.query(`DELETE FROM sales_invoice_lines WHERE invoice_id=$1`, [id]);
       await this.writeLines(tx, a.tenantId, id, lines);
       await tx.query(
-        `UPDATE sales_invoices SET contact_id=$2, branch_id=$3, issue_date=$4, due_date=$5, gross_total=$6, discount_total=$7, net_total=$8, vat_total=$9, total=$10, notes=$11, version=version+1, updated_at=$12,
-                sales_person_id=$13, location_id=$14, project_id=$15 WHERE id=$1`,
+        `UPDATE sales_invoices SET contact_id=$2, branch_id=$3, issue_date=$4, due_date=$5, gross_total=$6, discount_total=$7, net_total=$8, vat_total=$9, wht_total=$10, total=$11, notes=$12, version=version+1, updated_at=$13,
+                sales_person_id=$14, location_id=$15, project_id=$16 WHERE id=$1`,
         [
           id,
           i.contactId,
@@ -432,6 +436,7 @@ export class SalesService implements OnModuleInit {
           t.discount.toString(),
           t.net.toString(),
           t.vat.toString(),
+          (t.wht ?? 0n).toString(),
           t.total.toString(),
           i.notes ?? null,
           this.clock.now().toISOString(),
@@ -541,8 +546,10 @@ export class SalesService implements OnModuleInit {
       discount: BigInt(inv.discount_total),
       net: BigInt(inv.net_total),
       vat: BigInt(inv.vat_total),
+      wht: BigInt(inv.wht_total ?? 0),
       total: BigInt(inv.total),
     };
+    if (t.wht > 0n) await ensureWhtReceivable(tx, a.tenantId);
     if (c.credit_limit !== null && !opts.skipCreditLimit) {
       const owed = await receivableBalance(tx, c.id);
       if (owed + t.total > BigInt(c.credit_limit))
@@ -760,6 +767,7 @@ export class SalesService implements OnModuleInit {
         discount: String(i.discount_total),
         net: String(i.net_total),
         vat: String(i.vat_total),
+        wht: String(i.wht_total ?? 0),
         total: String(i.total),
       },
       settled: settled.toString(),
@@ -776,8 +784,10 @@ export class SalesService implements OnModuleInit {
         unitPrice: String(l.unit_price),
         discountBp: l.discount_bp,
         taxRateBp: l.tax_rate_bp,
+        whtRateBp: l.wht_rate_bp ?? 0,
         net: String(l.net),
         vat: String(l.vat),
+        wht: String(l.wht_amount ?? 0),
         total: String(l.total),
       })),
       payments: allocs.map((x) => ({

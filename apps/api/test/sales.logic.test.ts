@@ -27,6 +27,37 @@ describe('line amounts', () => {
       total: 2_150_000n,
     });
   });
+  it('computes WHT alongside VAT on the pre-VAT net and balances the invoice posting', () => {
+    const l = lineAmounts({
+      quantityMilli: 1000n,
+      unitPrice: 10_000_000n, // N100,000.00
+      discountBp: 0,
+      taxRateBp: 750, // 7.5% VAT = N7,500.00
+      whtRateBp: 500, // 5% WHT = N5,000.00
+    });
+    expect(l).toMatchObject({
+      net: 10_000_000n,
+      vat: 750_000n,
+      wht: 500_000n,
+      total: 10_250_000n, // customer pays N102,500.00
+    });
+    const t = documentTotals([l]);
+    const lines = invoiceLines(t, 'cust-1');
+    expect(lines.find((x) => x.accountKey === 'AR_CONTROL')?.debit).toBe(10_250_000n);
+    expect(lines.find((x) => x.accountKey === 'WHT_RECEIVABLE')?.debit).toBe(500_000n);
+    expect(lines.find((x) => x.accountKey === 'SALES_REVENUE')?.credit).toBe(10_000_000n);
+    expect(lines.find((x) => x.accountKey === 'VAT_OUTPUT')?.credit).toBe(750_000n);
+    expect(() =>
+      validatePosting({
+        entryDate: '2026-01-15',
+        sourceType: 'sales_invoice',
+        sourceId: 'inv-1',
+        currency: 'NGN',
+        memo: 'Invoice with VAT and WHT',
+        lines,
+      }),
+    ).not.toThrow();
+  });
   it('applies the discount before the tax', () => {
     // N1,000.00 less 10% = 900.00; VAT 67.50
     expect(L(1000, 100_000, 1000)).toMatchObject({

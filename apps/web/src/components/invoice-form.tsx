@@ -55,6 +55,7 @@ function initialLines(inv?: Invoice): FormLine[] {
     unitPrice: formatNaira(l.unitPrice, { symbol: false }),
     discountPercent: bpToPercent(l.discountBp),
     vatPercent: bpToPercent(l.taxRateBp),
+    whtPercent: bpToPercent(l.whtRateBp ?? 0),
   }));
 }
 
@@ -120,6 +121,20 @@ export function InvoiceForm({
     active: 'true',
     limit: 200,
   });
+  const taxRatesQ = useApi<{
+    taxRates: Array<{
+      id: string;
+      code: string;
+      name: string;
+      tax_type: string;
+      rate_bps: number;
+      is_active: boolean;
+    }>;
+  }>('/accounting/tax-rates');
+  const whtRates = useMemo(
+    () => (taxRatesQ.data?.taxRates ?? []).filter((r) => r.tax_type === 'wht' && r.is_active),
+    [taxRatesQ.data],
+  );
   // the price list, offered as suggestions on the description; typing something else is always fine
   const catalogue = useApi<{ items: Item[] }>(
     '/accounting/items',
@@ -567,6 +582,7 @@ export function InvoiceForm({
                 <th>Price (₦)</th>
                 <th>Disc. %</th>
                 <th>VAT</th>
+                <th>WHT</th>
                 <th className="num-col">Amount</th>
                 <th>
                   <span className="visually-hidden">Remove</span>
@@ -675,6 +691,29 @@ export function InvoiceForm({
                         onChange={(vatPercent) => patch(l.key, { vatPercent })}
                       />
                     </td>
+                    <td>
+                      <select
+                        className="input"
+                        aria-label={`WHT, line ${i + 1}`}
+                        value={l.whtPercent ?? '0'}
+                        onChange={(e) => patch(l.key, { whtPercent: e.target.value })}
+                        style={{ minInlineSize: 120 }}
+                      >
+                        <option value="0">None (0%)</option>
+                        {whtRates.map((r) => {
+                          const pct = bpToPercent(r.rate_bps);
+                          return (
+                            <option key={r.id} value={pct}>
+                              {r.name} ({pct}%)
+                            </option>
+                          );
+                        })}
+                        {(l.whtPercent ?? '0') !== '0' &&
+                          !whtRates.some(
+                            (r) => bpToPercent(r.rate_bps) === (l.whtPercent ?? '0'),
+                          ) && <option value={l.whtPercent}>WHT ({l.whtPercent}%)</option>}
+                      </select>
+                    </td>
                     <td className="num-col money">
                       {c.amounts ? formatNaira(c.amounts.net) : '—'}
                     </td>
@@ -757,6 +796,17 @@ export function InvoiceForm({
                   : formatNaira(totals.vat)}
               </dd>
             </div>
+            {(totals.wht ?? 0n) > 0n && (
+              <div>
+                <dt>Less: WHT</dt>
+                <dd className="money">
+                  -
+                  {isForeignDoc
+                    ? formatForeignMinor(totals.wht ?? 0n, selectedCurrencyInfo.symbol)
+                    : formatNaira(totals.wht ?? 0n)}
+                </dd>
+              </div>
+            )}
             <div className="grand">
               <dt>Total{isForeignDoc ? ` (${docCurrency})` : ''}</dt>
               <dd className="money">

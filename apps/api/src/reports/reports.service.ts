@@ -448,6 +448,61 @@ export class ReportsService {
           owed: asset ? d - c : c - d,
         });
       }
+      // Automated WHT summary from issued sales invoices in the period (grouped by WHT rate)
+      const whtByRateRows = (
+        await tx.query<{
+          rate_bp: number;
+          invoices: number;
+          base: string;
+          amount: string;
+        }>(
+          `SELECT l.wht_rate_bp AS rate_bp,
+                  COUNT(DISTINCT i.id)::int AS invoices,
+                  COALESCE(SUM(l.net), 0)::text AS base,
+                  COALESCE(SUM(l.wht_amount), 0)::text AS amount
+             FROM sales_invoice_lines l
+             JOIN sales_invoices i ON i.id = l.invoice_id AND i.tenant_id = l.tenant_id
+            WHERE i.status = 'issued'
+              AND i.issue_date BETWEEN $1::date AND $2::date
+              AND l.wht_rate_bp > 0
+              AND l.wht_amount > 0
+            GROUP BY l.wht_rate_bp
+            ORDER BY l.wht_rate_bp DESC`,
+          [from, to],
+        )
+      ).rows;
+      const whtRateNames = new Map<number, string>();
+      const configuredWht = (
+        await tx.query<{ rate_bps: number; name: string }>(
+          `SELECT rate_bps, name FROM tax_rates WHERE tax_type = 'wht' AND is_active ORDER BY is_default DESC, name ASC`,
+        )
+      ).rows;
+      for (const r of configuredWht) {
+        if (!whtRateNames.has(r.rate_bps)) whtRateNames.set(r.rate_bps, r.name);
+      }
+      const whtSalesTotal = whtByRateRows.reduce((acc, r) => acc + BigInt(r.amount), 0n);
+      const whtSalesBase = whtByRateRows.reduce((acc, r) => acc + BigInt(r.base), 0n);
+      const whtInvoiceCount = Number(
+        (
+          await tx.query<{ n: number }>(
+            `SELECT COUNT(*)::int AS n FROM sales_invoices
+              WHERE status = 'issued' AND issue_date BETWEEN $1::date AND $2::date AND wht_total > 0`,
+            [from, to],
+          )
+        ).rows[0]?.n ?? 0,
+      );
+      const whtByRate = whtByRateRows.map((r) => {
+        const pct =
+          r.rate_bp % 100 === 0 ? `${r.rate_bp / 100}%` : `${(r.rate_bp / 100).toFixed(2)}%`;
+        return {
+          rateBp: r.rate_bp,
+          label: whtRateNames.get(r.rate_bp) ?? `Withholding tax (${pct})`,
+          invoices: r.invoices,
+          base: r.base,
+          amount: r.amount,
+        };
+      });
+
       const json = {
         from,
         to,
@@ -455,6 +510,12 @@ export class ReportsService {
         inputVat: s(v.inputVat),
         netPayable: s(v.netPayable),
         position: v.netPayable >= 0n ? 'payable' : 'refundable',
+        whtSummary: {
+          salesWhtTotal: s(whtSalesTotal),
+          salesTaxableBase: s(whtSalesBase),
+          salesInvoiceCount: whtInvoiceCount,
+          byRate: whtByRate,
+        },
         otherTaxes: other.map((o) => ({
           key: o.key,
           label: o.label,
@@ -497,6 +558,23 @@ export class ReportsService {
             cells: {
               item: v.netPayable >= 0n ? 'VAT payable' : 'VAT refundable',
               amount: money(v.netPayable < 0n ? -v.netPayable : v.netPayable),
+            },
+          },
+          {
+            style: 'heading',
+            cells: { item: 'Withholding tax (WHT) on sales invoices' },
+          },
+          ...whtByRate.map((r) => ({
+            cells: {
+              item: `${r.label} (${r.invoices} ${r.invoices === 1 ? 'invoice' : 'invoices'}, base ${money(BigInt(r.base))})`,
+              amount: money(BigInt(r.amount)),
+            },
+          })),
+          {
+            style: 'total',
+            cells: {
+              item: `Total WHT withheld by customers (${whtInvoiceCount} ${whtInvoiceCount === 1 ? 'invoice' : 'invoices'})`,
+              amount: money(whtSalesTotal),
             },
           },
           ...(other.length

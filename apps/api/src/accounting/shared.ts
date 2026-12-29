@@ -100,6 +100,45 @@ export async function ensureEmployeePayable(tx: Tx, tenantId: string): Promise<v
 }
 
 /**
+ * Ensures a WHT Receivable asset account and WHT_RECEIVABLE mapping exist for the tenant on first use,
+ * so withholding tax deducted by customers on sales invoices posts automatically with zero CoA setup.
+ */
+export async function ensureWhtReceivable(tx: Tx, tenantId: string): Promise<void> {
+  if ((await tx.query(`SELECT 1 FROM account_mappings WHERE key='WHT_RECEIVABLE'`)).rowCount)
+    return;
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`wht-receivable:${tenantId}`]);
+  if ((await tx.query(`SELECT 1 FROM account_mappings WHERE key='WHT_RECEIVABLE'`)).rowCount)
+    return;
+  let id = (
+    await tx.query(
+      `SELECT id FROM accounts WHERE subtype='wht_receivable' OR (type='asset' AND (name ILIKE '%wht%receivable%' OR name ILIKE '%withholding%receivable%')) ORDER BY code LIMIT 1`,
+    )
+  ).rows[0]?.id as string | undefined;
+  if (!id) {
+    let code = '1160';
+    for (let n = 1160; n < 1199; n++) {
+      const taken = await tx.query(`SELECT 1 FROM accounts WHERE code=$1`, [String(n)]);
+      if (!taken.rowCount) {
+        code = String(n);
+        break;
+      }
+    }
+    const parent =
+      (await tx.query(`SELECT id FROM accounts WHERE code='1000'`)).rows[0]?.id ?? null;
+    id = randomUUID();
+    await tx.query(
+      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, is_system)
+       VALUES ($1,$2,$3,'Withholding tax receivable','asset','wht_receivable',$4,true)`,
+      [id, tenantId, code, parent],
+    );
+  }
+  await tx.query(
+    `INSERT INTO account_mappings (tenant_id, key, account_id) VALUES ($1,'WHT_RECEIVABLE',$2) ON CONFLICT DO NOTHING`,
+    [tenantId, id],
+  );
+}
+
+/**
  * The ledger account Qard Hasan loans to staff are held in, created on first use: payroll deductions that repay
  * them are credited here. Returns its code.
  */

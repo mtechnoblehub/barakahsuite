@@ -7,12 +7,14 @@ export interface LineInput {
   unitPrice: bigint;
   discountBp: number;
   taxRateBp: number;
+  whtRateBp?: number;
 }
 export interface LineAmounts {
   gross: bigint;
   discount: bigint;
   net: bigint;
   vat: bigint;
+  wht?: bigint;
   total: bigint;
 }
 
@@ -23,11 +25,15 @@ export function lineAmounts(l: LineInput): LineAmounts {
     throw new RangeError('Discount must be 0 to 100 percent');
   if (!Number.isInteger(l.taxRateBp) || l.taxRateBp < 0 || l.taxRateBp > 10_000)
     throw new RangeError('Tax rate must be 0 to 100 percent');
+  const whtBp = l.whtRateBp ?? 0;
+  if (!Number.isInteger(whtBp) || whtBp < 0 || whtBp > 10_000)
+    throw new RangeError('WHT rate must be 0 to 100 percent');
   const gross = divRound(l.quantityMilli * l.unitPrice, 1000n);
   const discount = divRound(gross * BigInt(l.discountBp), 10_000n);
   const net = gross - discount;
   const vat = divRound(net * BigInt(l.taxRateBp), 10_000n);
-  return { gross, discount, net, vat, total: net + vat };
+  const wht = whtBp > 0 ? divRound(net * BigInt(whtBp), 10_000n) : 0n;
+  return { gross, discount, net, vat, ...(wht > 0n ? { wht } : {}), total: net + vat - wht };
 }
 
 export interface Totals {
@@ -35,16 +41,18 @@ export interface Totals {
   discount: bigint;
   net: bigint;
   vat: bigint;
+  wht?: bigint;
   total: bigint;
 }
 
 export function documentTotals(lines: LineAmounts[]): Totals {
-  const t: Totals = { gross: 0n, discount: 0n, net: 0n, vat: 0n, total: 0n };
+  const t: Totals = { gross: 0n, discount: 0n, net: 0n, vat: 0n, wht: 0n, total: 0n };
   for (const l of lines) {
     t.gross += l.gross;
     t.discount += l.discount;
     t.net += l.net;
     t.vat += l.vat;
+    t.wht = (t.wht ?? 0n) + (l.wht ?? 0n);
     t.total += l.total;
   }
   return t;
