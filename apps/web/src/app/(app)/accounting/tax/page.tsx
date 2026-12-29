@@ -18,7 +18,7 @@ interface TaxRate {
   id: string;
   code: string;
   name: string;
-  tax_type: 'vat' | 'wht' | 'cit' | 'edt' | 'other';
+  tax_type: 'vat' | 'wht' | 'wht_vat' | 'cit' | 'edt' | 'other';
   rate_bps: number;
   is_default: boolean;
   is_active: boolean;
@@ -33,7 +33,9 @@ export default function TaxSettingsPage() {
 
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
-  const [taxType, setTaxType] = useState<'vat' | 'wht' | 'cit' | 'edt' | 'other'>('vat');
+  const [taxType, setTaxType] = useState<'vat' | 'wht' | 'wht_vat' | 'cit' | 'edt' | 'other'>(
+    'vat',
+  );
   const [ratePct, setRatePct] = useState('7.5');
   const [isDefault, setIsDefault] = useState(false);
 
@@ -189,7 +191,8 @@ export default function TaxSettingsPage() {
             onChange={(e) => setTaxType(e.target.value as TaxRate['tax_type'])}
           >
             <option value="vat">VAT</option>
-            <option value="wht">WHT (Withholding)</option>
+            <option value="wht">WHT (Withholding Tax)</option>
+            <option value="wht_vat">Withholding VAT (at source)</option>
             <option value="cit">CIT</option>
             <option value="edt">EDT</option>
             <option value="other">Other</option>

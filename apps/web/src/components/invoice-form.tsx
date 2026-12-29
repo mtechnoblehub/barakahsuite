@@ -146,6 +146,7 @@ export function InvoiceForm({
   );
   const itemsById = new Map((catalogue.data?.items ?? []).map((it) => [it.id, it]));
   const [contactId, setContactId] = useState(invoice?.contact.id ?? initialContactId ?? '');
+  const [vatWithheld, setVatWithheld] = useState(Boolean(invoice?.vatWithheld));
   const [projectId, setProjectId] = useState(invoice?.project?.id ?? '');
   // true once the person picks a project themselves: from then on, changing the customer never overrides it
   const [projectTouched, setProjectTouched] = useState(Boolean(invoice?.project));
@@ -270,6 +271,11 @@ export function InvoiceForm({
             : {}),
         ...(locationId ? { locationId } : invoice?.location ? { locationId: null } : {}),
         ...(branchId ? { branchId } : {}),
+        ...(vatWithheld
+          ? { vatWithheld: true }
+          : invoice?.vatWithheld
+            ? { vatWithheld: false }
+            : {}),
         ...(finalNotes ? { notes: finalNotes } : {}),
         lines: checks.map((c) => ({
           ...c.payload!,
@@ -796,6 +802,37 @@ export function InvoiceForm({
                   : formatNaira(totals.vat)}
               </dd>
             </div>
+            {(totals.vat > 0n || vatWithheld) && (
+              <div style={{ display: 'block', paddingBlock: 4 }}>
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    fontSize: 13,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={vatWithheld}
+                    onChange={(e) => setVatWithheld(e.target.checked)}
+                  />
+                  <span>Withholding VAT (customer remits VAT directly to FIRS)</span>
+                </label>
+              </div>
+            )}
+            {vatWithheld && totals.vat > 0n && (
+              <div>
+                <dt>Less: Withholding VAT</dt>
+                <dd className="money">
+                  -
+                  {isForeignDoc
+                    ? formatForeignMinor(totals.vat, selectedCurrencyInfo.symbol)
+                    : formatNaira(totals.vat)}
+                </dd>
+              </div>
+            )}
             {(totals.wht ?? 0n) > 0n && (
               <div>
                 <dt>Less: WHT</dt>
@@ -811,15 +848,23 @@ export function InvoiceForm({
               <dt>Total{isForeignDoc ? ` (${docCurrency})` : ''}</dt>
               <dd className="money">
                 {isForeignDoc
-                  ? formatForeignMinor(totals.total, selectedCurrencyInfo.symbol)
-                  : formatNaira(totals.total)}
+                  ? formatForeignMinor(
+                      vatWithheld ? totals.total - totals.vat : totals.total,
+                      selectedCurrencyInfo.symbol,
+                    )
+                  : formatNaira(vatWithheld ? totals.total - totals.vat : totals.total)}
               </dd>
             </div>
             {isForeignDoc && !invalidFxRate && (
               <div>
                 <dt>NGN ledger equivalent</dt>
                 <dd className="money">
-                  {formatNaira(convertMinorToNgnKobo(totals.total.toString(), parsedFxRate))}
+                  {formatNaira(
+                    convertMinorToNgnKobo(
+                      (vatWithheld ? totals.total - totals.vat : totals.total).toString(),
+                      parsedFxRate,
+                    ),
+                  )}
                 </dd>
               </div>
             )}

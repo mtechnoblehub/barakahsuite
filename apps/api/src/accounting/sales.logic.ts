@@ -59,7 +59,7 @@ export function spreadByWeight(total: bigint, weights: bigint[]): bigint[] {
 }
 
 export function invoiceLines(
-  t: Totals,
+  t: Totals & { vatWithheld?: bigint },
   contactId: string,
   branchId?: string,
   cost: bigint = 0n,
@@ -76,9 +76,11 @@ export function invoiceLines(
         )
     : [{ accountKey: 'SALES_REVENUE', credit: t.net, branchId }];
   const wht = t.wht ?? 0n;
+  const vatWithheld = t.vatWithheld ?? 0n;
   return [
     { accountKey: 'AR_CONTROL', debit: t.total, contactId, branchId },
     ...(wht > 0n ? [{ accountKey: 'WHT_RECEIVABLE', debit: wht, branchId }] : []),
+    ...(vatWithheld > 0n ? [{ accountKey: 'VAT_WITHHELD', debit: vatWithheld, branchId }] : []),
     ...earned,
     ...(t.vat > 0n ? [{ accountKey: 'VAT_OUTPUT', credit: t.vat, branchId }] : []),
     ...(cost > 0n

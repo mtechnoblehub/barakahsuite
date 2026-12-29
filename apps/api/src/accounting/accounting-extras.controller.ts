@@ -53,7 +53,7 @@ const createTaxRateSchema = z
   .object({
     code: z.string().trim().min(2).max(30),
     name: z.string().trim().min(2).max(120),
-    taxType: z.enum(['vat', 'wht', 'cit', 'edt', 'other']),
+    taxType: z.enum(['vat', 'wht', 'wht_vat', 'cit', 'edt', 'other']),
     rateBps: z.coerce.number().int().min(0).max(10000),
     isDefault: z.boolean().optional(),
   })

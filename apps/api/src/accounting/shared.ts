@@ -139,6 +139,41 @@ export async function ensureWhtReceivable(tx: Tx, tenantId: string): Promise<voi
 }
 
 /**
+ * Ensures a Withholding VAT asset/credit account and VAT_WITHHELD mapping exist on first use,
+ * tracking VAT withheld at source by customers (e.g. MDAs / oil & gas) and remitted directly to FIRS.
+ */
+export async function ensureVatWithheld(tx: Tx, tenantId: string): Promise<void> {
+  if ((await tx.query(`SELECT 1 FROM account_mappings WHERE key='VAT_WITHHELD'`)).rowCount) return;
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`vat-withheld:${tenantId}`]);
+  if ((await tx.query(`SELECT 1 FROM account_mappings WHERE key='VAT_WITHHELD'`)).rowCount) return;
+  let id = (
+    await tx.query(`SELECT id FROM accounts WHERE subtype='vat_withheld' ORDER BY code LIMIT 1`)
+  ).rows[0]?.id as string | undefined;
+  if (!id) {
+    let code = '1165';
+    for (let n = 1165; n < 1199; n++) {
+      const taken = await tx.query(`SELECT 1 FROM accounts WHERE code=$1`, [String(n)]);
+      if (!taken.rowCount) {
+        code = String(n);
+        break;
+      }
+    }
+    const parent =
+      (await tx.query(`SELECT id FROM accounts WHERE code='1000'`)).rows[0]?.id ?? null;
+    id = randomUUID();
+    await tx.query(
+      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, is_system)
+       VALUES ($1,$2,$3,'Withholding VAT (withheld at source)','asset','vat_withheld',$4,true)`,
+      [id, tenantId, code, parent],
+    );
+  }
+  await tx.query(
+    `INSERT INTO account_mappings (tenant_id, key, account_id) VALUES ($1,'VAT_WITHHELD',$2) ON CONFLICT DO NOTHING`,
+    [tenantId, id],
+  );
+}
+
+/**
  * The ledger account Qard Hasan loans to staff are held in, created on first use: payroll deductions that repay
  * them are credited here. Returns its code.
  */

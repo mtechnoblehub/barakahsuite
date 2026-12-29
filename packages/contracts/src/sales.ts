@@ -109,6 +109,7 @@ export const invoiceSchema = z
     salesPersonId: z.string().uuid().nullable().optional(),
 
     locationId: z.string().uuid().nullable().optional(),
+    vatWithheld: z.boolean().optional(),
     notes: optText(1000),
     lines: z.array(lineSchema).min(1).max(200),
   })

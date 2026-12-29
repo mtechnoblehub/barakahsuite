@@ -503,13 +503,28 @@ export class ReportsService {
         };
       });
 
+      const vatWithheldTotal = BigInt(
+        (
+          await tx.query<{ total: string }>(
+            `SELECT COALESCE(SUM(vat_withheld_total), 0)::text AS total
+               FROM sales_invoices
+              WHERE status = 'issued'
+                AND issue_date BETWEEN $1::date AND $2::date
+                AND vat_withheld_total > 0`,
+            [from, to],
+          )
+        ).rows[0]?.total ?? '0',
+      );
+      const netVatPayable = v.netPayable - vatWithheldTotal;
+
       const json = {
         from,
         to,
         outputVat: s(v.outputVat),
         inputVat: s(v.inputVat),
-        netPayable: s(v.netPayable),
-        position: v.netPayable >= 0n ? 'payable' : 'refundable',
+        vatWithheld: s(vatWithheldTotal),
+        netPayable: s(netVatPayable),
+        position: netVatPayable >= 0n ? 'payable' : 'refundable',
         whtSummary: {
           salesWhtTotal: s(whtSalesTotal),
           salesTaxableBase: s(whtSalesBase),
@@ -553,11 +568,21 @@ export class ReportsService {
               amount: money(v.inputVat),
             },
           },
+          ...(vatWithheldTotal > 0n
+            ? [
+                {
+                  cells: {
+                    item: 'Less: Withholding VAT (withheld at source by customers)',
+                    amount: money(vatWithheldTotal),
+                  },
+                },
+              ]
+            : []),
           {
             style: 'total',
             cells: {
-              item: v.netPayable >= 0n ? 'VAT payable' : 'VAT refundable',
-              amount: money(v.netPayable < 0n ? -v.netPayable : v.netPayable),
+              item: netVatPayable >= 0n ? 'VAT payable' : 'VAT refundable',
+              amount: money(netVatPayable < 0n ? -netVatPayable : netVatPayable),
             },
           },
           {

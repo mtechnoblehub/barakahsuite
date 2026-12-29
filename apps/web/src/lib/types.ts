@@ -51,12 +51,14 @@ export interface Invoice {
   issueDate: string;
   dueDate: string;
   currency: string;
+  vatWithheld?: boolean;
   totals: {
     gross: string;
     discount: string;
     net: string;
     vat: string;
     wht?: string;
+    vatWithheld?: string;
     total: string;
   };
   settled: string;

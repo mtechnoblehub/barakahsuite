@@ -292,6 +292,17 @@ export function VatSummary({ d }: { d: Json }) {
           </div>
           <span className="muted small">Paid on purchases, less supplier credits</span>
         </div>
+        {BigInt(d.vatWithheld ?? '0') > 0n && (
+          <div className="card stat">
+            <div className="top">
+              <span className="label">Withholding VAT</span>
+            </div>
+            <div className="value money">
+              <Money kobo={d.vatWithheld} />
+            </div>
+            <span className="muted small">Withheld at source &amp; remitted by customers</span>
+          </div>
+        )}
         <div className="card stat">
           <div className="top">
             <span className="label">

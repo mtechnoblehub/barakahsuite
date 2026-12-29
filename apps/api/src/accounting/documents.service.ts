@@ -239,6 +239,14 @@ export class DocumentsService {
           { label: 'Subtotal', value: BigInt(inv.totals.gross) },
           ...(discount > 0n ? [{ label: 'Discount', value: -discount }] : []),
           { label: 'VAT', value: BigInt(inv.totals.vat) },
+          ...(BigInt((inv.totals as { vatWithheld?: string }).vatWithheld ?? '0') > 0n
+            ? [
+                {
+                  label: 'Less: Withholding VAT (at source)',
+                  value: -BigInt((inv.totals as { vatWithheld?: string }).vatWithheld!),
+                },
+              ]
+            : []),
           ...(BigInt(inv.totals.wht ?? '0') > 0n
             ? [{ label: 'Less: Withholding tax (WHT)', value: -BigInt(inv.totals.wht) }]
             : []),

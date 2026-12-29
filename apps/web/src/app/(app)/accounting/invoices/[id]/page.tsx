@@ -453,6 +453,12 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
                 <dt>VAT</dt>
                 <dd className="money">{formatNaira(inv.totals.vat)}</dd>
               </div>
+              {BigInt(inv.totals.vatWithheld ?? '0') > 0n && (
+                <div>
+                  <dt>Less: Withholding VAT (at source)</dt>
+                  <dd className="money">-{formatNaira(inv.totals.vatWithheld!)}</dd>
+                </div>
+              )}
               {BigInt(inv.totals.wht ?? '0') > 0n && (
                 <div>
                   <dt>Less: Withholding tax (WHT)</dt>

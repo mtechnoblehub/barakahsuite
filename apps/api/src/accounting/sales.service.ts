@@ -20,7 +20,13 @@ import { DbService, type Tx } from '../db/db.service.js';
 import { WorkflowService } from '../workflow/workflow.service.js';
 import { receivableBalance } from './contacts.service.js';
 import { StockService } from './stock.service.js';
-import { bankCodeFor, ensureWhtReceivable, lagosDate, likePattern } from './shared.js';
+import {
+  bankCodeFor,
+  ensureVatWithheld,
+  ensureWhtReceivable,
+  lagosDate,
+  likePattern,
+} from './shared.js';
 import {
   ageingBucket,
   autoAllocate,
@@ -269,14 +275,17 @@ export class SalesService implements OnModuleInit {
     const lines = buildLines(i.lines);
     await this.checkRevenueAccounts(tx, lines);
     const t = documentTotals(lines);
-    if (t.total <= 0n) throw fail('ZERO_INVOICE', 422, 'An invoice must be for more than zero');
+    const vatWithheld = Boolean(i.vatWithheld);
+    const vatWithheldTotal = vatWithheld ? t.vat : 0n;
+    const finalTotal = t.total - vatWithheldTotal;
+    if (finalTotal <= 0n) throw fail('ZERO_INVOICE', 422, 'An invoice must be for more than zero');
     const due = await this.dueDate(c, i.issueDate, i.dueDate);
     const branchId = await this.branch(tx, i.branchId);
     await this.checkSaleDetails(tx, i.contactId, i);
     const id = randomUUID();
     await tx.query(
-      `INSERT INTO sales_invoices (id, tenant_id, contact_id, branch_id, project_id, issue_date, due_date, gross_total, discount_total, net_total, vat_total, wht_total, total, notes, created_by, sales_person_id, location_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+      `INSERT INTO sales_invoices (id, tenant_id, contact_id, branch_id, project_id, issue_date, due_date, gross_total, discount_total, net_total, vat_total, wht_total, vat_withheld, vat_withheld_total, total, notes, created_by, sales_person_id, location_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
       [
         id,
         a.tenantId,
@@ -290,7 +299,9 @@ export class SalesService implements OnModuleInit {
         t.net.toString(),
         t.vat.toString(),
         (t.wht ?? 0n).toString(),
-        t.total.toString(),
+        vatWithheld,
+        vatWithheldTotal.toString(),
+        finalTotal.toString(),
         i.notes ?? null,
         a.userId,
         i.salesPersonId ?? null,
@@ -423,9 +434,14 @@ export class SalesService implements OnModuleInit {
       await this.checkSaleDetails(tx, i.contactId, next);
       await tx.query(`DELETE FROM sales_invoice_lines WHERE invoice_id=$1`, [id]);
       await this.writeLines(tx, a.tenantId, id, lines);
+      const vatWithheld = Boolean(i.vatWithheld);
+      const vatWithheldTotal = vatWithheld ? t.vat : 0n;
+      const finalTotal = t.total - vatWithheldTotal;
+      if (finalTotal <= 0n)
+        throw fail('ZERO_INVOICE', 422, 'An invoice must be for more than zero');
       await tx.query(
-        `UPDATE sales_invoices SET contact_id=$2, branch_id=$3, issue_date=$4, due_date=$5, gross_total=$6, discount_total=$7, net_total=$8, vat_total=$9, wht_total=$10, total=$11, notes=$12, version=version+1, updated_at=$13,
-                sales_person_id=$14, location_id=$15, project_id=$16 WHERE id=$1`,
+        `UPDATE sales_invoices SET contact_id=$2, branch_id=$3, issue_date=$4, due_date=$5, gross_total=$6, discount_total=$7, net_total=$8, vat_total=$9, wht_total=$10, vat_withheld=$11, vat_withheld_total=$12, total=$13, notes=$14, version=version+1, updated_at=$15,
+                sales_person_id=$16, location_id=$17, project_id=$18 WHERE id=$1`,
         [
           id,
           i.contactId,
@@ -437,7 +453,9 @@ export class SalesService implements OnModuleInit {
           t.net.toString(),
           t.vat.toString(),
           (t.wht ?? 0n).toString(),
-          t.total.toString(),
+          vatWithheld,
+          vatWithheldTotal.toString(),
+          finalTotal.toString(),
           i.notes ?? null,
           this.clock.now().toISOString(),
           next.salesPersonId ?? null,
@@ -547,9 +565,11 @@ export class SalesService implements OnModuleInit {
       net: BigInt(inv.net_total),
       vat: BigInt(inv.vat_total),
       wht: BigInt(inv.wht_total ?? 0),
+      vatWithheld: BigInt(inv.vat_withheld_total ?? 0),
       total: BigInt(inv.total),
     };
     if (t.wht > 0n) await ensureWhtReceivable(tx, a.tenantId);
+    if (t.vatWithheld > 0n) await ensureVatWithheld(tx, a.tenantId);
     if (c.credit_limit !== null && !opts.skipCreditLimit) {
       const owed = await receivableBalance(tx, c.id);
       if (owed + t.total > BigInt(c.credit_limit))
@@ -762,12 +782,16 @@ export class SalesService implements OnModuleInit {
       issueDate: i.issue_d,
       dueDate: i.due_d,
       currency: i.currency,
+      vatWithheld: Boolean(i.vat_withheld),
       totals: {
         gross: String(i.gross_total),
         discount: String(i.discount_total),
         net: String(i.net_total),
         vat: String(i.vat_total),
         wht: String(i.wht_total ?? 0),
+        ...(BigInt(i.vat_withheld_total ?? 0) > 0n
+          ? { vatWithheld: String(i.vat_withheld_total) }
+          : {}),
         total: String(i.total),
       },
       settled: settled.toString(),

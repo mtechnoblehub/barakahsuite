@@ -57,6 +57,25 @@ describe('line amounts', () => {
         lines,
       }),
     ).not.toThrow();
+
+    // When Withholding VAT (at source) is also enabled, AR drops by VAT and VAT_WITHHELD debits VAT
+    const withVatWithheld = invoiceLines(
+      { ...t, vatWithheld: t.vat, total: t.total - t.vat },
+      'cust-1',
+    );
+    expect(withVatWithheld.find((x) => x.accountKey === 'AR_CONTROL')?.debit).toBe(9_500_000n);
+    expect(withVatWithheld.find((x) => x.accountKey === 'VAT_WITHHELD')?.debit).toBe(750_000n);
+    expect(withVatWithheld.find((x) => x.accountKey === 'WHT_RECEIVABLE')?.debit).toBe(500_000n);
+    expect(() =>
+      validatePosting({
+        entryDate: '2026-01-15',
+        sourceType: 'sales_invoice',
+        sourceId: 'inv-2',
+        currency: 'NGN',
+        memo: 'Invoice with WHT and Withholding VAT',
+        lines: withVatWithheld,
+      }),
+    ).not.toThrow();
   });
   it('applies the discount before the tax', () => {
     // N1,000.00 less 10% = 900.00; VAT 67.50

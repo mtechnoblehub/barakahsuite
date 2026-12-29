@@ -29,6 +29,13 @@ const DEFAULT_NIGERIAN_TAXES = [
     isDefault: true,
   },
   {
+    code: 'WHT-VAT-75',
+    name: 'Withholding VAT - At Source (7.5%)',
+    taxType: 'wht_vat',
+    rateBps: 750,
+    isDefault: false,
+  },
+  {
     code: 'WHT-NG-05',
     name: 'Withholding Tax - Goods & General (5%)',
     taxType: 'wht',
@@ -471,7 +478,7 @@ export class AccountingExtrasService {
     input: {
       code: string;
       name: string;
-      taxType: 'vat' | 'wht' | 'cit' | 'edt' | 'other';
+      taxType: 'vat' | 'wht' | 'wht_vat' | 'cit' | 'edt' | 'other';
       rateBps: number;
       isDefault?: boolean;
     },
