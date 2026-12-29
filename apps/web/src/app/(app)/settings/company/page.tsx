@@ -14,6 +14,7 @@ import { LogoCard } from '@/components/logo-card';
 import { OnlinePaymentsCard } from '@/components/online-payments-card';
 import { api } from '@/lib/api';
 import { BUSINESS_CATEGORIES } from '@/lib/ng-states';
+import { ComboField } from '@/components/combo-input';
 import { BusinessPlaceFields } from '@/components/place-fields';
 import { ApiError } from '@/lib/api';
 import { useApi } from '@/lib/queries';
@@ -122,11 +123,11 @@ export default function CompanyPage() {
                   required
                   disabled={!edit}
                 />
-                <TextField
+                <ComboField
                   label="Kind of business"
-                  list="business-kinds"
                   value={f.category}
-                  onChange={set('category')}
+                  onChange={(v) => setF((x) => ({ ...x, category: v }))}
+                  options={BUSINESS_CATEGORIES.map((c) => ({ value: c }))}
                   disabled={!edit}
                   hint="Pick one or type your own."
                 />
@@ -159,11 +160,6 @@ export default function CompanyPage() {
                   disabled={!edit}
                 />
               </div>
-              <datalist id="business-kinds">
-                {BUSINESS_CATEGORIES.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
               {edit && (
                 <div className="modal-actions">
                   <Button type="submit" loading={s.pending} disabled={f.name.trim().length < 2}>

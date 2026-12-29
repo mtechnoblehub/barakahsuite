@@ -36,6 +36,7 @@ import {
 } from '@/lib/currency';
 import { useSession } from '@/lib/session';
 import { ScanBox } from '@/components/barcode';
+import { ComboInput } from '@/components/combo-input';
 import { SalesPersonSelect } from '@/components/sales-person-select';
 import type { Branch, Contact, ContactLocation, Invoice, Item } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
@@ -604,14 +605,15 @@ export function InvoiceForm({
                 return (
                   <tr key={l.key}>
                     <td style={{ minInlineSize: 220 }}>
-                      <input
-                        className="input"
-                        aria-label={`Description, line ${i + 1}`}
+                      <ComboInput
+                        ariaLabel={`Description, line ${i + 1}`}
                         placeholder="What are you selling?"
                         value={l.description}
-                        list="catalogue-items"
-                        onChange={(e) => {
-                          const text = e.target.value;
+                        options={(catalogue.data?.items ?? []).map((it) => ({
+                          value: it.name,
+                          sub: formatNaira(it.unitPrice),
+                        }))}
+                        onChange={(text) => {
                           const hit = itemsByName.get(text.trim().toLowerCase());
                           // choosing an item fills its price and VAT, but never overwrites a price already typed
                           patch(
@@ -626,7 +628,7 @@ export function InvoiceForm({
                               : { description: text, itemId: hit?.id ?? '' },
                           );
                         }}
-                        aria-invalid={bad || undefined}
+                        ariaInvalid={bad || undefined}
                       />
                       {(bad || apiProblem) && (
                         <small role="alert" style={{ color: 'var(--danger-text)' }}>
@@ -749,11 +751,6 @@ export function InvoiceForm({
         >
           <Icon name="plus" size="sm" /> Add a line
         </Button>
-        <datalist id="catalogue-items">
-          {(catalogue.data?.items ?? []).map((it) => (
-            <option key={it.id} value={it.name} />
-          ))}
-        </datalist>
       </div>
 
       <div className="cols-3-1">

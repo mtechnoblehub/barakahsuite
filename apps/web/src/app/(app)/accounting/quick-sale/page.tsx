@@ -22,6 +22,7 @@ import { api, apiFile, isNetworkFailure, newIdempotencyKey, saveFile } from '@/l
 import { useOffline } from '@/lib/offline';
 import { VatToggle } from '@/components/vat-toggle';
 import { ScanBox } from '@/components/barcode';
+import { ComboInput } from '@/components/combo-input';
 import {
   addScanned,
   blankLine,
@@ -327,14 +328,15 @@ export default function QuickSalePage() {
                   return (
                     <tr key={l.key}>
                       <td style={{ minInlineSize: 180 }}>
-                        <input
-                          className="input"
-                          aria-label={`Item, line ${i + 1}`}
+                        <ComboInput
+                          ariaLabel={`Item, line ${i + 1}`}
                           placeholder="What was sold?"
                           value={l.description}
-                          list="quick-sale-items"
-                          onChange={(e) => {
-                            const text = e.target.value;
+                          options={(catalogue.data?.items ?? []).map((it) => ({
+                            value: it.name,
+                            sub: formatNaira(it.unitPrice),
+                          }))}
+                          onChange={(text) => {
                             const hit = itemsByName.get(text.trim().toLowerCase());
                             // picking an item fills its price and VAT, but never overwrites a price already typed
                             patch(
@@ -349,7 +351,7 @@ export default function QuickSalePage() {
                                 : { description: text, itemId: hit?.id ?? '' },
                             );
                           }}
-                          aria-invalid={(tried && !c.ok) || undefined}
+                          ariaInvalid={(tried && !c.ok) || undefined}
                         />
                         {tried && !c.ok && (
                           <small role="alert" style={{ color: 'var(--danger-text)' }}>
@@ -413,11 +415,6 @@ export default function QuickSalePage() {
           >
             <Icon name="plus" size="sm" /> Add an item
           </Button>
-          <datalist id="quick-sale-items">
-            {(catalogue.data?.items ?? []).map((it) => (
-              <option key={it.id} value={it.name} />
-            ))}
-          </datalist>
           <p className="muted small">
             Start typing to pick from your items. Tick VAT on a line to add it, untick to leave it
             off.

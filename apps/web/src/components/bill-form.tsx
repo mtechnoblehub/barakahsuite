@@ -23,6 +23,7 @@ import {
 } from '@/lib/invoice-form';
 import { messageFor } from '@/lib/messages';
 import { VatToggle } from '@/components/vat-toggle';
+import { ComboInput } from '@/components/combo-input';
 import { useApi } from '@/lib/queries';
 import {
   convertMinorToNgnKobo,
@@ -402,14 +403,15 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
                 return (
                   <tr key={l.key}>
                     <td style={{ minInlineSize: 200 }}>
-                      <input
-                        className="input"
-                        aria-label={`Description, line ${i + 1}`}
+                      <ComboInput
+                        ariaLabel={`Description, line ${i + 1}`}
                         placeholder="What are you buying?"
                         value={l.description}
-                        list="catalogue-items-bill"
-                        onChange={(e) => {
-                          const text = e.target.value;
+                        options={(catalogue.data?.items ?? []).map((it) => ({
+                          value: it.name,
+                          sub: it.costPrice ? formatNaira(it.costPrice) : undefined,
+                        }))}
+                        onChange={(text) => {
                           const hit = itemsByName.get(text.trim().toLowerCase());
                           // with a known cost the price and VAT are filled in (never over a price already typed); without one, only the name is
                           patch(l.key, {
@@ -426,7 +428,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
                               : {}),
                           });
                         }}
-                        aria-invalid={bad || undefined}
+                        ariaInvalid={bad || undefined}
                       />
                       {(bad || apiProblem) && (
                         <small role="alert" style={{ color: 'var(--danger-text)' }}>
@@ -509,11 +511,6 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
         >
           <Icon name="plus" size="sm" /> Add a line
         </Button>
-        <datalist id="catalogue-items-bill">
-          {(catalogue.data?.items ?? []).map((it) => (
-            <option key={it.id} value={it.name} />
-          ))}
-        </datalist>
       </div>
 
       <div className="cols-3-1">

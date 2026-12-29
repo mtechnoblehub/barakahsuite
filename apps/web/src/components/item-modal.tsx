@@ -12,6 +12,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { type FormEvent, useState } from 'react';
 import { api } from '@/lib/api';
+import { ComboField } from '@/components/combo-input';
 import { bpToPercent } from '@/lib/invoice-form';
 import { useSession } from '@/lib/session';
 import { trackUpgradeEvent } from '@/components/upgrade-prompt';
@@ -119,18 +120,11 @@ function ItemForm({ item, onClose }: { item?: Item; onClose: () => void }) {
             hint="7.5 is the standard rate; use 0 if it carries none"
             error={tried && !vatOk ? 'Enter a number from 0 to 100' : undefined}
           />
-          <TextField
+          <ComboField
             label="Unit of measure (UOM)"
             value={f.unit}
-            onChange={set('unit')}
-            list="item-units"
-            maxLength={30}
-            autoComplete="off"
-            placeholder="bag, kg, carton, hour"
-            hint="What one of it is counted in. Shown on the price list and in stock."
-          />
-          <datalist id="item-units">
-            {[
+            onChange={(v) => setF((x) => ({ ...x, unit: v }))}
+            options={[
               'pcs',
               'bag',
               'carton',
@@ -145,10 +139,11 @@ function ItemForm({ item, onClose }: { item?: Item; onClose: () => void }) {
               'hour',
               'day',
               'service',
-            ].map((u) => (
-              <option key={u} value={u} />
-            ))}
-          </datalist>
+            ].map((u) => ({ value: u }))}
+            maxLength={30}
+            placeholder="bag, kg, carton, hour"
+            hint="What one of it is counted in. Shown on the price list and in stock."
+          />
           {hasInventory ? (
             <SelectField
               label="Count product?"

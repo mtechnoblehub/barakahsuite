@@ -4,6 +4,7 @@ import { Alert, Button, Modal, TextField, useToast } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useRef, useState } from 'react';
 import { api, ApiError, newIdempotencyKey } from '@/lib/api';
+import { ComboField } from '@/components/combo-input';
 import { useSendOrKeep } from '@/lib/offline';
 import { useApi } from '@/lib/queries';
 import type { Contact } from '@/lib/types';
@@ -186,20 +187,14 @@ function ContactForm({
           />
           <TextField label="Address" value={f.address} onChange={set('address')} />
           <TextField label="Tax ID" value={f.taxId} onChange={set('taxId')} />
-          <TextField
+          <ComboField
             label={`${Noun} category`}
             value={f.category}
-            onChange={set('category')}
-            list={`${kind}-categories`}
+            onChange={(v) => setF((x) => ({ ...x, category: v }))}
+            options={suggestions.map((c) => ({ value: c }))}
             maxLength={60}
-            autoComplete="off"
             hint="Pick one or type your own."
           />
-          <datalist id={`${kind}-categories`}>
-            {suggestions.map((c) => (
-              <option key={c} value={c} />
-            ))}
-          </datalist>
           <TextField
             label="Payment terms (days)"
             inputMode="numeric"
