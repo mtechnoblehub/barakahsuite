@@ -84,8 +84,8 @@ function buildLines(lines: LineIn[]) {
 const OUTSTANDING = `i.total - COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.tenant_id = i.tenant_id AND a.invoice_id = i.id), 0)`;
 
 const STATUS_SQL = `CASE WHEN i.status = 'cancelled' THEN 'cancelled' WHEN i.status = 'draft' THEN 'draft'
-  WHEN ${OUTSTANDING} <= 0 THEN 'paid' WHEN i.due_date < $TODAY::date THEN 'overdue'
-  WHEN ${OUTSTANDING} < i.total THEN 'partially_paid' ELSE 'submitted' END`;
+  WHEN ${OUTSTANDING} <= 0 THEN 'paid' WHEN ${OUTSTANDING} < i.total THEN 'partially_paid'
+  WHEN i.due_date < $TODAY::date THEN 'overdue' ELSE 'submitted' END`;
 
 @Injectable()
 export class SalesService implements OnModuleInit {

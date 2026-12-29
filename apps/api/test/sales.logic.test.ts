@@ -156,6 +156,7 @@ describe('status', () => {
     expect(invoiceStatus({ ...base, settled: 400n })).toBe('partially_paid');
     expect(invoiceStatus({ ...base, settled: 1000n })).toBe('paid');
     expect(invoiceStatus({ ...base, today: '2026-02-02' })).toBe('overdue');
+    expect(invoiceStatus({ ...base, today: '2026-02-02', settled: 400n })).toBe('partially_paid'); // part-paid late still shows partially_paid
     expect(invoiceStatus({ ...base, today: '2026-02-02', settled: 1000n })).toBe('paid'); // paid late is still paid
     expect(invoiceStatus({ ...base, cancelled: true })).toBe('cancelled');
     expect(invoiceStatus({ ...base, today: '2026-02-01' })).toBe('submitted'); // due today is not late

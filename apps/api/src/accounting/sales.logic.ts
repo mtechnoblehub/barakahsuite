@@ -30,8 +30,9 @@ export function invoiceStatus(i: {
   if (i.cancelled) return 'cancelled';
   if (!i.issued) return 'draft';
   if (i.settled >= i.total) return 'paid';
+  if (i.settled > 0n) return 'partially_paid';
   if (i.dueDate < i.today) return 'overdue';
-  return i.settled > 0n ? 'partially_paid' : 'submitted';
+  return 'submitted';
 }
 
 export type Bucket = 'current' | 'd1_30' | 'd31_60' | 'd61_90' | 'over_90';
