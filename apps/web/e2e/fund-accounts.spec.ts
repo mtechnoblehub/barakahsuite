@@ -17,6 +17,15 @@ async function fits(page: Page, name: string) {
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 800 });
     await expectNoHorizontalScroll(page);
+    // nothing in a list of details is cut off or squeezed to a letter a line
+    const squeezed = await page
+      .locator('dl.kv dd')
+      .evaluateAll((els) =>
+        els
+          .filter((e) => e.clientWidth < 90 || e.scrollWidth > e.clientWidth + 1)
+          .map((e) => e.textContent),
+      );
+    expect(squeezed).toEqual([]);
   }
   await page.screenshot({ path: `e2e/.tmp/${name}-phone.png`, fullPage: true });
   await page.setViewportSize(DESK);

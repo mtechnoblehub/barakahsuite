@@ -879,8 +879,8 @@ export class FundAccountingService {
         ],
       });
       await tx.query(
-        `INSERT INTO qard_received (id, tenant_id, loan_no, lender_name, principal_kobo, received_date, due_date, purpose, entry_id, created_by)
-         VALUES ($1,$2,$3,$4,$5::bigint,$6::date,$7::date,$8,$9,$10)`,
+        `INSERT INTO qard_received (id, tenant_id, loan_no, lender_name, principal_kobo, received_date, due_date, purpose, entry_id, created_by, party_id)
+         VALUES ($1,$2,$3,$4,$5::bigint,$6::date,$7::date,$8,$9,$10,$11)`,
         [
           id,
           tenantId,
@@ -892,6 +892,7 @@ export class FundAccountingService {
           input.purpose,
           entryId,
           userId,
+          input.partyId ?? null,
         ],
       );
       await this.log(tx, 'qard_received.recorded', 'qard_received', id, `${no}: ${naira(amount)}`);

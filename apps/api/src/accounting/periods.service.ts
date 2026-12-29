@@ -247,6 +247,16 @@ export class PeriodsService {
         'None are waiting',
         '/halal-finance/fund-accounts',
       );
+      const sharing = await n(
+        `SELECT COUNT(*) AS n FROM profit_bases WHERE status = 'pending' AND from_date <= $2::date AND to_date >= $1::date`,
+      );
+      add(
+        'profit_sharing',
+        'Profit shared with financiers is decided',
+        sharing ? `${count(sharing, 'profit sharing')} waiting for approval` : null,
+        'None are waiting',
+        '/halal-finance/profit-sharing',
+      );
       const outside = await n(
         `SELECT (SELECT COUNT(*) FROM qard_hasan_loans WHERE status = 'active' AND entry_id IS NULL)
               + (SELECT COUNT(*) FROM waqf_assets WHERE status = 'active' AND fund_id IS NULL)

@@ -42,6 +42,16 @@ const TABS: Tab[] = [
     permission: 'islamic:fund:read',
   },
   { href: '/halal-finance/charity', label: 'Charity given', permission: 'islamic:donation:read' },
+  {
+    href: '/halal-finance/financing',
+    label: 'Financiers and contracts',
+    permission: 'islamic:financing:read',
+  },
+  {
+    href: '/halal-finance/profit-sharing',
+    label: 'Profit to share',
+    permission: 'islamic:financing:read',
+  },
   { href: '/halal-finance/takaful', label: 'Takaful', permission: 'islamic:zakah:read' },
   { href: '/halal-finance/funding', label: 'Funding', permission: 'funding:readiness:read' },
   {
@@ -70,6 +80,16 @@ const CHARITY_TABS: Tab[] = [
     href: '/halal-finance/fund-accounts',
     label: 'Fund accounts',
     permission: 'islamic:fund:read',
+  },
+  {
+    href: '/halal-finance/financing',
+    label: 'Financiers and contracts',
+    permission: 'islamic:financing:read',
+  },
+  {
+    href: '/halal-finance/profit-sharing',
+    label: 'Profit to share',
+    permission: 'islamic:financing:read',
   },
   { href: '/halal-finance/takaful', label: 'Takaful', permission: 'islamic:zakah:read' },
   {

@@ -106,6 +106,11 @@ export const ATTACHABLE: Record<string, Attachable> = {
     write: 'hr:appraisal:edit',
     guard: ownOrManaged('appraisal_kpis'),
   },
+  financing_contract: {
+    table: 'financing_contracts',
+    read: 'islamic:financing:read',
+    write: 'islamic:financing:create',
+  },
   funding_application: {
     table: 'funding_applications',
     read: 'funding:application:read',

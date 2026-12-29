@@ -1,4 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
+import {
+  type AccountMappingKey,
+  FINANCING_TYPES,
+  type FinancingSideRule,
+  type FinancingTypeRule,
+} from '@barakah/contracts';
 import { DbService, type Tx } from '../db/db.service.js';
 import { CUSTOMER_KEYS, SUPPLIER_KEYS } from './credits.js';
 import { PurchasesService } from './purchases.service.js';
@@ -15,6 +21,33 @@ export interface ControlCheck {
   agrees: boolean;
   source: string;
   href: string;
+}
+
+/** Accounts other things are recorded in too, so a contract's own total need not match them. */
+const SHARED_ACCOUNTS: readonly AccountMappingKey[] = [
+  'RIGHT_OF_USE',
+  'PREPAID_TAKAFUL',
+  'TAKAFUL_CLAIMS',
+];
+
+/** Which posting names, and which kinds of contract, stand behind each check. */
+function financingAccounts() {
+  const group = () => ({ keys: [] as AccountMappingKey[], pairs: [] as string[] });
+  const out = { received: group(), provided: group(), assets: group() };
+  for (const [type, rule] of Object.entries(FINANCING_TYPES) as Array<[string, FinancingTypeRule]>)
+    for (const side of ['received', 'provided'] as const) {
+      const r: FinancingSideRule | undefined = rule[side];
+      if (!r) continue;
+      const put = (to: ReturnType<typeof group>, keys: AccountMappingKey[]) => {
+        const own = keys.filter((k) => !SHARED_ACCOUNTS.includes(k));
+        if (!own.length) return;
+        to.keys.push(...own);
+        to.pairs.push(`${type}:${side}`);
+      };
+      if (r.carry) put(out[side], typeof r.carry === 'object' ? Object.values(r.carry) : [r.carry]);
+      if (r.asset) put(out.assets, [r.asset]);
+    }
+  return out;
 }
 
 /** Later than anything recorded, so both sides of a check count everything there is. */
@@ -269,6 +302,51 @@ export class ControlChecksService {
         await one(`SELECT SUM(principal_kobo - repaid_kobo - waived_kobo) AS v FROM qard_received`),
         'Qard Hasan received',
         '/halal-finance/qard-hasan',
+      );
+      // ------------------------------------------------ financiers and Islamic contracts
+      const F = financingAccounts();
+      const events = async (delta: string, pairs: readonly string[]) =>
+        BigInt(
+          (
+            await tx.query(
+              `SELECT COALESCE(SUM(e.${delta}), 0) AS v FROM financing_events e JOIN financing_contracts f ON f.id = e.contract_id
+                WHERE f.type || ':' || f.side = ANY($1::text[])`,
+              [pairs],
+            )
+          ).rows[0].v,
+        );
+      const CONTRACTS = '/halal-finance/financing';
+      add(
+        'financing_received',
+        'Capital and debts to financiers',
+        -(await this.books(tx, F.received.keys)),
+        await events('carry_delta', F.received.pairs),
+        'Islamic contracts',
+        CONTRACTS,
+      );
+      add(
+        'financing_provided',
+        'Money placed or owed to us under Islamic contracts',
+        await this.books(tx, F.provided.keys),
+        await events('carry_delta', F.provided.pairs),
+        'Islamic contracts',
+        CONTRACTS,
+      );
+      add(
+        'financing_assets',
+        'Goods and assets held for Islamic contracts',
+        await this.books(tx, F.assets.keys),
+        await events('asset_delta', F.assets.pairs),
+        'Islamic contracts',
+        CONTRACTS,
+      );
+      add(
+        'financier_profit',
+        'Profit owed to financiers',
+        -(await this.books(tx, ['FINANCIER_PROFIT'])),
+        await one(`SELECT SUM(profit_delta) AS v FROM financing_events`),
+        'Islamic contracts',
+        CONTRACTS,
       );
       return { checks, differences: checks.filter((c) => !c.agrees).length };
     });

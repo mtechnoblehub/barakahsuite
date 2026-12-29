@@ -635,6 +635,13 @@ td.row-actions > .btn + .btn {
   font-size: var(--text-sm);
   overflow-wrap: anywhere;
 }
+@media (max-width: 720px) {
+  .kv {
+    /* a long label wraps, so what it describes always keeps half the width */
+    grid-template-columns: fit-content(50%) minmax(0, 1fr);
+    gap: 6px 12px;
+  }
+}
 
 /* Staff pictures */
 .staff-avatar {

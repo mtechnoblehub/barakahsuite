@@ -638,6 +638,8 @@ export const bringIntoBooksSchema = z
 export const receiveQardSchema = z
   .object({
     lenderName: z.string().trim().min(2).max(200),
+    /** the financier it belongs to, when they are in the list of financiers */
+    partyId: z.string().uuid().optional(),
     amountKobo: positive('Amount must be more than zero'),
     receivedDate: isoDate,
     dueDate: isoDate.optional(),

@@ -46,7 +46,12 @@ export function useSave() {
   const toast = useToast();
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
-  const run = async (fn: () => Promise<unknown>, ok: string): Promise<boolean> => {
+  /** `handled` may take over a problem the form asks about itself, so it is not also shown as a pop-up. */
+  const run = async (
+    fn: () => Promise<unknown>,
+    ok: string,
+    handled?: (err: unknown) => boolean,
+  ): Promise<boolean> => {
     setBusy(true);
     try {
       await fn();
@@ -54,7 +59,7 @@ export function useSave() {
       toast(ok, 'success');
       return true;
     } catch (err) {
-      toast((err as Error).message, 'danger');
+      if (!handled?.(err)) toast((err as Error).message, 'danger');
       return false;
     } finally {
       setBusy(false);

@@ -601,10 +601,6 @@ body {
     white-space: nowrap;
   }
 
-  .kv {
-    grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
-    gap: 6px 12px;
-  }
   .kv dd {
     overflow-wrap: anywhere;
     text-align: end;

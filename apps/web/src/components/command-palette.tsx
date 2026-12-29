@@ -570,6 +570,27 @@ const COMMANDS: CommandItem[] = [
     permission: 'islamic:fund:read',
   },
   {
+    id: 'halal-finance-financing',
+    label: 'Financiers and contracts',
+    group: 'Halal Finance',
+    href: '/halal-finance/financing',
+    icon: 'file-text',
+    keywords:
+      'mudarabah musharakah murabaha ijarah salam istisna wakala sukuk takaful investor partner capital',
+    module: 'dashboard',
+    permission: 'islamic:financing:read',
+  },
+  {
+    id: 'halal-finance-profit-sharing',
+    label: 'Profit to share',
+    group: 'Halal Finance',
+    href: '/halal-finance/profit-sharing',
+    icon: 'scale',
+    keywords: 'mudarabah musharakah partner profit loss distribution',
+    module: 'dashboard',
+    permission: 'islamic:financing:read',
+  },
+  {
     id: 'halal-finance-charity',
     label: 'Charity given',
     group: 'Halal Finance',

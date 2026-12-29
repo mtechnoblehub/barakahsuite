@@ -72,6 +72,7 @@ export const AREAS = {
     R('islamic', 'disbursement', WORKFLOW),
     R('islamic', 'waqf', ['read', 'create', 'edit', 'export']),
     R('islamic', 'qard_hasan', WORKFLOW),
+    R('islamic', 'financing', WORKFLOW),
   ],
   funding: [
     R('funding', 'application', WORKFLOW),

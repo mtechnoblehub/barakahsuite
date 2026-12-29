@@ -18,6 +18,7 @@ import { PaidFromFields } from '@/components/foundation/fund-fields';
 import { Actions, formStyle, useSave } from '@/components/foundation/forms';
 import { ExportRows, nairaCell } from '@/components/list-export';
 import { api } from '@/lib/api';
+import type { PartyRow } from '@/lib/financing';
 import { today } from '@/lib/foundation';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -37,7 +38,7 @@ export type LoanAction = 'waive' | 'allowance' | 'reschedule' | 'into-books' | '
 export const stillOwed = (l: LoanLite) =>
   BigInt(l.principal_kobo) - BigInt(l.repaid_kobo) - BigInt(l.waived_kobo);
 const kobo = (v: string) => (parseNairaToKobo(v || '0') ?? 0n).toString();
-const plain = (v: string | bigint) => {
+export const plain = (v: string | bigint) => {
   const k = BigInt(v);
   const rest = k % 100n;
   return `${k / 100n}${rest ? `.${String(rest).padStart(2, '0')}` : ''}`;
@@ -306,6 +307,11 @@ export function QardReceived() {
 }
 
 function ReceiveModal({ onClose }: { onClose: () => void }) {
+  const { can } = useSession();
+  const parties = useApi<{ parties: PartyRow[] }>('/islamic/financing/parties', undefined, {
+    enabled: can('islamic:financing:read'),
+  });
+  const [party, setParty] = useState('');
   const [lender, setLender] = useState('');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState(today());
@@ -322,6 +328,7 @@ function ReceiveModal({ onClose }: { onClose: () => void }) {
           method: 'POST',
           body: {
             lenderName: lender,
+            partyId: party || undefined,
             amountKobo: kobo(amount),
             receivedDate: date,
             dueDate: due || undefined,
@@ -337,12 +344,32 @@ function ReceiveModal({ onClose }: { onClose: () => void }) {
   return (
     <Modal open onClose={onClose} title="Record loan received">
       <form onSubmit={submit} style={formStyle}>
-        <TextField
-          label="Who lent it"
-          required
-          value={lender}
-          onChange={(e) => setLender(e.target.value)}
-        />
+        {(parties.data?.parties ?? []).length > 0 && (
+          <SelectField
+            label="From your financiers"
+            value={party}
+            onChange={(e) => {
+              setParty(e.target.value);
+              const known = parties.data!.parties.find((p) => p.id === e.target.value);
+              if (known) setLender(known.name);
+            }}
+          >
+            <option value="">Someone else</option>
+            {parties.data!.parties.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </SelectField>
+        )}
+        {!party && (
+          <TextField
+            label="Who lent it"
+            required
+            value={lender}
+            onChange={(e) => setLender(e.target.value)}
+          />
+        )}
         <MoneyField
           label="Amount"
           required
