@@ -81,5 +81,9 @@ for t in tenants users journal_entries journal_lines sales_invoices schema_migra
   say "   $t: $r rows in the backup, ${l:-?} live"
 done
 [ "$(count "$restored_psql" tenants)" -gt 0 ] || fail "the backup has no businesses in it"
+# the books themselves: every entry has its lines, and its debits equal its credits
+uneven=$($restored_psql -tAc "SELECT count(*) FROM (SELECT e.id FROM journal_entries e LEFT JOIN journal_lines l ON l.entry_id = e.id GROUP BY e.id HAVING COALESCE(SUM(l.debit), 0) <> COALESCE(SUM(l.credit), 0) OR count(l.id) < 2) x")
+[ "$uneven" = 0 ] || fail "${uneven:-?} journal entries in the backup do not balance"
+say "   every journal entry balances"
 
 say "RESTORE DRILL PASSED: $(basename "$file") can be restored"

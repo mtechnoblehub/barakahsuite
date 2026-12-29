@@ -11,6 +11,7 @@ import { addDays, addMonths } from '../reports/statement-rows.js';
 import { CLOSING_SOURCE, StatementsService } from '../reports/statements.service.js';
 import { fiscalYearStart } from '../reports/statements.logic.js';
 import { ControlChecksService } from './control-checks.service.js';
+import { EntryReviewService } from './entry-review.service.js';
 import { ensureMapped, type LaterMapping, fail, lagosDate } from './shared.js';
 import { fundResultKey } from '../islamic/fund-accounts.js';
 
@@ -37,6 +38,7 @@ export class PeriodsService {
     @Inject(Clock) private readonly clock: Clock,
     @Inject(StatementsService) private readonly statements: StatementsService,
     @Inject(ControlChecksService) private readonly controls: ControlChecksService,
+    @Inject(EntryReviewService) private readonly reviews: EntryReviewService,
   ) {}
   private today = () => lagosDate(this.clock.now());
 
@@ -208,6 +210,18 @@ export class PeriodsService {
         'Registers agree with the books',
         wrong.length ? `Different today: ${wrong.join('; ')}` : null,
         'Customers, suppliers, stock, assets and payroll agree with the books today',
+        '/accounting/reconciliation',
+      );
+      const sorted = new Set(
+        (await this.reviews.waitingIn(tx, { from: p.start, to: p.end })).map((e) => e.entryId),
+      ).size;
+      add(
+        'classification',
+        'Money sorted by hand is in the right account',
+        sorted
+          ? `${sorted === 1 ? 'One entry puts' : `${sorted} entries put`} money received straight into capital, financing or income`
+          : null,
+        'Nothing is waiting to be checked',
         '/accounting/reconciliation',
       );
       const flagged = (

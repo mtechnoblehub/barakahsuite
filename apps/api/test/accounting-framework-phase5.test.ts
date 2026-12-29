@@ -276,7 +276,7 @@ describe('Zakah of the business (B4, AT10)', () => {
   });
 });
 
-describe('money held for others, and an organisation’s own funds (B4, AT11, AT15, AT33)', () => {
+describe('money held for others, and an organisation’s own funds (B4, AT10, AT13, AT15, AT33)', () => {
   let c: Co;
   let approver: string;
   beforeAll(async () => {
@@ -427,7 +427,7 @@ describe('money held for others, and an organisation’s own funds (B4, AT11, AT
   });
 });
 
-describe('Waqf (B4, AT12, AT34)', () => {
+describe('Waqf (B4, AT11, AT34)', () => {
   it('keeps capital and income apart through investing, spending, valuation, sale and the year end', async () => {
     const c = await company('Waqf');
     const w = await fund(c, 'waqf', { treatment: 'own' });
@@ -540,7 +540,7 @@ describe('Waqf (B4, AT12, AT34)', () => {
   });
 });
 
-describe('Qard Hasan (B4, AT13, AT35)', () => {
+describe('Qard Hasan (B4, AT12, AT35)', () => {
   const lend = async (c: Co, naira: number, more: Record<string, unknown> = {}) =>
     (
       await P.post(c.token, '/islamic/qard-hasan', {

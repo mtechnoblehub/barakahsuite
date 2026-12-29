@@ -36,6 +36,7 @@ import { CloseController } from './close.controller.js';
 import { ControlChecksService } from './control-checks.service.js';
 import { JournalTemplateJobs } from './journal-templates.jobs.js';
 import { JournalTemplatesService } from './journal-templates.service.js';
+import { EntryReviewService } from './entry-review.service.js';
 import { PeriodsService } from './periods.service.js';
 import { JournalsService } from './journals.service.js';
 import { SalesService } from './sales.service.js';
@@ -93,6 +94,7 @@ import { CurrenciesService } from './currencies.service.js';
     SettlementsService,
     TaxPaymentsService,
     ControlChecksService,
+    EntryReviewService,
     PeriodsService,
     JournalTemplatesService,
     JournalTemplateJobs,

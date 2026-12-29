@@ -875,6 +875,32 @@ export class InventoryService {
       ?.negative_stock_policy ?? 'block') as 'block' | 'warn' | 'allow';
   }
 
+  /**
+   * Goods cannot leave before they came in: an issue dated in the past must have been possible on that day, and must
+   * not leave any day since then short. `onHand` is what is there now.
+   */
+  async assertThereSince(
+    tx: Tx,
+    at: { itemId: string; warehouseId: string; date: string },
+    onHand: bigint,
+    outQty: bigint,
+    item: { name: string; unit: string | null },
+  ) {
+    const r = await tx.query(
+      `SELECT GREATEST(0, MAX(s))::text AS arrived FROM (
+         SELECT SUM(SUM(quantity_milli)) OVER (ORDER BY movement_date DESC) AS s FROM stock_movements
+          WHERE item_id=$1 AND warehouse_id=$2 AND movement_date > $3::date GROUP BY movement_date) later`,
+      [at.itemId, at.warehouseId, at.date],
+    );
+    const there = onHand - BigInt(r.rows[0]?.arrived ?? 0);
+    if (there - outQty >= 0n) return;
+    throw fail(
+      'INSUFFICIENT_STOCK',
+      409,
+      `Not enough ${item.name} on ${at.date}: ${fmt(there > 0n ? there : 0n)}${item.unit ? ` ${item.unit}` : ''} could be taken out with that date. The rest came in later, or has gone since`,
+    );
+  }
+
   async lockBalance(
     tx: Tx,
     tenantId: string,
@@ -1137,6 +1163,14 @@ export class InventoryService {
               `Not enough ${l.itemName} in source warehouse: ${fmt(curSrc.quantityMilli)}${l.itemUnit ? ` ${l.itemUnit}` : ''} available`,
             );
           }
+          if (negPolicy === 'block')
+            await this.assertThereSince(
+              tx,
+              { itemId: l.itemId, warehouseId, date: i.entryDate },
+              curSrc.quantityMilli,
+              l.baseQtyMilli,
+              { name: l.itemName, unit: l.itemUnit },
+            );
           const taken = await takeLayers(tx, l.itemId, warehouseId, l.baseQtyMilli, method);
           const out = issueFromLayers(curSrc, l.baseQtyMilli, taken, method, l.itemCostPrice);
           // the destination receives exactly the value that left, so total stock value is unchanged
@@ -1273,6 +1307,14 @@ export class InventoryService {
               `Not enough ${l.itemName} in stock: ${fmt(curSrc.quantityMilli)}${l.itemUnit ? ` ${l.itemUnit}` : ''} available`,
             );
           }
+          if (negPolicy === 'block')
+            await this.assertThereSince(
+              tx,
+              { itemId: l.itemId, warehouseId, date: i.entryDate },
+              curSrc.quantityMilli,
+              outQty,
+              { name: l.itemName, unit: l.itemUnit },
+            );
           const taken = await takeLayers(tx, l.itemId, warehouseId, outQty, method);
           const moved = issueFromLayers(curSrc, outQty, taken, method, l.itemCostPrice);
           balances.set(srcKey, moved.next);

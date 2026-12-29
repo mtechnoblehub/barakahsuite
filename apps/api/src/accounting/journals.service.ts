@@ -118,7 +118,10 @@ export class JournalsService {
         journalId: (e.journal_id as string | null) ?? null,
         reversedBy: (e.reversed_by as string | null) ?? null,
 
-        reversible: e.source_type === 'manual_journal' && !e.reversal_of_id && !e.reversed_by,
+        reversible:
+          ['manual_journal', 'bank_statement_line'].includes(e.source_type) &&
+          !e.reversal_of_id &&
+          !e.reversed_by,
         lines: l.rows.map((x) => ({
           code: x.code as string,
           account: x.name as string,
@@ -385,22 +388,22 @@ export class JournalsService {
   }
 
   async reverse(a: Actor, entryId: string, i: { date?: string; reason: string }) {
-    const date = i.date ?? lagosDate(this.clock.now());
+    let date = i.date ?? lagosDate(this.clock.now());
     this.checkDate(date);
     return this.db.forTenant(a.tenantId, async (tx) => {
       await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`reverse:${entryId}`]);
       const e = (
         await tx.query(
-          `SELECT id, entry_no, source_type, reversal_of_id FROM journal_entries WHERE id=$1`,
+          `SELECT id, entry_no, entry_date::text AS day, source_type, reversal_of_id FROM journal_entries WHERE id=$1`,
           [entryId],
         )
       ).rows[0];
       if (!e) throw fail('ENTRY_NOT_FOUND', 404, 'Entry not found');
-      if (e.source_type !== 'manual_journal')
+      if (!['manual_journal', 'bank_statement_line'].includes(e.source_type))
         throw fail(
           'NOT_A_MANUAL_JOURNAL',
           409,
-          'Only a manual journal can be reversed here. Cancel or credit a document from its own page',
+          'Only a manual journal or a bank statement entry can be reversed here. Cancel or credit a document from its own page',
         );
       if (e.reversal_of_id)
         throw fail(
@@ -408,6 +411,11 @@ export class JournalsService {
           409,
           'A reversal cannot be reversed. Write a new journal instead',
         );
+      if (e.source_type === 'bank_statement_line') {
+        // the bank's own date does not change, so the money leaves the books on the day it came in
+        date = e.day;
+        await this.freeable(tx, entryId);
+      }
       const busy = await tx.query(
         `SELECT 1 FROM journal_entries r WHERE r.reversal_of_id=$1
          UNION ALL SELECT 1 FROM manual_journals m JOIN workflow_instances w ON w.id = m.workflow_id
@@ -453,6 +461,25 @@ export class JournalsService {
     });
   }
 
+  /** The statement line an entry was recorded from, when nothing already settled stands on it. */
+  private async freeable(tx: Tx, entryId: string): Promise<string | null> {
+    const l = (
+      await tx.query(
+        `SELECT s.id, EXISTS (SELECT 1 FROM bank_reconciliations r WHERE r.bank_account_id = s.bank_account_id AND r.status = 'finished' AND r.as_of >= s.txn_date) AS settled,
+                EXISTS (SELECT 1 FROM fiscal_periods p WHERE s.txn_date BETWEEN p.start_date AND p.end_date AND p.status = 'closed') AS closed
+           FROM bank_statement_lines s WHERE s.booked_entry_id = $1 FOR UPDATE OF s`,
+        [entryId],
+      )
+    ).rows[0];
+    if (l?.settled || l?.closed)
+      throw fail(
+        l.closed ? 'PERIOD_CLOSED' : 'PERIOD_RECONCILED',
+        409,
+        `${l.closed ? 'That period is closed' : 'That day is already reconciled'}. Write a journal that moves the amount to the right account instead`,
+      );
+    return (l?.id as string | undefined) ?? null;
+  }
+
   async post(a: Actor, id: string) {
     return this.db.forTenant(a.tenantId, (tx) => this.postIn(tx, a, id));
   }
@@ -470,6 +497,7 @@ export class JournalsService {
     await this.wf.transitionSystem(tx, a.tenantId, j.workflow_id, 'post'); // refuses unless approved
     let entryId: string;
     if (j.reverses_entry_id) {
+      const line = await this.freeable(tx, j.reverses_entry_id);
       entryId = (
         await this.posting.reverse(tx, a.tenantId, j.reverses_entry_id, {
           entryDate: j.d,
@@ -477,6 +505,12 @@ export class JournalsService {
           postedBy: a.userId,
         })
       ).id;
+      // the bank's line is free again, to be recorded in the right place
+      if (line)
+        await tx.query(
+          `UPDATE bank_statement_lines SET matched_journal_line_id=NULL, matched_at=NULL, matched_by=NULL, booked_entry_id=NULL WHERE id=$1`,
+          [line],
+        );
     } else {
       const lines = j.lines as Array<{
         accountId: string;

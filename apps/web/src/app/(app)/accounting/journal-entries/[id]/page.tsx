@@ -107,6 +107,12 @@ export default function JournalEntryPage({ params }: { params: Promise<{ id: str
           changes in the books until someone else approves it and it is posted. The original stays
           on record.
         </p>
+        {e.source === 'bank_statement_line' && (
+          <p>
+            It keeps the original date, because the bank’s date does not change. Once it is posted,
+            the bank statement line is free to be recorded again in the right account.
+          </p>
+        )}
         <TextField
           label="Why is it being reversed?"
           value={reason}

@@ -25,6 +25,7 @@ import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
 import { ReportOutput, ReportsService } from '../reports/reports.service.js';
 import { ControlChecksService } from './control-checks.service.js';
+import { EntryReviewService } from './entry-review.service.js';
 import { JournalTemplatesService } from './journal-templates.service.js';
 import { PeriodsService } from './periods.service.js';
 import { lagosDate } from './shared.js';
@@ -33,6 +34,7 @@ const uuid = new ParseUUIDPipe();
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const formatQuery = z.object({ format: z.enum(['json', 'xlsx', 'pdf']).optional() }).strict();
 const useSchema = z.object({ date: date.optional() }).strict();
+const reviewSchema = z.object({ note: z.string().trim().max(300).optional() }).strict();
 const activeSchema = z.object({ active: z.boolean() }).strict();
 const allowSchema = z.object({ allow: z.boolean() }).strict();
 /** closing without anything to explain sends no body at all */
@@ -45,6 +47,7 @@ export class CloseController {
   constructor(
     @Inject(PeriodsService) private readonly periods: PeriodsService,
     @Inject(ControlChecksService) private readonly controls: ControlChecksService,
+    @Inject(EntryReviewService) private readonly reviews: EntryReviewService,
     @Inject(JournalTemplatesService) private readonly templates: JournalTemplatesService,
     @Inject(ReportsService) private readonly reports: ReportsService,
     @Inject(ReportOutput) private readonly out: ReportOutput,
@@ -124,6 +127,22 @@ export class CloseController {
         },
       })),
     }));
+  }
+
+  // ---- money sorted by hand, for a person to look at once
+  @Get('entry-reviews')
+  @RequirePermission('accounting:journal:read')
+  toReview() {
+    return this.reviews.waiting(actor().tenantId);
+  }
+  @Post('entry-reviews/:entryId')
+  @HttpCode(200)
+  @RequirePermission('accounting:journal:approve')
+  confirmEntry(
+    @Param('entryId', uuid) entryId: string,
+    @Body(new ZodValidationPipe(reviewSchema)) b: z.infer<typeof reviewSchema>,
+  ) {
+    return this.reviews.confirm(actor(), entryId, b.note);
   }
 
   // ---- journals used again

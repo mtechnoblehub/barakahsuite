@@ -34,7 +34,10 @@ const mask = (n: string | null) =>
 
 const UNMATCHED_LEDGER = `SELECT jl.id, je.entry_date::text AS date, jl.debit - jl.credit AS amount, COALESCE(jl.memo, je.memo) AS memo, je.source_type, je.entry_no, je.reversal_of_id IS NOT NULL AS reversal
   FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
- WHERE jl.account_id = $1 AND NOT EXISTS (SELECT 1 FROM bank_statement_lines s WHERE s.matched_journal_line_id = jl.id)`;
+ WHERE jl.account_id = $1 AND NOT EXISTS (SELECT 1 FROM bank_statement_lines s WHERE s.matched_journal_line_id = jl.id)
+   -- a statement line recorded wrongly and taken back on the same day: the two undo each other
+   AND NOT (je.source_type = 'bank_statement_line' AND EXISTS (SELECT 1 FROM journal_entries r WHERE r.reversal_of_id = je.id AND r.entry_date = je.entry_date))
+   AND NOT EXISTS (SELECT 1 FROM journal_entries o WHERE o.id = je.reversal_of_id AND o.source_type = 'bank_statement_line' AND o.entry_date = je.entry_date)`;
 
 const ledgerView = (x: any) => ({
   id: x.id,
@@ -863,10 +866,15 @@ export class BankingService {
         );
       const amount = BigInt(l.amount);
       const abs = amount < 0n ? -amount : amount;
+      // one source is posted only once, so a line recorded again after a reversal is a new event
+      const before = await tx.query(
+        `SELECT 1 FROM journal_entries WHERE source_type='bank_statement_line' AND source_id=$1 LIMIT 1`,
+        [lineId],
+      );
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: l.txn_d,
         sourceType: 'bank_statement_line',
-        sourceId: lineId,
+        sourceId: before.rowCount ? randomUUID() : lineId,
         journalType: amount < 0n ? 'J10' : 'J09',
         currency: b.currency,
         memo: i.memo ?? `${l.description}${l.reference ? ` (${l.reference})` : ''}`.slice(0, 200),

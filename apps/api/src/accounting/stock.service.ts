@@ -163,6 +163,8 @@ export class StockService {
             `Not enough ${info.name} in stock: ${fmt(cur.quantityMilli)}${info.unit ? ` ${info.unit}` : ''} on hand`,
           );
         }
+        if (opts.checkNegative && negPolicy === 'block')
+          await this.inventory.assertThereSince(tx, m, cur.quantityMilli, outQty, info);
         const taken = await takeLayers(tx, m.itemId, m.warehouseId, outQty, method);
         const moved = issueFromLayers(cur, outQty, taken, method, m.unitCost ?? info.costPrice);
         balances.set(key, moved.next);

@@ -1,0 +1,109 @@
+# Accounting acceptance results
+
+Results for the 40 acceptance tests in section 18 of the *Barakah Suite Accounting Module* specification (v1.0), checked on 29 December 2026.
+
+**38 pass, 1 passes in part, and 1 does not apply.** Every result rests on an automated test that anyone can run again. Passing means the software behaves as specified. It does not replace the approvals listed at the end.
+
+## Results
+
+Evidence names a test file in `apps/api/test`. "P1" to "P7" stand for `accounting-framework-phase1.test.ts` to `accounting-framework-phase7.test.ts`.
+
+| ID | Area | Result | What was shown | Evidence |
+|---|---|---|---|---|
+| AT01 | Sales | Pass | Invoices, receipts, returns and advances agree with what customers owe | P7 "one business, every register"; P3 part 1 |
+| AT02 | Purchases | Pass | Bills, advances and supplier payments agree with what is owed to suppliers | P7 "one business, every register"; P3 part 3 |
+| AT03 | Inventory | Pass | The stock register and the stock account hold the same value | P7 "one business, every register"; P1 part 3 |
+| AT04 | Payroll | Pass | Salaries and deductions agree before and after payment | P7 "one business, every register"; `payroll` |
+| AT05 | Banking | Pass | A statement cannot be reconciled while it disagrees with the books | `banking`; P7 "a bank statement line recorded in the wrong account" |
+| AT06 | Pay/POS | Pass | ₦100,000 sold, ₦98,500 received and a ₦1,500 fee, each counted once | P3 part 2 |
+| AT07 | Assets | Pass | The asset register and depreciation agree with the books | P7 "one business, every register"; `assets` |
+| AT08 | Financiers | Pass | Capital, principal and approved profit stay apart | P6 "financiers" |
+| AT09 | Islamic contracts | Pass | Each contract posts by its own rules, only after approval | P6 "Islamic contracts" |
+| AT10 | Zakah | Pass | The business's own Zakah and Zakah held for others are separate | P5 "Zakah of the business", "money held for others" |
+| AT11 | Waqf | Pass | Capital and income are kept apart | P5 "Waqf" |
+| AT12 | Qard Hasan | Pass | Principal, repayments and forgiveness agree | P5 "Qard Hasan" |
+| AT13 | Sadaqah | Pass | Donations and distributions agree | P5 "money held for others" |
+| AT14 | Cooperative | **In part** | A member's savings are recorded as owed to the member, never as income. There is no Cooperative module: contributions are entered by journal | P7 "what is not a sale" |
+| AT15 | Fund accounting | Pass | Restricted money is refused for other uses | P5 "money held for others" |
+| AT16 | Journals | Pass | Unbalanced and repeated postings are refused, by the app and by the database | P7 "deliberate failures"; P4 "journals"; `ledger.db`; `ledger.engine` |
+| AT17 | Trial balance | Pass | The difference between debits and credits is zero | P7 "one business, every register"; P4 "Appendix B" |
+| AT18 | Profit and loss | Pass | Capital, financing and deposits never appear as sales | P7 "what is not a sale" |
+| AT19 | Balance sheet | Pass | Assets equal liabilities plus equity | P7 "one business, every register"; P4 "Appendix B" |
+| AT20 | Cash flow | Pass | Closing cash equals the cash and bank accounts | P7 "one business, every register"; P4 "Appendix B" |
+| AT21 | Period closure | Pass | Nothing enters a closed period; only an approver may reopen one, with a reason | P7 "deliberate failures"; P4 "closing"; P1 part 1 |
+| AT22 | Audit history | Pass | Every entry records its source, who posted it and when. Entries cannot be edited or deleted | P7 "deliberate failures"; `audit`; `ledger.db` |
+| AT23 | Recovery | Pass | A posting cut off halfway leaves nothing, and trying again records it once | P7 "deliberate failures"; `ledger.engine` |
+| AT24 | Tenant isolation | Pass | One business cannot see or use another's books | P7 "two businesses with the same references"; `rls` |
+| AT25 | AI accounting | **Not applicable** | The app has no AI accounting. Entries sent by outside software arrive as drafts and pass the same checks, so the route exists if AI is added | P7 "entries from outside" |
+| AT26 | Owner's personal spending | Pass | Recorded as drawings, it does not reduce profit. The app cannot tell by itself that a purchase was personal | P7 "what is not a sale" |
+| AT27 | Sale paid in a later period | Pass | Revenue when sold, cash when paid | P7 "a sale paid for in a later period" |
+| AT28 | Payment retries | Pass | Repeated notices from the payment provider make one receipt | `invoice-payments`; `virtual-accounts` |
+| AT29 | Transfer to own wallet | Pass | No income, expense or cash flow | P7 "what is not a sale"; P4 "Appendix B" |
+| AT30 | Sale recorded as capital | Pass | The entry is listed for review with the unpaid invoice it matches, and the closing checklist asks about it | P7 "a sale written down as capital" |
+| AT31 | Credit note and part refund | Pass | Revenue is corrected, the refund is limited to what is owed, and the original stays | P1 parts 3 and 6; P3 part 1 |
+| AT32 | Supplier prepayment | Pass | Used on the bill without paying or counting the cost twice | P3 part 3 |
+| AT33 | Zakah for ordinary costs | Pass | Refused unless a written authority is recorded and a second person agrees; it then stays flagged | P5 "money held for others" |
+| AT34 | Waqf restrictions | Pass | Capital and income have separate balances and separate spending rules | P5 "Waqf" |
+| AT35 | Qard Hasan part repaid, part forgiven | Pass | Principal and allowance agree, and the debt never grows | P5 "Qard Hasan" |
+| AT36 | Correcting an earlier period | Pass | Corrected by an approved, linked reversal; closed periods stay protected | P4 "Appendix B"; P7 "a bank statement line recorded in the wrong account" |
+| AT37 | Closing twice | Pass | Closing again changes nothing | P4 "Appendix B" |
+| AT38 | Cash but no sales | Pass | Shown as financing, with no revenue | P7 "what is not a sale" |
+| AT39 | Filtered export | Pass | The export has the totals and filter shown on screen | P4 "closing" |
+| AT40 | Same reference in two businesses | Pass | Both keep their own entry, with no access to the other's | P7 "two businesses with the same references" |
+
+## Deliberate failures
+
+| Attempt | What happens |
+|---|---|
+| Unbalanced journal | Refused |
+| The same payment sent five times | One payment |
+| Deleting a posted invoice or entry | Refused, in the database too |
+| Changing a closed period | Refused |
+| Selling more than is in stock | Refused, unless the business has chosen to allow it |
+| Backdating stock out to before it came in | Refused in the same way |
+| Refunding more than was paid | Refused |
+| Posting cut off halfway | Nothing is saved |
+| Personal spending | Recorded as drawings when the user chooses that account |
+| Using another business's entry | "Not found" |
+| Leaving out an exchange rate | The books are in naira only, so an invoice in another currency is refused |
+| Skipping approval | Refused |
+| Paying another customer's invoice | Refused |
+| Restoring from a backup | Restored books match the original |
+| Sharing the same profit twice | Refused |
+| Treating a deposit as a sale | Recorded as owed to the customer |
+| One sale through POS and the marketplace | POS sales are recorded once. Marketplace sales are not posted to the books, so this pair could not be tested |
+
+## Not built
+
+- A Cooperative module
+- AI accounting
+- Posting marketplace sales to the books
+- Books in more than one currency, and the foreign currency line in the cash flow
+- Combining several companies into one set of statements
+
+## Approvals still needed
+
+The specification asks each of these to approve its own controls before release.
+
+| Who | What to approve |
+|---|---|
+| Finance | The 14 accounts added to the specification's list, including Waqf income and upkeep and 1713 "Murabaha goods awaiting sale" |
+| Finance | A difference between the order price and the bill price goes to cost of sales |
+| Finance and Shariah | Whether each charity holds Zakah and Sadaqah for others or as its own fund |
+| Finance and Shariah | Murabaha and long Ijarah profit is counted in proportion to each payment |
+| Finance and Shariah | When a partner's capital is a debt and when it is a share in the business |
+| Shariah | Non-halal income is held as money to give away, not as income |
+| Shariah | The accounting for Kafala, Rahn and Hawala, which are records only until approved |
+| Compliance | Who may record goods received, and whether staff limited to one branch may see whole-company reports |
+| Product | The items under "Not built" |
+| Engineering | These results, and a restore drill on the live server |
+
+## Running the tests again
+
+From `apps/api`, with the test database running:
+
+```
+npx vitest run test/accounting-framework-phase7.test.ts
+```
+
+Leave out the file name to run everything. The restore drill is `infra/server/scripts/restore-drill.sh`.
