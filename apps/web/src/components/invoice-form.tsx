@@ -802,26 +802,6 @@ export function InvoiceForm({
                   : formatNaira(totals.vat)}
               </dd>
             </div>
-            {(totals.vat > 0n || vatWithheld) && (
-              <div style={{ display: 'block', paddingBlock: 4 }}>
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    fontSize: 13,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={vatWithheld}
-                    onChange={(e) => setVatWithheld(e.target.checked)}
-                  />
-                  <span>Withholding VAT (customer remits VAT directly to FIRS)</span>
-                </label>
-              </div>
-            )}
             {vatWithheld && totals.vat > 0n && (
               <div>
                 <dt>Less: Withholding VAT</dt>
@@ -869,6 +849,25 @@ export function InvoiceForm({
               </div>
             )}
           </dl>
+          {(totals.vat > 0n || vatWithheld) && (
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 13,
+                marginBlockStart: 12,
+                cursor: 'pointer',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={vatWithheld}
+                onChange={(e) => setVatWithheld(e.target.checked)}
+              />
+              <span>Withholding VAT (customer remits VAT directly to FIRS)</span>
+            </label>
+          )}
         </div>
       </div>
 
