@@ -84,27 +84,29 @@ describe('default chart', () => {
   it('follows one numbering pattern per account type', () => {
     const lead = { asset: '1', liability: '2', equity: '3', income: '4' } as const;
     for (const a of DEFAULT_CHART) {
-      if (a.type === 'expense') expect(['5', '6']).toContain(a.code[0]);
-      else expect(a.code[0]).toBe(lead[a.type]);
+      // 7000 holds other income and other expense side by side, as the framework lists them
+      if (a.type === 'expense') expect(['5', '6', '7', '8'], a.code).toContain(a.code[0]);
+      else if (a.type === 'income') expect(['4', '7'], a.code).toContain(a.code[0]);
+      else expect(a.code[0], a.code).toBe(lead[a.type]);
     }
   });
   it('contains every Islamic account the PRD lists, as system accounts', () => {
-    const names = [
-      'Murabaha receivables',
-      'Ijarah receivables',
-      'Zakah payable',
-      'Waqf fund',
-      'Sadaqah fund',
-      'Qard hasan fund',
-      'Musharakah income',
-      'Mudarabah income',
-      'Takaful contributions',
-      'Non-Sharia-compliant income',
-      'Purification account',
-      'Zakah distribution',
-      'Charity distribution',
+    const codes = [
+      '1706', // Murabaha receivable
+      '1710', // Ijarah receivable
+      '2401', // Zakah payable
+      '3401', // Waqf
+      '3405', // Sadaqah
+      '3406', // Qard Hasan
+      '4203', // Musharakah income
+      '4202', // Mudarabah income
+      '6217', // Takaful contributions
+      '2406.1', // non-compliant income
+      '2406.2', // purification
+      '8201', // Zakah distribution
+      '6601', // charity distribution
     ];
-    for (const n of names) expect(DEFAULT_CHART.find((a) => a.name === n)?.system, n).toBe(true);
+    for (const c of codes) expect(DEFAULT_CHART.find((a) => a.code === c)?.system, c).toBe(true);
   });
 });
 
@@ -205,7 +207,7 @@ describe('a freshly provisioned company can keep books straight away', () => {
           currency: 'NGN',
           lines: [
             { accountCode: '1000', debit: 5n },
-            { accountCode: '4000', credit: 5n },
+            { accountCode: '4101', credit: 5n },
           ],
         }),
       ),

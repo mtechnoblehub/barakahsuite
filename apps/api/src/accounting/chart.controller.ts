@@ -8,14 +8,21 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import type { z } from 'zod';
-import { accountSchema, importAccountsSchema, updateAccountSchema } from '@barakah/contracts';
+import {
+  accountSchema,
+  importAccountsSchema,
+  setMappingSchema,
+  updateAccountSchema,
+} from '@barakah/contracts';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
+import { ChartMoveService } from './chart-move.service.js';
 import { ChartService } from './chart.service.js';
 
 const uuid = new ParseUUIDPipe();
@@ -23,7 +30,10 @@ const uuid = new ParseUUIDPipe();
 @Controller('accounting')
 @RequireModule('accounting')
 export class ChartController {
-  constructor(@Inject(ChartService) private readonly chart: ChartService) {}
+  constructor(
+    @Inject(ChartService) private readonly chart: ChartService,
+    @Inject(ChartMoveService) private readonly mover: ChartMoveService,
+  ) {}
 
   @Get('chart')
   @RequirePermission('accounting:account:read')
@@ -46,6 +56,37 @@ export class ChartController {
     @Body(new ZodValidationPipe(importAccountsSchema)) b: z.infer<typeof importAccountsSchema>,
   ) {
     return this.chart.importCsv(actor(), b);
+  }
+
+  /** What moving to the framework's account numbers would change. */
+  @Get('chart/framework-move')
+  @RequirePermission('accounting:account:edit')
+  previewMove() {
+    return this.mover.preview(actor().tenantId);
+  }
+
+  // it renumbers the whole chart, so it takes whoever may close the books
+  @Post('chart/framework-move')
+  @HttpCode(200)
+  @RequirePermission('accounting:period:approve')
+  move() {
+    return this.mover.move(actor());
+  }
+
+  @Get('account-mappings')
+  @RequirePermission('accounting:account:read')
+  mappings() {
+    return this.chart.mappings(actor().tenantId);
+  }
+
+  @Put('account-mappings/:key')
+  @HttpCode(204)
+  @RequirePermission('accounting:account:edit')
+  async setMapping(
+    @Param('key') key: string,
+    @Body(new ZodValidationPipe(setMappingSchema)) b: z.infer<typeof setMappingSchema>,
+  ) {
+    await this.chart.setMapping(actor(), key, b.accountId);
   }
 
   @Post('accounts')

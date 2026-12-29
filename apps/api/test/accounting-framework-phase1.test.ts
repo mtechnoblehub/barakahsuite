@@ -227,7 +227,7 @@ describe('3. goods a customer sends back', () => {
         {
           description: 'Rice',
           itemId,
-          accountId: accounts.find((a: { code: string }) => a.code === '1400').id,
+          accountId: accounts.find((a: { code: string }) => a.code === '1301').id,
           quantity: '10',
           unitPrice,
           taxRateBp: 0,
@@ -359,7 +359,7 @@ describe('5. amortization in the cash flow statement', () => {
       await tx.query(
         `INSERT INTO journal_lines (id, tenant_id, entry_id, line_no, account_id, debit, credit)
          VALUES ($1,$3,$4,1,$5,500000,0), ($2,$3,$4,2,$6,0,500000)`,
-        [randomUUID(), randomUUID(), c.id, entry, await acc('6510'), await acc('1630')],
+        [randomUUID(), randomUUID(), c.id, entry, await acc('6502'), await acc('1605')],
       );
     });
     const f = (

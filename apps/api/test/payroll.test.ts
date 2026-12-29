@@ -242,7 +242,7 @@ describe('Payroll module (M4-S3)', () => {
     expect(sumDr).toBe(sumCr);
     expect(sumDr).toBe(BigInt(posted.totalGross) + BigInt(posted.totalPensionEmployer));
 
-    const payeLine = jLines.rows.find((r) => r.code === '2410');
+    const payeLine = jLines.rows.find((r) => r.code === '2202');
     expect(String(payeLine?.credit)).toBe(posted.totalPaye);
 
     // 10. Mark paid -> posts DR Salaries Payable / CR Bank (PAY-011)

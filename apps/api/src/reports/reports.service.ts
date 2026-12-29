@@ -1014,8 +1014,7 @@ export class ReportsService {
         (
           await tx.query(
             `SELECT account_id FROM account_mappings WHERE key = 'ACCUM_DEPRECIATION'
-           UNION SELECT accum_dep_account_id FROM asset_categories WHERE accum_dep_account_id IS NOT NULL
-           UNION SELECT id FROM accounts WHERE is_system AND code IN ('1610', '1630')`,
+           UNION SELECT accum_dep_account_id FROM asset_categories WHERE accum_dep_account_id IS NOT NULL`,
           )
         ).rows.map((x) => x.account_id as string);
       const f = cashFlow(

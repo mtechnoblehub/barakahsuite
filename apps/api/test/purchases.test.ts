@@ -64,9 +64,11 @@ async function company(): Promise<Co> {
   const l = await http.post('/auth/login').send({ email, password: PASSWORD }).expect(200);
   const tenantId = r.body.tenantId;
   const exp = await db.forTenant(tenantId, async (tx) =>
-    (await tx.query(`SELECT id FROM accounts WHERE type='expense' ORDER BY code LIMIT 2`)).rows.map(
-      (x) => x.id as string,
-    ),
+    (
+      await tx.query(
+        `SELECT id FROM accounts WHERE type='expense' AND subtype <> 'header' ORDER BY code LIMIT 2`,
+      )
+    ).rows.map((x) => x.id as string),
   );
   return { tenantId, userId: r.body.userId, token: l.body.accessToken, exp };
 }

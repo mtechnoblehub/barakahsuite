@@ -27,7 +27,7 @@ export async function listAccounts(
 ) {
   return db.forTenant(tenantId, async (tx) => {
     const r = await tx.query(
-      `SELECT id, code, name, type, subtype, is_active FROM accounts
+      `SELECT id, code, name, type, subtype, is_control, is_active FROM accounts
         WHERE ($1::text IS NULL OR type = $1) AND ($2::boolean IS NULL OR is_active = $2) ORDER BY code`,
       [q.type ?? null, q.active ?? null],
     );
@@ -38,6 +38,7 @@ export async function listAccounts(
         name: x.name as string,
         type: x.type as string,
         subtype: x.subtype as string | null,
+        isControl: x.is_control as boolean,
         isActive: x.is_active as boolean,
       })),
     };

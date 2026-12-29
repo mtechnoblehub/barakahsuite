@@ -108,7 +108,7 @@ describe('opening balance on a new bank account', () => {
     expect(mine.balance ?? mine.ledgerBalance).toBe('25000000');
     const tb = (await http.get('/accounting/reports/trial-balance').set(auth(c)).expect(200)).body;
     expect(tb.balanced).toBe(true);
-    expect(tb.lines.find((l: any) => l.code === '3100').credit).toBe('25000000');
+    expect(tb.lines.find((l: any) => l.code === '3101').credit).toBe('25000000');
   });
   it('refuses a future date', async () => {
     const c = await company();
@@ -264,7 +264,7 @@ describe('manual journals need approval, and can be reversed', () => {
     const accts = (await http.get('/accounting/accounts?active=true').set(auth(c)).expect(200)).body
       .accounts;
     const asset = accts.find((a: any) => a.type === 'asset' && a.subtype !== 'header').id;
-    const capital = accts.find((a: any) => a.code === '3100').id;
+    const capital = accts.find((a: any) => a.code === '3101').id;
     return { asset, capital };
   }
   const draft = async (c: Co, over: Record<string, unknown> = {}) => {
@@ -284,7 +284,7 @@ describe('manual journals need approval, and can be reversed', () => {
   };
   const inBooks = async (c: Co) =>
     (await http.get('/accounting/reports/trial-balance').set(auth(c)).expect(200)).body.lines.find(
-      (l: any) => l.code === '3100',
+      (l: any) => l.code === '3101',
     );
 
   it('a draft changes nothing until it is approved by someone else and posted', async () => {
@@ -376,7 +376,7 @@ describe('manual journals need approval, and can be reversed', () => {
         .expect(201)
     ).body;
     expect(rev.reverses.id).toBe(posted.entryId);
-    expect(rev.lines.find((l: any) => l.debit !== '0' && l.code === '3100')).toBeTruthy(); // mirrored
+    expect(rev.lines.find((l: any) => l.debit !== '0' && l.code === '3101')).toBeTruthy(); // mirrored
     await http
       .post(`/accounting/journal-entries/${posted.entryId}/reverse`)
       .set(auth(c))

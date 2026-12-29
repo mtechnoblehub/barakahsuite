@@ -1,3 +1,4 @@
+import type { JournalType } from '@barakah/contracts';
 import { DomainError } from '../../../common/domain-error.js';
 
 export interface PostingLine {
@@ -20,6 +21,8 @@ export interface PostingRequest {
   currency: string;
   memo?: string;
   postedBy?: string;
+  /** J01 to J42; left out, it follows from the source (and from cash or bank) */
+  journalType?: JournalType;
   lines: PostingLine[];
 }
 
@@ -57,6 +60,22 @@ export function validatePosting(req: PostingRequest): NormalLine[] {
   if (debits !== credits)
     throw err('UNBALANCED_ENTRY', `Debits (${debits}) must equal credits (${credits})`);
   return lines;
+}
+
+const MONEY_IN = new Set(['receipt']);
+const MONEY_OUT = new Set(['supplier_payment', 'requisition', 'expense', 'expense_reimbursement']);
+
+/** What the source alone does not say: whether money moved through cash or a bank. Null leaves it to the source. */
+export function journalTypeOf(req: PostingRequest): JournalType | null {
+  if (req.journalType) return req.journalType;
+  const cash = (side: 'debit' | 'credit') =>
+    req.lines.some((l) => l.accountKey === 'CASH' && (l[side] ?? 0n) > 0n);
+  if (MONEY_IN.has(req.sourceType) && cash('debit')) return 'J07';
+  if (MONEY_OUT.has(req.sourceType) && cash('credit')) return 'J08';
+  // an expense a member of staff paid for is owed, not paid
+  if (req.sourceType === 'expense' && req.lines.some((l) => l.accountKey === 'EMP_PAYABLE'))
+    return 'J19';
+  return null;
 }
 
 export function mirrorLines<T extends { debit: bigint; credit: bigint }>(lines: T[]): T[] {

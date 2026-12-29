@@ -265,7 +265,7 @@ describe('Qard Hasan to staff, repaid through payroll', () => {
     const cr = after.lines.reduce((s, l) => s + BigInt(l.credit), 0n);
     expect(dr).toBe(cr);
     expect(after.lines.find((l) => l.subtype === 'qard_staff_receivable')?.credit).toBe('10000000');
-    expect(after.lines.find((l) => l.code === '2150')?.credit).toBe('300000');
+    expect(after.lines.find((l) => l.code === '2210')?.credit).toBe('300000');
     expect(after.empPayable).toBe(1);
 
     // The ledger follows the loan: lent 250,000 (DR), 100,000 back through payroll, 50,000 paid directly.

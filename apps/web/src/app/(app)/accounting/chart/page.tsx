@@ -3,6 +3,7 @@ import {
   Alert,
   Badge,
   Button,
+  buttonClass,
   EmptyState,
   Money,
   PageHead,
@@ -10,10 +11,12 @@ import {
   Skeleton,
   useToast,
 } from '@barakah/ui';
+import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { ChartAccountForm } from '@/components/chart-account-form';
 import { ChartImport } from '@/components/chart-import';
+import { ChartMove } from '@/components/chart-move';
 import { api, apiFile, saveFile } from '@/lib/api';
 import { messageFor } from '@/lib/messages';
 import { useApi } from '@/lib/queries';
@@ -33,7 +36,7 @@ export default function ChartPage() {
   const { can } = useSession();
   const toast = useToast();
   const qc = useQueryClient();
-  const q = useApi<{ accounts: ChartAccount[] }>('/accounting/chart');
+  const q = useApi<{ version: string; accounts: ChartAccount[] }>('/accounting/chart');
   const [show, setShow] = useState<'active' | 'all'>('active');
   const [form, setForm] = useState<{ account?: ChartAccount; parentId?: string } | null>(null);
   const [importing, setImporting] = useState(false);
@@ -76,6 +79,9 @@ export default function ChartPage() {
         sub="The accounts your transactions are recorded in. Invoices, bills, expenses and payments post to the right ones automatically."
         actions={
           <>
+            <Link className={buttonClass('secondary')} href="/accounting/chart/mappings">
+              Posting accounts
+            </Link>
             {can('accounting:account:export') && (
               <Button
                 allowReadOnly
@@ -103,6 +109,7 @@ export default function ChartPage() {
         }
       />
       {Boolean(act.error) && <Alert tone="danger">{messageFor(act.error)}</Alert>}
+      {q.data?.version === 'classic' && can('accounting:period:approve') && <ChartMove />}
       <div className="toolbar">
         <SelectField
           label="Show"
@@ -145,7 +152,10 @@ export default function ChartPage() {
                         >
                           {a.isGroup ? <strong>{a.name}</strong> : a.name}{' '}
                           {!a.isActive && <Badge tone="neutral">Inactive</Badge>}{' '}
-                          {a.isSystem && <Badge tone="info">System</Badge>}
+                          {a.isSystem && <Badge tone="info">System</Badge>}{' '}
+                          {a.isControl && <Badge tone="neutral">Control</Badge>}
+                          {a.formerCode && <span className="muted small"> Was {a.formerCode}</span>}
+                          {a.description && <div className="muted small">{a.description}</div>}
                         </div>
                       </td>
                       <td className="num-col">

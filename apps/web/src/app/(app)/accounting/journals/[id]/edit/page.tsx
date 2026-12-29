@@ -16,7 +16,7 @@ export default function EditJournalPage({ params }: { params: Promise<{ id: stri
   return (
     <>
       <PageHead title={`Edit ${j.number}`} />
-      <JournalForm draft={{ id: j.id, date: j.date, memo: j.memo, lines: j.lines }} />
+      <JournalForm draft={{ id: j.id, date: j.date, memo: j.memo, type: j.type, lines: j.lines }} />
     </>
   );
 }

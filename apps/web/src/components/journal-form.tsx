@@ -1,4 +1,5 @@
 'use client';
+import { JOURNAL_TYPES, type JournalType, MANUAL_JOURNAL_TYPES } from '@barakah/contracts';
 import {
   Alert,
   Button,
@@ -6,6 +7,7 @@ import {
   formatNaira,
   Icon,
   parseNairaToKobo,
+  SelectField,
   TextField,
   useToast,
 } from '@barakah/ui';
@@ -32,6 +34,7 @@ export interface JournalDraft {
   id: string;
   date: string;
   memo: string;
+  type: JournalType;
   lines: Array<{ accountId: string; debit: string; credit: string }>;
 }
 
@@ -47,6 +50,7 @@ export function JournalForm({ draft }: { draft?: JournalDraft }) {
   );
   const [date, setDate] = useState(draft?.date ?? lagosToday());
   const [memo, setMemo] = useState(draft?.memo ?? '');
+  const [type, setType] = useState<JournalType>(draft?.type ?? 'J01');
   const [lines, setLines] = useState<Line[]>(
     draft
       ? draft.lines.map((l) => ({
@@ -85,6 +89,7 @@ export function JournalForm({ draft }: { draft?: JournalDraft }) {
           body: {
             date,
             memo: memo.trim(),
+            type,
             lines: parsed.map((x) => ({
               accountId: x.l.accountId,
               ...(x.d! > 0n ? { debit: x.d!.toString() } : { credit: x.c!.toString() }),
@@ -111,6 +116,22 @@ export function JournalForm({ draft }: { draft?: JournalDraft }) {
               onChange={(e) => setDate(e.target.value)}
               required
             />
+            <SelectField
+              label="Type"
+              value={type}
+              onChange={(e) => setType(e.target.value as JournalType)}
+              hint={
+                type === 'J02'
+                  ? 'For the balances you start with.'
+                  : 'Customer, supplier, stock and staff expense balances can only be set by an opening balance.'
+              }
+            >
+              {MANUAL_JOURNAL_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {JOURNAL_TYPES[t]}
+                </option>
+              ))}
+            </SelectField>
             <TextField
               label="Description"
               value={memo}
@@ -148,7 +169,11 @@ export function JournalForm({ draft }: { draft?: JournalDraft }) {
                       >
                         <option value="">Choose…</option>
                         {accounts.data?.accounts
-                          .filter((a) => a.subtype !== 'header')
+                          .filter(
+                            (a) =>
+                              a.subtype !== 'header' &&
+                              (!a.isControl || type === 'J02' || a.id === x.l.accountId),
+                          )
                           .map((a) => (
                             <option key={a.id} value={a.id}>
                               {a.code} {a.name}

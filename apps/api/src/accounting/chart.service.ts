@@ -1,7 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type { z } from 'zod';
-import { ACCOUNT_TYPES, type accountSchema, type updateAccountSchema } from '@barakah/contracts';
+import {
+  ACCOUNT_CLASSES,
+  ACCOUNT_MAPPING_KEYS,
+  ACCOUNT_TYPES,
+  type AccountClassKey,
+  type AccountMappingKey,
+  type accountSchema,
+  type MappingDef,
+  type updateAccountSchema,
+} from '@barakah/contracts';
 import { AuditService } from '../audit/audit.service.js';
 import { csvRow } from '../audit/csv.js';
 import { DbService, type Tx } from '../db/db.service.js';
@@ -11,6 +20,12 @@ import { fail } from './shared.js';
 type Type = (typeof ACCOUNT_TYPES)[number];
 
 const debitNormal = (t: string) => t === 'asset' || t === 'expense';
+/** Classes whose normal balance is the opposite of their kind. */
+const CONTRA: ReadonlySet<string | undefined> = new Set([
+  'accum_depreciation',
+  'drawings',
+  'contra_revenue',
+]);
 export const IMPORT_MAX_ACCOUNTS = 500;
 
 export interface ImportAccountRow {
@@ -30,6 +45,11 @@ interface Row {
   is_active: boolean;
   is_system: boolean;
   flags: { header?: boolean } | null;
+  subtype: string;
+  description: string | null;
+  is_control: boolean;
+  is_contra: boolean;
+  former_code: string | null;
 }
 
 @Injectable()
@@ -42,7 +62,7 @@ export class ChartService {
   private async all(tx: Tx): Promise<Row[]> {
     return (
       await tx.query(
-        `SELECT id, code, name, type, parent_id, is_active, is_system, flags FROM accounts ORDER BY code`,
+        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code FROM accounts ORDER BY code`,
       )
     ).rows as Row[];
   }
@@ -71,7 +91,10 @@ export class ChartService {
       };
       const rolled = (r: Row): bigint =>
         (kids.get(r.id) ?? []).reduce((t, k) => t + rolled(k), own(r));
+      const version = (await tx.query(`SELECT chart_version FROM tenant_settings`)).rows[0]
+        ?.chart_version as string | undefined;
       return {
+        version: version ?? 'classic',
         accounts: rows.map((r) => ({
           id: r.id,
           code: r.code,
@@ -81,6 +104,11 @@ export class ChartService {
           isActive: r.is_active,
           isSystem: r.is_system,
           isGroup: Boolean(r.flags?.header),
+          accountClass: r.subtype,
+          description: r.description,
+          isControl: r.is_control,
+          normalBalance: debitNormal(r.type) !== r.is_contra ? 'debit' : 'credit',
+          formerCode: r.former_code,
 
           hasPostings: sums.has(r.id),
 
@@ -124,7 +152,7 @@ export class ChartService {
   private async load(tx: Tx, id: string): Promise<Row> {
     const r = (
       await tx.query(
-        `SELECT id, code, name, type, parent_id, is_active, is_system, flags FROM accounts WHERE id=$1 FOR UPDATE`,
+        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code FROM accounts WHERE id=$1 FOR UPDATE`,
         [id],
       )
     ).rows[0];
@@ -174,18 +202,21 @@ export class ChartService {
     if ((await tx.query(`SELECT 1 FROM accounts WHERE code=$1`, [i.code])).rowCount)
       throw fail('CODE_TAKEN', 409, `Account code ${i.code} is already used`);
     await this.checkParent(tx, i.type, i.parentId);
+    this.checkClass(i.type, i.accountClass);
     const id = randomUUID();
     await tx.query(
-      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, flags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, flags, description, is_contra) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
       [
         id,
         a.tenantId,
         i.code,
         i.name,
         i.type,
-        i.isGroup ? 'header' : 'general',
+        i.isGroup ? 'header' : (i.accountClass ?? 'general'),
         i.parentId ?? null,
         JSON.stringify(i.isGroup ? { header: true } : {}),
+        i.description ?? null,
+        !i.isGroup && CONTRA.has(i.accountClass),
       ],
     );
     await this.audit.record(tx, {
@@ -228,13 +259,25 @@ export class ChartService {
           );
         await this.checkParent(tx, cur.type, i.parentId, id);
       }
+      if (i.accountClass !== undefined && i.accountClass !== cur.subtype) {
+        if (cur.is_system || mapped || cur.flags?.header)
+          throw fail(
+            'CLASS_LOCKED',
+            409,
+            'The system relies on what this account is, so its class cannot change',
+          );
+        this.checkClass(cur.type, i.accountClass);
+      }
       await tx.query(
-        `UPDATE accounts SET code=$2, name=$3, parent_id=$4, updated_at=now() WHERE id=$1`,
+        `UPDATE accounts SET code=$2, name=$3, parent_id=$4, subtype=$5, description=$6, is_contra=$7, updated_at=now() WHERE id=$1`,
         [
           id,
           i.code ?? cur.code,
           i.name ?? cur.name,
           i.parentId === undefined ? cur.parent_id : i.parentId,
+          i.accountClass ?? cur.subtype,
+          i.description === undefined ? cur.description : i.description || null,
+          i.accountClass === undefined ? cur.is_contra : CONTRA.has(i.accountClass),
         ],
       );
       await this.audit.record(tx, {
@@ -247,6 +290,9 @@ export class ChartService {
         changes: {
           ...(i.name && i.name !== cur.name ? { name: { from: cur.name, to: i.name } } : {}),
           ...(i.code && i.code !== cur.code ? { code: { from: cur.code, to: i.code } } : {}),
+          ...(i.accountClass && i.accountClass !== cur.subtype
+            ? { class: { from: cur.subtype, to: i.accountClass } }
+            : {}),
         },
       });
     });
@@ -309,6 +355,136 @@ export class ChartService {
         entityType: 'account',
         entityId: id,
         summary: `Account ${cur.code} ${cur.name} ${active ? 'reactivated' : 'deactivated'}`,
+      });
+    });
+  }
+
+  private checkClass(type: Type, key: AccountClassKey | undefined) {
+    if (!key) return;
+    const k = ACCOUNT_CLASSES[key];
+    if (k.type !== type)
+      throw fail('CLASS_TYPE_MISMATCH', 422, `${k.label} is not a class of ${type} account`);
+    if (!k.selectable)
+      throw fail('CLASS_RESERVED', 422, `${k.label} accounts are kept by the system`);
+  }
+
+  // ----------------------------------------------------------- posting names
+
+  /** Every name the system posts by, the account that answers to it, and whether that can still change. */
+  async mappings(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const rows = (
+        await tx.query(
+          `SELECT m.key, a.id, a.code, a.name,
+                  EXISTS (SELECT 1 FROM journal_lines l WHERE l.account_id = a.id) AS used
+             FROM account_mappings m JOIN accounts a ON a.id = m.account_id`,
+        )
+      ).rows;
+      const at = new Map(rows.map((r) => [r.key as string, r]));
+      return {
+        mappings: (Object.entries(ACCOUNT_MAPPING_KEYS) as Array<[string, MappingDef]>).map(
+          ([key, def]) => {
+            const r = at.get(key);
+            return {
+              key,
+              label: def.label,
+              types: def.types,
+              account: r
+                ? { id: r.id as string, code: r.code as string, name: r.name as string }
+                : null,
+              locked: Boolean(r) && this.mappingLocked(key, def, r!.used as boolean),
+            };
+          },
+        ),
+      };
+    });
+  }
+
+  /** A balance already kept in an account would be left behind if the name moved to another. */
+  private mappingLocked(key: string, def: MappingDef, used: boolean): boolean {
+    if (key === 'CASH' || key === 'BANK_DEFAULT' || key === 'OWNER_CAPITAL') return false;
+    return used && def.types.some((t) => t === 'asset' || t === 'liability' || t === 'equity');
+  }
+
+  async setMapping(a: { tenantId: string; userId: string }, key: string, accountId: string) {
+    const def: MappingDef | undefined = Object.hasOwn(ACCOUNT_MAPPING_KEYS, key)
+      ? ACCOUNT_MAPPING_KEYS[key as AccountMappingKey]
+      : undefined;
+    if (!def) throw fail('MAPPING_NOT_FOUND', 404, 'There is no posting of that name');
+    await this.db.forTenant(a.tenantId, async (tx) => {
+      const cur = (
+        await tx.query(
+          `SELECT m.account_id, x.code, x.subtype, EXISTS (SELECT 1 FROM journal_lines l WHERE l.account_id = m.account_id) AS used
+             FROM account_mappings m JOIN accounts x ON x.id = m.account_id WHERE m.key=$1 FOR UPDATE OF m`,
+          [key],
+        )
+      ).rows[0];
+      if (cur?.account_id === accountId) return;
+      if (cur && this.mappingLocked(key, def, cur.used as boolean))
+        throw fail(
+          'MAPPING_IN_USE',
+          409,
+          `${cur.code} already holds postings for "${def.label}", so it cannot be changed`,
+        );
+      const next = await this.load(tx, accountId);
+      if (next.flags?.header || !next.is_active)
+        throw fail('ACCOUNT_NOT_POSTABLE', 422, 'Choose an active account that can be posted to');
+      if (!def.types.includes(next.type))
+        throw fail(
+          'ACCOUNT_TYPE_MISMATCH',
+          422,
+          `"${def.label}" needs an account of kind: ${def.types.join(' or ')}`,
+        );
+      if ((key === 'CASH' || key === 'BANK_DEFAULT') && !['cash', 'bank'].includes(next.subtype))
+        throw fail('ACCOUNT_TYPE_MISMATCH', 422, `"${def.label}" needs a cash or bank account`);
+      if (def.control) {
+        // the register starts with this account, so nothing may be in it already
+        if (
+          (await tx.query(`SELECT 1 FROM journal_lines WHERE account_id=$1 LIMIT 1`, [accountId]))
+            .rowCount
+        )
+          throw fail(
+            'ACCOUNT_HAS_POSTINGS',
+            409,
+            'Choose an account nothing has been posted to yet',
+          );
+      } else if (next.is_control)
+        throw fail('CONTROL_ACCOUNT', 422, 'That account is kept by its own records');
+      await tx.query(
+        `INSERT INTO account_mappings (tenant_id, key, account_id) VALUES ($1,$2,$3)
+         ON CONFLICT (tenant_id, key) DO UPDATE SET account_id = EXCLUDED.account_id`,
+        [a.tenantId, key, accountId],
+      );
+      if (def.control) {
+        // the new account does the same job on the statements as the one it replaces
+        await tx.query(
+          `UPDATE accounts SET is_control = true, subtype = COALESCE($2, subtype), updated_at=now() WHERE id=$1`,
+          [accountId, cur?.subtype ?? null],
+        );
+        if (cur)
+          await tx.query(
+            `UPDATE accounts SET is_control = false, subtype = 'general', updated_at=now()
+              WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = $1 AND m.key = ANY($2::text[]))`,
+            [
+              cur.account_id,
+              Object.entries(ACCOUNT_MAPPING_KEYS)
+                .filter(([, d]) => (d as MappingDef).control)
+                .map(([k]) => k),
+            ],
+          );
+      }
+      await tx.query(
+        `INSERT INTO account_mapping_changes (id, tenant_id, key, from_account_id, to_account_id, changed_by) VALUES ($1,$2,$3,$4,$5,$6)`,
+        [randomUUID(), a.tenantId, key, cur?.account_id ?? null, accountId, a.userId],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'account_mapping_changed',
+        category: 'financial',
+        entityType: 'account',
+        entityId: accountId,
+        summary: `"${def.label}" now posts to ${next.code} ${next.name}`,
+        changes: { [key]: { from: cur?.code ?? null, to: next.code } },
       });
     });
   }

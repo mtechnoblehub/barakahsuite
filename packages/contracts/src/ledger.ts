@@ -1,0 +1,200 @@
+import type { ACCOUNT_TYPES } from './chart.js';
+
+type AccountType = (typeof ACCOUNT_TYPES)[number];
+
+/** Where a movement on an account belongs in the cash flow statement. `non_cash` is added back to profit. */
+export type CashFlowKind = 'cash' | 'operating' | 'investing' | 'financing' | 'non_cash';
+
+export interface AccountClass {
+  type: AccountType;
+  label: string;
+  cashFlow: CashFlowKind;
+  /** a person may choose it for an account of their own; the others belong to accounts the system keeps */
+  selectable?: boolean;
+}
+
+const c = (
+  type: AccountType,
+  label: string,
+  cashFlow: CashFlowKind,
+  selectable = false,
+): AccountClass => ({ type, label, cashFlow, selectable });
+
+/**
+ * What an account is, beyond its kind: the statements group and classify by this, never by account number.
+ * Stored in accounts.subtype.
+ */
+export const ACCOUNT_CLASSES = {
+  cash: c('asset', 'Cash', 'cash', true),
+  bank: c('asset', 'Bank or wallet', 'cash', true),
+  restricted_cash: c('asset', 'Restricted or dedicated cash', 'operating', true),
+  settlement: c('asset', 'Payment settlement receivable', 'operating', true),
+  receivable: c('asset', 'Trade receivables', 'operating'),
+  current_asset: c('asset', 'Other current asset', 'operating', true),
+  inventory: c('asset', 'Stock', 'operating', true),
+  tax: c('asset', 'Tax', 'operating'),
+  wht_receivable: c('asset', 'Withholding tax receivable', 'operating'),
+  vat_withheld: c('asset', 'VAT withheld by customers', 'operating'),
+  qard_staff_receivable: c('asset', 'Qard Hasan to staff', 'operating'),
+  islamic_receivable: c('asset', 'Islamic financing receivable', 'operating', true),
+  qard_receivable: c('asset', 'Qard Hasan given', 'investing', true),
+  fixed_asset: c('asset', 'Property, plant and equipment', 'investing', true),
+  intangible_asset: c('asset', 'Intangible asset', 'investing', true),
+  accum_depreciation: c('asset', 'Accumulated depreciation or impairment', 'non_cash', true),
+  investment: c('asset', 'Investment', 'investing', true),
+  waqf_asset: c('asset', 'Waqf asset', 'investing', true),
+  other_asset: c('asset', 'Other non-current asset', 'operating', true),
+
+  payable: c('liability', 'Trade payables', 'operating'),
+  reimbursements: c('liability', 'Employee reimbursements', 'operating'),
+  current_liability: c('liability', 'Other current liability', 'operating', true),
+  tax_payable: c('liability', 'Tax payable', 'operating', true),
+  payroll_tax: c('liability', 'Payroll deductions', 'operating'),
+  payroll: c('liability', 'Payroll', 'operating'),
+  islamic: c('liability', 'Zakah, Sadaqah and purification', 'operating'),
+  agency_fund: c('liability', 'Funds held for others', 'operating', true),
+  loan: c('liability', 'Qard Hasan or financing received', 'financing', true),
+  long_term: c('liability', 'Long-term financing', 'financing', true),
+  member_fund: c('liability', 'Cooperative member funds', 'financing', true),
+  other_liability: c('liability', 'Provision or other liability', 'operating', true),
+
+  capital: c('equity', 'Capital', 'financing', true),
+  drawings: c('equity', 'Drawings and distributions', 'financing', true),
+  retained: c('equity', 'Retained earnings', 'financing'),
+  reserve: c('equity', 'Reserve', 'financing', true),
+  fund: c('equity', 'Fund balance', 'financing', true),
+
+  revenue: c('income', 'Sales and services', 'operating', true),
+  contra_revenue: c('income', 'Sales discounts and returns', 'operating', true),
+  islamic_income: c('income', 'Islamic financing income', 'operating', true),
+  grant_income: c('income', 'Grants and donations', 'operating', true),
+  other_income: c('income', 'Other income', 'operating', true),
+
+  cogs: c('expense', 'Cost of sales', 'operating', true),
+  payroll_cost: c('expense', 'Staff cost', 'operating', true),
+  operating: c('expense', 'Administrative expense', 'operating', true),
+  selling: c('expense', 'Sales and marketing', 'operating', true),
+  technology: c('expense', 'Technology and payments', 'operating', true),
+  depreciation: c('expense', 'Depreciation, amortisation and impairment', 'operating', true),
+  charitable: c('expense', 'Charity and social responsibility', 'operating', true),
+  other_expense: c('expense', 'Other expense or loss', 'operating', true),
+  finance_cost: c('expense', 'Financing expense', 'operating', true),
+  tax_expense: c('expense', 'Income tax', 'operating', true),
+  zakah_expense: c('expense', 'Zakah expense', 'operating', true),
+} satisfies Record<string, AccountClass>;
+export type AccountClassKey = keyof typeof ACCOUNT_CLASSES;
+export const ACCOUNT_CLASS_KEYS = Object.keys(ACCOUNT_CLASSES) as [
+  AccountClassKey,
+  ...AccountClassKey[],
+];
+
+export const accountClass = (subtype: string): AccountClass | undefined =>
+  (ACCOUNT_CLASSES as Record<string, AccountClass>)[subtype];
+
+/**
+ * The accounts automatic postings use, by name. Code asks for the name; each business decides which account answers.
+ * `control` accounts are kept by a register (customers, suppliers, stock), so a manual journal may not touch them.
+ */
+export interface MappingDef {
+  label: string;
+  types: readonly AccountType[];
+  control?: boolean;
+}
+const m = (label: string, types: AccountType | AccountType[], control = false): MappingDef => ({
+  label,
+  types: Array.isArray(types) ? types : [types],
+  control,
+});
+export const ACCOUNT_MAPPING_KEYS = {
+  CASH: m('Cash received and paid', 'asset'),
+  BANK_DEFAULT: m('Bank, when no bank account is chosen', 'asset'),
+  AR_CONTROL: m('What customers owe', 'asset', true),
+  AP_CONTROL: m('What is owed to suppliers', 'liability', true),
+  INVENTORY: m('Stock', 'asset', true),
+  EMP_PAYABLE: m('Staff expenses to pay back', 'liability', true),
+  VAT_INPUT: m('VAT on purchases', 'asset'),
+  VAT_OUTPUT: m('VAT on sales', 'liability'),
+  WHT_RECEIVABLE: m('Withholding tax customers deducted', 'asset'),
+  VAT_WITHHELD: m('VAT customers withheld', 'asset'),
+  SALES_REVENUE: m('Sales', 'income'),
+  COGS: m('Cost of goods sold', 'expense'),
+  OWNER_CAPITAL: m('Opening balances and owner’s capital', 'equity'),
+  OTHER_INCOME: m('Other income', 'income'),
+  FIXED_ASSET_COST: m('Cost of property and equipment', 'asset'),
+  ACCUM_DEPRECIATION: m('Accumulated depreciation', 'asset'),
+  DEPRECIATION_EXPENSE: m('Depreciation', 'expense'),
+  INTANGIBLE_COST: m('Cost of intangible assets', 'asset'),
+  ACCUM_AMORTIZATION: m('Accumulated amortisation', 'asset'),
+  AMORTIZATION_EXPENSE: m('Amortisation', 'expense'),
+  DONATED_ASSET_INCOME: m('Assets given to the business', 'income'),
+  ASSET_DISPOSAL_GAIN: m('Gain on selling an asset', 'income'),
+  ASSET_DISPOSAL_LOSS: m('Loss on selling or writing off an asset', 'expense'),
+  MAINTENANCE_EXPENSE: m('Asset repairs and maintenance', 'expense'),
+  PAYROLL_EXPENSE: m('Salaries and wages', 'expense'),
+  EMPLOYER_PENSION_EXPENSE: m('Employer pension', 'expense'),
+  SALARIES_PAYABLE: m('Salaries to pay', 'liability'),
+  PAYE_PAYABLE: m('PAYE to pay', 'liability'),
+  PENSION_PAYABLE: m('Pension to pay', 'liability'),
+  NHF_PAYABLE: m('National Housing Fund to pay', 'liability'),
+  ZAKAH_PAYABLE: m('Zakah to pay', 'liability'),
+  ZAKAH_DISTRIBUTION: m('Zakah expense', 'expense'),
+  CHARITY_DISTRIBUTION: m('Charity given', 'expense'),
+  NON_COMPLIANT_INCOME: m('Non-compliant income held for purification', 'liability'),
+  FUND_RESTRICTED_NET: m('Restricted donations', ['equity', 'liability']),
+} satisfies Record<string, MappingDef>;
+export type AccountMappingKey = keyof typeof ACCOUNT_MAPPING_KEYS;
+
+/** The journal catalogue (accounting framework, section 4). A label on an entry, never a second ledger. */
+export const JOURNAL_TYPES = {
+  J01: 'General',
+  J02: 'Opening balance',
+  J03: 'Sales',
+  J04: 'Sales return',
+  J05: 'Purchase',
+  J06: 'Purchase return',
+  J07: 'Cash receipt',
+  J08: 'Cash payment',
+  J09: 'Bank receipt',
+  J10: 'Bank payment',
+  J11: 'Contra/internal transfer',
+  J12: 'Inventory',
+  J13: 'Cost of sales',
+  J14: 'Manufacturing',
+  J15: 'Payroll',
+  J16: 'Fixed asset acquisition',
+  J17: 'Depreciation/amortisation',
+  J18: 'Asset disposal',
+  J19: 'Accrual',
+  J20: 'Prepayment',
+  J21: 'Adjustment',
+  J22: 'Reversal',
+  J23: 'Closing',
+  J24: 'Foreign exchange',
+  J25: 'Tax',
+  J26: 'Capital contribution',
+  J27: 'Capital withdrawal',
+  J28: 'Islamic financing',
+  J29: 'Partnership profit allocation',
+  J30: 'Partnership loss allocation',
+  J31: 'Qard Hasan',
+  J32: 'Zakah',
+  J33: 'Waqf',
+  J34: 'Sadaqah',
+  J35: 'Grants',
+  J36: 'Cooperative',
+  J37: 'Intercompany',
+  J38: 'Payment settlement',
+  J39: 'Commission',
+  J40: 'Impairment',
+  J41: 'Fund allocation/adjustment',
+  J42: 'Consolidation/elimination',
+} as const;
+export type JournalType = keyof typeof JOURNAL_TYPES;
+export const JOURNAL_TYPE_CODES = Object.keys(JOURNAL_TYPES) as [JournalType, ...JournalType[]];
+
+/** Types a person may not give a journal they write: the system sets these on what it posts itself. */
+const SYSTEM_ONLY: ReadonlySet<JournalType> = new Set(['J22', 'J23', 'J42']);
+export const MANUAL_JOURNAL_TYPES = JOURNAL_TYPE_CODES.filter((t) => !SYSTEM_ONLY.has(t)) as [
+  JournalType,
+  ...JournalType[],
+];

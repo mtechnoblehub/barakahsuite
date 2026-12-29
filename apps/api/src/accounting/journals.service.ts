@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { FreeTierQuotaService } from '../billing/free-tier-quota.service.js';
 import type { z } from 'zod';
-import type { journalSchema } from '@barakah/contracts';
+import { JOURNAL_TYPES, type JournalType, type journalSchema } from '@barakah/contracts';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
@@ -11,6 +11,13 @@ import { currentContext } from '../common/request-context.js';
 import { type WorkflowActor, WorkflowService } from '../workflow/workflow.service.js';
 import { fail, lagosDate, likePattern, nextNumber } from './shared.js';
 import type { Actor } from './sales.service.js';
+
+// entries posted before journal types were kept read the type their source normally has
+const ENTRY_TYPE = `COALESCE(e.journal_type, default_journal_type(e.source_type, e.reversal_of_id IS NOT NULL))`;
+const typeView = (t: unknown) => ({
+  type: t as JournalType,
+  typeName: JOURNAL_TYPES[t as JournalType],
+});
 
 @Injectable()
 export class JournalsService {
@@ -37,16 +44,24 @@ export class JournalsService {
 
   async list(
     tenantId: string,
-    q: { search?: string; from?: string; to?: string; limit?: number; offset?: number },
+    q: {
+      search?: string;
+      from?: string;
+      to?: string;
+      type?: JournalType;
+      limit?: number;
+      offset?: number;
+    },
   ) {
     const limit = Math.min(q.limit ?? 20, 100);
     return this.db.forTenant(tenantId, async (tx) => {
       const r = await tx.query(
-        `SELECT COUNT(*) OVER()::int AS _total, e.id, e.entry_no, e.entry_date::text AS d, e.source_type, e.memo, e.reversal_of_id,
+        `SELECT COUNT(*) OVER()::int AS _total, e.id, e.entry_no, e.entry_date::text AS d, e.source_type, e.memo, e.reversal_of_id, ${ENTRY_TYPE} AS journal_type,
                 (SELECT COALESCE(SUM(debit),0) FROM journal_lines WHERE entry_id = e.id) AS total
            FROM journal_entries e
           WHERE ($1::text IS NULL OR e.memo ILIKE $1 OR e.source_type ILIKE $1 OR e.entry_no::text = $4)
             AND ($2::date IS NULL OR e.entry_date >= $2::date) AND ($3::date IS NULL OR e.entry_date <= $3::date)
+            AND ($7::text IS NULL OR ${ENTRY_TYPE} = $7)
           ORDER BY e.entry_date DESC, e.entry_no DESC LIMIT $5 OFFSET $6`,
         [
           likePattern(q.search),
@@ -55,6 +70,7 @@ export class JournalsService {
           q.search?.trim() ?? '',
           limit + 1,
           q.offset ?? 0,
+          q.type ?? null,
         ],
       );
       return {
@@ -64,6 +80,7 @@ export class JournalsService {
           number: Number(x.entry_no),
           date: x.d as string,
           source: x.source_type as string,
+          ...typeView(x.journal_type),
           memo: (x.memo as string | null) ?? null,
           reversal: x.reversal_of_id !== null,
           total: String(x.total),
@@ -77,7 +94,7 @@ export class JournalsService {
     return this.db.forTenant(tenantId, async (tx) => {
       const e = (
         await tx.query(
-          `SELECT e.id, e.entry_no, e.entry_date::text AS d, e.source_type, e.memo, e.reversal_of_id, u.name AS by,
+          `SELECT e.id, e.entry_no, e.entry_date::text AS d, e.source_type, e.memo, e.reversal_of_id, ${ENTRY_TYPE} AS journal_type, u.name AS by,
                 (SELECT r.id FROM journal_entries r WHERE r.reversal_of_id = e.id) AS reversed_by,
                 (SELECT m.id FROM manual_journals m WHERE m.entry_id = e.id) AS journal_id FROM journal_entries e LEFT JOIN users u ON u.id = e.posted_by WHERE e.id=$1`,
           [id],
@@ -95,6 +112,7 @@ export class JournalsService {
         number: Number(e.entry_no),
         date: e.d as string,
         source: e.source_type as string,
+        ...typeView(e.journal_type),
         memo: (e.memo as string | null) ?? null,
         postedBy: (e.by as string | null) ?? null,
         journalId: (e.journal_id as string | null) ?? null,
@@ -162,6 +180,7 @@ export class JournalsService {
       number: j.number as string,
       date: j.d as string,
       memo: j.memo as string,
+      ...typeView(j.reverses_entry_id ? 'J22' : j.journal_type),
       state: j.state as string,
       workflowId: j.workflow_id as string,
       createdBy: { id: j.created_by as string, name: j.by as string },
@@ -185,7 +204,7 @@ export class JournalsService {
   async listDocs(tenantId: string, q: { limit?: number; offset?: number }) {
     return this.db.forTenant(tenantId, async (tx) => {
       const r = await tx.query(
-        `SELECT m.id, m.number, m.entry_date::text AS d, m.memo, w.state, u.name AS by, m.reverses_entry_id IS NOT NULL AS is_reversal,
+        `SELECT m.id, m.number, m.entry_date::text AS d, m.memo, CASE WHEN m.reverses_entry_id IS NULL THEN m.journal_type ELSE 'J22' END AS journal_type, w.state, u.name AS by, m.reverses_entry_id IS NOT NULL AS is_reversal,
                 (SELECT COALESCE(SUM((l->>'debit')::bigint),0) FROM jsonb_array_elements(COALESCE(m.lines,'[]'::jsonb)) l) AS total
            FROM manual_journals m JOIN workflow_instances w ON w.id = m.workflow_id JOIN users u ON u.id = m.created_by
           ORDER BY m.created_at DESC, m.id LIMIT $1 OFFSET $2`,
@@ -197,6 +216,7 @@ export class JournalsService {
           number: x.number as string,
           date: x.d as string,
           memo: x.memo as string,
+          ...typeView(x.journal_type),
           state: x.state as string,
           by: x.by as string,
           reversal: x.is_reversal as boolean,
@@ -210,13 +230,16 @@ export class JournalsService {
     let debits = 0n;
     let credits = 0n;
     const ids = [...new Set(i.lines.map((l) => l.accountId))];
-    const live = new Set(
+    const live = new Map(
       (
         await tx.query(
-          `SELECT id FROM accounts WHERE id = ANY($1::uuid[]) AND is_active AND subtype IS DISTINCT FROM 'header'`,
+          `SELECT id, code, name, is_control FROM accounts WHERE id = ANY($1::uuid[]) AND is_active AND subtype IS DISTINCT FROM 'header'`,
           [ids],
         )
-      ).rows.map((x) => x.id as string),
+      ).rows.map((x) => [
+        x.id as string,
+        { label: `${x.code} ${x.name}`, control: x.is_control as boolean },
+      ]),
     );
     const lines = i.lines.map((l, n) => {
       const d = BigInt(l.debit ?? 0);
@@ -232,6 +255,13 @@ export class JournalsService {
           'ACCOUNT_NOT_FOUND',
           422,
           `Line ${n + 1}: choose an active account that can be posted to`,
+        );
+      // An opening balance is the one journal that may set these; after that their own records keep them.
+      if (live.get(l.accountId)!.control && i.type !== 'J02')
+        throw fail(
+          'CONTROL_ACCOUNT',
+          422,
+          `Line ${n + 1}: ${live.get(l.accountId)!.label} is kept by its own records. Use a credit note, a payment or a stock adjustment, or make this an opening balance journal`,
         );
       debits += d;
       credits += c;
@@ -265,8 +295,18 @@ export class JournalsService {
         amount: total,
       });
       await tx.query(
-        `INSERT INTO manual_journals (id, tenant_id, number, entry_date, memo, lines, workflow_id, created_by) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8)`,
-        [id, a.tenantId, number, i.date, i.memo, JSON.stringify(lines), w.id, a.userId],
+        `INSERT INTO manual_journals (id, tenant_id, number, entry_date, memo, lines, workflow_id, created_by, journal_type) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          i.date,
+          i.memo,
+          JSON.stringify(lines),
+          w.id,
+          a.userId,
+          i.type ?? 'J01',
+        ],
       );
       await this.audit.record(tx, {
         module: 'accounting',
@@ -281,8 +321,8 @@ export class JournalsService {
     });
   }
 
-  async update(a: Actor, id: string, i: z.infer<typeof journalSchema>) {
-    this.checkDate(i.date);
+  async update(a: Actor, id: string, input: z.infer<typeof journalSchema>) {
+    this.checkDate(input.date);
     return this.db.forTenant(a.tenantId, async (tx) => {
       const j = (
         await tx.query(
@@ -300,10 +340,11 @@ export class JournalsService {
           409,
           'A reversal copies the entry it undoes. Change its date or reason by cancelling it and starting again',
         );
+      const i = { ...input, type: input.type ?? (j.journal_type as typeof input.type) };
       const { lines, total } = await this.cleanLines(tx, i);
       await tx.query(
-        `UPDATE manual_journals SET entry_date=$2, memo=$3, lines=$4::jsonb WHERE id=$1`,
-        [id, i.date, i.memo, JSON.stringify(lines)],
+        `UPDATE manual_journals SET entry_date=$2, memo=$3, lines=$4::jsonb, journal_type=$5 WHERE id=$1`,
+        [id, i.date, i.memo, JSON.stringify(lines), i.type],
       );
       await tx.query(`UPDATE workflow_instances SET title=$2, amount=$3 WHERE id=$1`, [
         j.workflow_id,
@@ -432,6 +473,7 @@ export class JournalsService {
             entryDate: j.d,
             sourceType: 'manual_journal',
             sourceId: id,
+            journalType: j.journal_type as JournalType,
             currency: 'NGN',
             memo: `${j.number}: ${j.memo}`,
             postedBy: a.userId,

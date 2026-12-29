@@ -1,4 +1,5 @@
 'use client';
+import { ACCOUNT_CLASSES, type AccountClass } from '@barakah/contracts';
 import { Button, Modal, SelectField, TextField, useToast } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
@@ -13,6 +14,8 @@ const TYPES: Array<[ChartAccount['type'], string]> = [
   ['income', 'Income'],
   ['expense', 'Expense'],
 ];
+
+const CLASSES = Object.entries(ACCOUNT_CLASSES) as Array<[string, AccountClass]>;
 
 export function ChartAccountForm({
   open,
@@ -36,10 +39,16 @@ export function ChartAccountForm({
   const [ownType, setType] = useState<ChartAccount['type']>(account?.type ?? 'asset');
   const type = parent?.type ?? ownType;
   const [group, setGroup] = useState(account?.isGroup ?? false);
+  const [ownClass, setClass] = useState(account?.accountClass ?? 'general');
+  const [description, setDescription] = useState(account?.description ?? '');
   const [tried, setTried] = useState(false);
   const s = useSubmit();
   const editing = Boolean(account);
   const codeLocked = editing && (account!.isSystem || account!.isMapped || account!.hasPostings);
+  const classLocked = editing && (account!.isSystem || account!.isMapped || account!.isGroup);
+  const classes = CLASSES.filter(([, k]) => k.type === type && k.selectable);
+  const accountClass = classes.some(([k]) => k === ownClass) ? ownClass : '';
+  const classChanged = accountClass !== '' && accountClass !== account?.accountClass;
   const bad = {
     code: !/^[0-9A-Za-z.-]{2,12}$/.test(code.trim()),
     name: name.trim().length < 2,
@@ -58,6 +67,8 @@ export function ChartAccountForm({
           body: {
             ...(codeLocked ? {} : { code: code.trim() }),
             name: name.trim(),
+            description: description.trim(),
+            ...(!classLocked && classChanged ? { accountClass } : {}),
             ...((account!.isSystem && !account!.isGroup) || parentId === (account!.parentId ?? '')
               ? {}
               : { parentId: parentId || null }),
@@ -72,6 +83,8 @@ export function ChartAccountForm({
             type,
             ...(parentId ? { parentId } : {}),
             isGroup: group,
+            ...(description.trim() ? { description: description.trim() } : {}),
+            ...(!group && accountClass ? { accountClass } : {}),
           },
         });
       await qc.invalidateQueries();
@@ -92,7 +105,7 @@ export function ChartAccountForm({
             hint={
               codeLocked
                 ? 'This account has been posted to or is used by the system, so its code is fixed.'
-                : 'Unique, for example 1111.'
+                : 'Unique, for example 6220.'
             }
             error={tried && bad.code ? 'Use 2 to 12 letters, digits, dots or dashes.' : undefined}
           />
@@ -146,6 +159,28 @@ export function ChartAccountForm({
               <option value="group">A group that holds other accounts</option>
             </SelectField>
           )}
+          {!group && !classLocked && (
+            <SelectField
+              label="Class"
+              value={accountClass}
+              onChange={(e) => setClass(e.target.value)}
+              hint="Where it appears in the financial statements."
+            >
+              <option value="">Not classified</option>
+              {classes.map(([k, d]) => (
+                <option key={k} value={k}>
+                  {d.label}
+                </option>
+              ))}
+            </SelectField>
+          )}
+          <TextField
+            label="What it is for"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            maxLength={300}
+            hint="Optional."
+          />
         </div>
         <div className="modal-actions">
           <Button allowReadOnly type="button" variant="ghost" onClick={onClose}>

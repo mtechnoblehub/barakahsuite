@@ -142,8 +142,9 @@ describe('searching the main lists', () => {
         isSupplier: true,
       }).expect(201)
     ).body.id as string;
-    const acct = (await get(c, '/accounting/accounts?type=expense&active=true').expect(200)).body
-      .accounts[0].id;
+    const acct = (
+      await get(c, '/accounting/accounts?type=expense&active=true').expect(200)
+    ).body.accounts.find((a: { subtype: string }) => a.subtype !== 'header').id;
     const bill = (
       await post(c, '/accounting/bills', {
         contactId: sup,

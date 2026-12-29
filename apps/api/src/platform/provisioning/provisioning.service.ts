@@ -4,12 +4,8 @@ import { Injectable } from '@nestjs/common';
 import { type DefaultRoleKey, defaultRolePermissions } from '@barakah/contracts';
 import { DomainError } from '../../common/domain-error.js';
 import type { Tx } from '../../db/db.service.js';
-import {
-  DEFAULT_CHART,
-  DEFAULT_MAPPINGS,
-  DEFAULT_ROLES,
-  DEFAULT_SEQUENCES,
-} from './default-chart.js';
+import { createChart } from './chart-setup.js';
+import { DEFAULT_ROLES, DEFAULT_SEQUENCES } from './default-chart.js';
 
 export interface ProvisionInput {
   tenantId: string;
@@ -125,30 +121,7 @@ export class ProvisioningService {
       hireDate: new Date().toISOString().slice(0, 10),
     });
 
-    const accountIds = new Map<string, string>();
-    for (const a of DEFAULT_CHART) accountIds.set(a.code, randomUUID());
-    for (const a of DEFAULT_CHART) {
-      await tx.query(
-        `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, is_system, flags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [
-          accountIds.get(a.code),
-          t,
-          a.code,
-          a.name,
-          a.type,
-          a.subtype,
-          a.parent ? accountIds.get(a.parent) : null,
-          a.system ?? false,
-          JSON.stringify(a.header ? { header: true } : {}),
-        ],
-      );
-    }
-    for (const [key, code] of Object.entries(DEFAULT_MAPPINGS)) {
-      await tx.query(
-        `INSERT INTO account_mappings (tenant_id, key, account_id) VALUES ($1,$2,$3)`,
-        [t, key, accountIds.get(code)],
-      );
-    }
+    await createChart(tx, t);
 
     const periods = fiscalPeriods(i.today, i.fiscalYearStartMonth ?? 1);
     for (const p of periods) {
@@ -163,7 +136,10 @@ export class ProvisioningService {
         [t, s.docType, s.prefix],
       );
     }
-    await tx.query(`INSERT INTO tenant_settings (tenant_id) VALUES ($1)`, [t]);
+    await tx.query(
+      `INSERT INTO tenant_settings (tenant_id, chart_version) VALUES ($1, 'framework_v1')`,
+      [t],
+    );
 
     const version = await tx.query<{ id: string; tier: string }>(
       `SELECT pv.id, p.tier

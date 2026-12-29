@@ -141,7 +141,7 @@ describe('inventory module (M4-S1)', () => {
     expect(dupSku.body.code).toBe('DUPLICATE_SKU');
 
     // Receive 2 cartons (should convert to 24 pieces) at 35,000 kobo/piece
-    const equityId = await accountByCode(c, '3100');
+    const equityId = await accountByCode(c, '3101');
     const se = (
       await post(c, '/inventory/stock-entries', {
         kind: 'opening',
@@ -163,8 +163,8 @@ describe('inventory module (M4-S1)', () => {
 
   it('computes weighted average cost, conserves value on transfer, blocks negative stock, and emits low-stock alerts', async () => {
     const c = await company();
-    const equityId = await accountByCode(c, '3100');
-    const expenseId = await accountByCode(c, '6400');
+    const equityId = await accountByCode(c, '3101');
+    const expenseId = await accountByCode(c, '6210');
 
     const whs = (await get(c, '/inventory/warehouses').expect(200)).body.warehouses;
     const mainWh = whs[0].id as string;
@@ -287,8 +287,8 @@ describe('inventory module (M4-S1)', () => {
 
   it('prevents concurrent overselling under block policy', async () => {
     const c = await company();
-    const equityId = await accountByCode(c, '3100');
-    const expenseId = await accountByCode(c, '6400');
+    const equityId = await accountByCode(c, '3101');
+    const expenseId = await accountByCode(c, '6210');
 
     const item = (
       await post(c, '/inventory/items', {
@@ -395,8 +395,8 @@ describe('stock costing methods and batches', () => {
   async function setup(method: 'fifo' | 'lifo' | 'fefo' | 'weighted_average') {
     const c = await company();
     await patch(c, '/org/settings', { costingMethod: method }).expect(204);
-    const equityId = await accountByCode(c, '3100');
-    const expenseId = await accountByCode(c, '6400');
+    const equityId = await accountByCode(c, '3101');
+    const expenseId = await accountByCode(c, '6210');
     const wh = (await get(c, '/inventory/warehouses').expect(200)).body.warehouses[0].id as string;
     const item = (
       await post(c, '/inventory/items', {
@@ -450,7 +450,7 @@ describe('stock costing methods and batches', () => {
         kind: 'issue',
         entryDate: TODAY,
         warehouseId: (await get(c, '/inventory/warehouses').expect(200)).body.warehouses[0].id,
-        contraAccountId: await accountByCode(c, '6400'),
+        contraAccountId: await accountByCode(c, '6210'),
         lines: [
           {
             itemId: (await get(c, '/inventory/items').expect(200)).body.items[0].id,

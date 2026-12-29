@@ -176,8 +176,8 @@ describe('customer and supplier categories', () => {
 describe('sales revenue accounts', () => {
   it('each line earns into the income account chosen, and the default is still Sales revenue', async () => {
     const c = await company();
-    const product = await newIncome(c, '4110', 'Product sales');
-    const service = await newIncome(c, '4120', 'Service income');
+    const product = await newIncome(c, '4190', 'Product sales');
+    const service = await newIncome(c, '4191', 'Service income');
     const cust = await customer(c);
     const d = await draft(c, cust.id, [
       {
@@ -199,13 +199,13 @@ describe('sales revenue accounts', () => {
     expect(d.lines[0].revenueAccountId).toBe(product);
     // the form says where the amount owed goes: accounts receivable, automatically, never the income account
     const opts = await get(c, '/accounting/revenue-accounts');
-    expect(opts.receivable).toEqual({ code: '1200', name: 'Accounts receivable' });
-    expect(opts.accounts.some((x: { code: string }) => x.code === '1200')).toBe(false);
-    expect(d.receivableAccount).toEqual({ code: '1200', name: 'Accounts receivable' });
+    expect(opts.receivable).toEqual({ code: '1201', name: 'Trade receivables' });
+    expect(opts.accounts.some((x: { code: string }) => x.code === '1201')).toBe(false);
+    expect(d.receivableAccount).toEqual({ code: '1201', name: 'Trade receivables' });
     await http.post(`/accounting/invoices/${d.id}/issue`).set(bearer(c.token)).expect(200);
-    expect(await lineBalance(c, '4110')).toBe(100000n);
-    expect(await lineBalance(c, '4120')).toBe(50000n);
-    expect(await lineBalance(c, '4000')).toBe(20000n); // the default sales revenue account
+    expect(await lineBalance(c, '4190')).toBe(100000n);
+    expect(await lineBalance(c, '4191')).toBe(50000n);
+    expect(await lineBalance(c, '4101')).toBe(20000n); // the default sales revenue account
     // a heading, an expense account or a made-up id is refused
     const bad = async (revenueAccountId: string) =>
       (
@@ -233,8 +233,8 @@ describe('sales revenue accounts', () => {
 
   it('a credit note reverses revenue across the same accounts, and cash basis follows the line accounts', async () => {
     const c = await company();
-    const product = await newIncome(c, '4110', 'Product sales');
-    const service = await newIncome(c, '4120', 'Service income');
+    const product = await newIncome(c, '4190', 'Product sales');
+    const service = await newIncome(c, '4191', 'Service income');
     const cust = await customer(c);
     const d = await draft(c, cust.id, [
       {
@@ -278,8 +278,8 @@ describe('sales revenue accounts', () => {
         `/accounting/reports/profit-and-loss?from=${TODAY.slice(0, 4)}-01-01&to=${TODAY}`,
       )
     ).income.lines as Array<{ code: string; amount: string }>;
-    expect(pl.find((l) => l.code === '4110')!.amount).toBe('150000');
-    expect(pl.find((l) => l.code === '4120')!.amount).toBe('50000');
+    expect(pl.find((l) => l.code === '4190')!.amount).toBe('150000');
+    expect(pl.find((l) => l.code === '4191')!.amount).toBe('50000');
     // credit ₦1,000 (a quarter of the invoice): reversed 3:1 across the two accounts
     const cn = (
       await http
@@ -293,8 +293,8 @@ describe('sales revenue accounts', () => {
         })
     ).body;
     await http.post(`/accounting/credit-notes/${cn.id}/issue`).set(bearer(c.token)).expect(200);
-    expect(await lineBalance(c, '4110')).toBe(300000n - 75000n);
-    expect(await lineBalance(c, '4120')).toBe(100000n - 25000n);
+    expect(await lineBalance(c, '4190')).toBe(300000n - 75000n);
+    expect(await lineBalance(c, '4191')).toBe(100000n - 25000n);
   });
 });
 
@@ -364,7 +364,7 @@ describe('payment out for an expense', () => {
   it('posts the expense itself, from the chosen bank, and it reaches the profit and loss', async () => {
     const c = await company();
     const approver = await person(c, 'accountant');
-    const rent = (await accounts(c)).find((a) => a.code === '6200')!; // Rent
+    const rent = (await accounts(c)).find((a) => a.code === '6201')!; // Rent
     const bank = (
       await http
         .post('/accounting/bank-accounts')
@@ -393,7 +393,7 @@ describe('payment out for an expense', () => {
         })
         .expect(201)
     ).body;
-    expect(p.expenseAccount).toMatchObject({ code: '6200' });
+    expect(p.expenseAccount).toMatchObject({ code: '6201' });
     await http
       .post(`/workflow/instances/${p.workflowId}/submit`)
       .set(bearer(c.token))
@@ -429,7 +429,7 @@ describe('payment out for an expense', () => {
         allocations: [{ billId: randomUUID(), amount: '100' }],
       });
     expect(both.status).toBe(422);
-    const asset = (await accounts(c)).find((a) => a.code === '1100')!;
+    const asset = (await accounts(c)).find((a) => a.code === '1101')!;
     expect(
       (
         await http.post('/accounting/supplier-payments').set(bearer(c.token)).send({
@@ -462,8 +462,8 @@ describe('stock on hand', () => {
         .expect(201)
     ).body;
     const accts = await accounts(c);
-    const inventory = accts.find((a) => a.code === '1400')!;
-    const expense = accts.find((a) => a.code === '6200')!;
+    const inventory = accts.find((a) => a.code === '1301')!;
+    const expense = accts.find((a) => a.code === '6201')!;
     const cust = await customer(c);
     const sup = (
       await http
@@ -529,7 +529,7 @@ describe('stock on hand', () => {
     expect(await onHand(c, item.id)).toBe('7000');
     // inventory in the books: 10 bags bought at ₦3,000, 3 sold at cost = ₦21,000
     const bal = (await get(c, '/accounting/chart')).accounts.find(
-      (a: { code: string }) => a.code === '1400',
+      (a: { code: string }) => a.code === '1301',
     ).balance;
     expect(bal).toBe('2100000');
     await http
@@ -539,7 +539,7 @@ describe('stock on hand', () => {
       .expect(200);
     expect(await onHand(c, item.id)).toBe('10000');
     expect(
-      (await get(c, '/accounting/chart')).accounts.find((a: { code: string }) => a.code === '1400')
+      (await get(c, '/accounting/chart')).accounts.find((a: { code: string }) => a.code === '1301')
         .balance,
     ).toBe('3000000');
   });
@@ -627,8 +627,8 @@ describe('stock on hand', () => {
     await adjust({ quantity: '-1', reason: 'Damaged in store', accountId: expense.id }).expect(200);
     expect(await onHand(c, item.id)).toBe('9000');
     const accts = (await get(c, '/accounting/chart')).accounts;
-    expect(accts.find((a: { code: string }) => a.code === '1400').balance).toBe('2700000'); // 9 bags at ₦3,000
-    expect(accts.find((a: { code: string }) => a.code === '6200').balance).toBe('300000'); // the lost bag, in expenses
+    expect(accts.find((a: { code: string }) => a.code === '1301').balance).toBe('2700000'); // 9 bags at ₦3,000
+    expect(accts.find((a: { code: string }) => a.code === '6201').balance).toBe('300000'); // the lost bag, in expenses
     const h = await get(c, `/accounting/items/${item.id}/stock`);
     expect(h.movements.find((m: { kind: string }) => m.kind === 'adjustment').note).toBe(
       'Damaged in store',
@@ -903,8 +903,8 @@ describe('where a bill records what is owed', () => {
   it('names accounts payable on the form, and the payables report totals what is owed to suppliers', async () => {
     const c = await company();
     expect((await get(c, '/accounting/payable-account')).account).toEqual({
-      code: '2100',
-      name: 'Accounts payable',
+      code: '2101',
+      name: 'Trade accounts payable',
     });
     const sup = (
       await http
@@ -913,7 +913,7 @@ describe('where a bill records what is owed', () => {
         .send({ name: 'Mill Ltd', isSupplier: true, isCustomer: false })
         .expect(201)
     ).body;
-    const cost = (await accounts(c)).find((a) => a.code === '6200')!;
+    const cost = (await accounts(c)).find((a) => a.code === '6201')!;
     const bill = (
       await http
         .post('/accounting/bills')
@@ -935,8 +935,8 @@ describe('where a bill records what is owed', () => {
     ).body;
     await http.post(`/accounting/bills/${bill.id}/post`).set(bearer(c.token)).expect(200);
     expect((await get(c, `/accounting/bills/${bill.id}`)).payableAccount).toEqual({
-      code: '2100',
-      name: 'Accounts payable',
+      code: '2101',
+      name: 'Trade accounts payable',
     });
     // what the dashboard's "You owe suppliers" card reads
     expect((await get(c, '/accounting/reports/payables-ageing')).totals.net).toBe('500000');

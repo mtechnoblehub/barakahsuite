@@ -29,6 +29,7 @@ import {
   itemSchema,
   updateContactSchema,
   updateItemSchema,
+  JOURNAL_TYPE_CODES,
 } from '@barakah/contracts';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
 import { DomainError } from '../common/domain-error.js';
@@ -67,6 +68,7 @@ const journalQuery = z
     search: z.string().trim().max(100).optional(),
     from: date.optional(),
     to: date.optional(),
+    type: z.enum(JOURNAL_TYPE_CODES).optional(),
     ...page,
   })
   .strict();

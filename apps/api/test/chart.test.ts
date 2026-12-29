@@ -99,26 +99,26 @@ describe('chart of accounts', () => {
     const assets = await byCode(c, '1000');
     const group = (
       await add(c, {
-        code: '1105',
+        code: '1150',
         name: 'Cash and equivalents',
         type: 'asset',
         parentId: assets.id,
         isGroup: true,
       }).expect(201)
     ).body.id;
-    await add(c, { code: '1106', name: 'Petty cash tin', type: 'asset', parentId: group }).expect(
+    await add(c, { code: '1151', name: 'Petty cash tin', type: 'asset', parentId: group }).expect(
       201,
     );
     const t = await tree(c);
-    expect(t.find((a) => a.code === '1105')).toMatchObject({ parentId: assets.id, isGroup: true });
-    expect(t.find((a) => a.code === '1106')).toMatchObject({ parentId: group, isGroup: false });
+    expect(t.find((a) => a.code === '1150')).toMatchObject({ parentId: assets.id, isGroup: true });
+    expect(t.find((a) => a.code === '1151')).toMatchObject({ parentId: group, isGroup: false });
   });
 
   it('refuses a duplicate code, a leaf as parent, a parent of another kind, and a cycle', async () => {
     const c = await company();
     const assets = await byCode(c, '1000');
-    const cash = await byCode(c, '1100');
-    expect((await add(c, { code: '1100', name: 'Again', type: 'asset' })).body.code).toBe(
+    const cash = await byCode(c, '1101');
+    expect((await add(c, { code: '1101', name: 'Again', type: 'asset' })).body.code).toBe(
       'CODE_TAKEN',
     );
     expect(
@@ -152,18 +152,18 @@ describe('chart of accounts', () => {
 
   it('edits names freely, but not the code of an account that has been posted to or the system uses', async () => {
     const c = await company();
-    const cash = await byCode(c, '1100');
+    const cash = await byCode(c, '1101');
     expect(cash.isMapped).toBe(true);
     await http
       .patch(`/accounting/accounts/${cash.id}`)
       .set(bearer(c.token))
-      .send({ name: 'Cash in hand' })
+      .send({ name: 'Till cash' })
       .expect(204);
-    expect((await byCode(c, '1100')).name).toBe('Cash in hand');
+    expect((await byCode(c, '1101')).name).toBe('Till cash');
     const r = await http
       .patch(`/accounting/accounts/${cash.id}`)
       .set(bearer(c.token))
-      .send({ code: '1101' });
+      .send({ code: '1999' });
     expect(r.body.code).toBe('CODE_LOCKED');
     const fresh = (await add(c, { code: '6990', name: 'Misc', type: 'expense' }).expect(201)).body
       .id;
@@ -176,7 +176,7 @@ describe('chart of accounts', () => {
 
   it('deactivates only what is safe to, and reactivates', async () => {
     const c = await company();
-    const cash = await byCode(c, '1100');
+    const cash = await byCode(c, '1101');
     expect(
       (await http.post(`/accounting/accounts/${cash.id}/deactivate`).set(bearer(c.token))).body
         .code,
@@ -211,7 +211,7 @@ describe('chart of accounts', () => {
     await http.post(`/accounting/journals/${j.id}/post`).set(bearer(c.token)).expect(200);
     const t = await byCode(c, '6990');
     expect(t.balance).toBe('5000'); // an expense grows with a debit
-    expect((await byCode(c, '1100')).balance).toBe('-5000');
+    expect((await byCode(c, '1101')).balance).toBe('-5000');
     expect(
       (await http.post(`/accounting/accounts/${id}/deactivate`).set(bearer(c.token))).body.code,
     ).toBe('HAS_BALANCE');
@@ -229,16 +229,16 @@ describe('chart of accounts', () => {
     const csv = (await http.get('/accounting/chart/export').set(bearer(c.token)).expect(200))
       .text as string;
     expect(csv.split('\r\n')[0]).toBe('Code,Name,Type,Parent code,Group,Active');
-    expect(csv).toContain('1100,Cash on hand,asset,1000,no,yes');
+    expect(csv).toContain('1101,Cash in hand,asset,1100,no,yes');
 
     const file = [
       'Code,Name,Type,Parent code,Group',
-      '1112,Bank accounts,asset,1111,yes', // its parent comes later in the file
-      '1111,Cash and cash equivalents,asset,1000,yes',
-      '1113,Zenith current,asset,1112,no',
-      '1100,Duplicate of cash,asset,,no',
+      '1132,Bank accounts,asset,1131,yes', // its parent comes later in the file
+      '1131,Cash and cash equivalents,asset,1000,yes',
+      '1133,Zenith current,asset,1132,no',
+      '1101,Duplicate of cash,asset,,no',
       '9999,Bad kind,gadget,,no',
-      '1114,Orphan,asset,7777,no',
+      '1134,Orphan,asset,7777,no',
     ].join('\n');
     const preview = (
       await http
@@ -248,17 +248,17 @@ describe('chart of accounts', () => {
         .expect(200)
     ).body;
     expect(preview.summary).toEqual({ ok: 3, invalid: 2, duplicate: 1 });
-    expect((await tree(c)).some((a) => a.code === '1111')).toBe(false); // nothing saved yet
+    expect((await tree(c)).some((a) => a.code === '1131')).toBe(false); // nothing saved yet
     await http
       .post('/accounting/chart/import')
       .set(bearer(c.token))
       .send({ csv: file, commit: true })
       .expect(200);
     const t = await tree(c);
-    const g = t.find((a) => a.code === '1111')!;
-    const b = t.find((a) => a.code === '1112')!;
+    const g = t.find((a) => a.code === '1131')!;
+    const b = t.find((a) => a.code === '1132')!;
     expect(b.parentId).toBe(g.id);
-    expect(t.find((a) => a.code === '1113')!.parentId).toBe(b.id);
+    expect(t.find((a) => a.code === '1133')!.parentId).toBe(b.id);
   });
 
   it('reads the template with Parent ID and indented names, using indentation when the id means nothing here', async () => {

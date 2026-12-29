@@ -114,8 +114,8 @@ describe('M5-S4 & M5-S5: Vendor Network Subscriptions, Inventory Sync, Quotation
       id: string;
     }>;
     const mainWh = whs[0]!.id;
-    const equityId = await accountByCode(seller.id, '3100');
-    const expenseId = await accountByCode(seller.id, '6400');
+    const equityId = await accountByCode(seller.id, '3101');
+    const expenseId = await accountByCode(seller.id, '6210');
 
     const itemRes = await P.post(sellerToken, '/inventory/items', {
       sku: `GRAIN-${P.stamp}`,

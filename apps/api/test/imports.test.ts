@@ -228,7 +228,7 @@ describe('accounting imports', () => {
     );
     const bills = csv([
       ['Bill Ref', 'Supplier', 'Bill Date', 'Account Code', 'Description', 'Unit Price'],
-      ['RNT-1', 'Adeola Properties', '2026-10-01', '6200', 'Rent', '350000'],
+      ['RNT-1', 'Adeola Properties', '2026-10-01', '6201', 'Rent', '350000'],
       ['RNT-2', 'Adeola Properties', '2026-10-01', '9999', 'Rent', '350000'],
     ]);
     const b = (
@@ -245,10 +245,10 @@ describe('accounting imports', () => {
 
     const journals = csv([
       ['Reference', 'Date', 'Account Code', 'Debit', 'Credit', 'Memo'],
-      ['OB', '2026-01-01', '1100', '250000', '', 'Opening balances'],
-      ['OB', '2026-01-01', '3100', '', '250000', ''],
-      ['BAD', '2026-01-01', '1100', '10', '', ''],
-      ['BAD', '2026-01-01', '3100', '', '9', ''],
+      ['OB', '2026-01-01', '1101', '250000', '', 'Opening balances'],
+      ['OB', '2026-01-01', '3101', '', '250000', ''],
+      ['BAD', '2026-01-01', '1101', '10', '', ''],
+      ['BAD', '2026-01-01', '3101', '', '9', ''],
     ]);
     const j = (
       await post(c, '/accounting/imports/journals', { csv: journals, commit: true }).expect(200)

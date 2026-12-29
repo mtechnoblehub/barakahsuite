@@ -17,6 +17,7 @@ interface Entry {
   number: number;
   date: string;
   source: string;
+  typeName: string;
   memo: string | null;
   postedBy: string | null;
   journalId: string | null;
@@ -55,7 +56,7 @@ export default function JournalEntryPage({ params }: { params: Promise<{ id: str
     <>
       <PageHead
         title={`Entry ${e.number}`}
-        sub={`${sourceLabel(e.source)} · ${showDate(e.date)}${e.postedBy ? ` · posted by ${e.postedBy}` : ''}`}
+        sub={`${e.typeName} · from ${sourceLabel(e.source).toLowerCase()} · ${showDate(e.date)}${e.postedBy ? ` · posted by ${e.postedBy}` : ''}`}
       />
       {e.reversedBy && (
         <Alert tone="info">

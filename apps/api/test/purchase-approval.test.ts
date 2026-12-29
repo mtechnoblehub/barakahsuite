@@ -295,7 +295,7 @@ describe('expense approval', () => {
     expect(mid).toMatchObject({ state: 'posted', awaitingReimbursement: true });
     const posted = await lines(c, 'expense', e.id);
     expect(posted).toHaveLength(2);
-    expect(posted.some((l) => l.startsWith('2150:0:250000'))).toBe(true);
+    expect(posted.some((l) => l.startsWith('2210:0:250000'))).toBe(true);
 
     const pay = (body: object) =>
       http.post(`/accounting/expenses/${e.id}/reimburse`).set(bearer(c.token)).send(body);
@@ -303,7 +303,7 @@ describe('expense approval', () => {
     const paid = await pay({ method: 'cash', paidDate: TODAY }).expect(200);
     expect(paid.body).toMatchObject({ state: 'posted', awaitingReimbursement: false });
     expect(
-      (await lines(c, 'expense_reimbursement', e.id)).some((l) => l.startsWith('2150:250000:0')),
+      (await lines(c, 'expense_reimbursement', e.id)).some((l) => l.startsWith('2210:250000:0')),
     ).toBe(true);
     expect((await pay({ method: 'cash', paidDate: TODAY })).body.code).toBe('ALREADY_REIMBURSED');
   });

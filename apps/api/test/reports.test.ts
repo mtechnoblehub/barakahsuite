@@ -72,9 +72,11 @@ async function company(): Promise<Co> {
     .expect(204);
   const l = await http.post('/auth/login').send({ email, password: PASSWORD }).expect(200);
   const exp = await db.forTenant(r.body.tenantId, async (tx) =>
-    (await tx.query(`SELECT id FROM accounts WHERE type='expense' ORDER BY code LIMIT 2`)).rows.map(
-      (x) => x.id as string,
-    ),
+    (
+      await tx.query(
+        `SELECT id FROM accounts WHERE type='expense' AND subtype <> 'header' ORDER BY code LIMIT 2`,
+      )
+    ).rows.map((x) => x.id as string),
   );
   return { tenantId: r.body.tenantId, userId: r.body.userId, token: l.body.accessToken, exp };
 }
@@ -219,7 +221,7 @@ describe('the statements agree with the ledger and with each other', () => {
     const codes = tb.lines.map((l: any) => l.code);
     expect(codes).toEqual([...codes].sort());
     expect(tb.lines.every((l: any) => (l.debit === '0') !== (l.credit === '0'))).toBe(true); // one column each
-    expect(tb.lines.find((l: any) => l.code === '1200').debit).toBe(
+    expect(tb.lines.find((l: any) => l.code === '1201').debit).toBe(
       String(2_150_000n + 1_075_000n - 1_075_000n - 215_000n),
     ); // receivables: both invoices, less the receipt and the credit
   });
@@ -260,7 +262,7 @@ describe('the statements agree with the ledger and with each other', () => {
     expect(bs.balanced).toBe(true);
     expect(bs.equity.earningsToDate).toBe(pl.netProfit);
     expect(BigInt(bs.assets.total)).toBe(BigInt(bs.totalLiabilitiesAndEquity));
-    expect(bs.liabilities.lines.some((l: any) => l.code === '2300')).toBe(true); // VAT payable shows
+    expect(bs.liabilities.lines.some((l: any) => l.code === '2204')).toBe(true); // VAT payable shows
   });
 
   it('the VAT summary agrees with the VAT accounts and with the documents', async () => {
@@ -686,7 +688,7 @@ describe('accounting method: accrual and cash basis', () => {
   it('stock bought is never an expense: a bill to the inventory account stays off the statement on both bases', async () => {
     const c = await company();
     const s = await supplier(c);
-    const inv = (await rows(c, `SELECT id FROM accounts WHERE code='1400'`))[0]!.id;
+    const inv = (await rows(c, `SELECT id FROM accounts WHERE code='1301'`))[0]!.id;
     await bill(c, s.id, 5_000, {
       lines: [
         { description: 'Stock', accountId: inv, quantity: '1', unitPrice: '500000', taxRateBp: 0 },
@@ -779,7 +781,7 @@ describe('cash flow statement and general ledger', () => {
     expect(f.reconciles).toBe(true);
     expect(f.operating.netProfit).toBe('500000'); // earned on the invoice
     // but ₦3,000 of it is still owed by the customer, so it is not cash
-    const ar = f.operating.workingCapital.lines.find((l: { code: string }) => l.code === '1200');
+    const ar = f.operating.workingCapital.lines.find((l: { code: string }) => l.code === '1201');
     expect(ar.amount).toBe('-300000');
     expect(f.operating.total).toBe('200000'); // what actually came in from trading
     expect(f.financing.total).toBe('10000000');
@@ -826,7 +828,7 @@ describe('cash flow statement and general ledger', () => {
     const t = await trade();
     const all = await report(t.c, `general-ledger?from=2000-01-01&to=${TODAY}`);
     expect(all.truncated).toBe(false);
-    const ar = all.accounts.find((a: { code: string }) => a.code === '1200');
+    const ar = all.accounts.find((a: { code: string }) => a.code === '1201');
     expect(ar.rows.length).toBeGreaterThan(0);
     const one = await report(t.c, `general-ledger/${ar.id}?from=2000-01-01&to=${TODAY}`);
     expect(ar.rows.map((r: { balance: string }) => r.balance)).toEqual(

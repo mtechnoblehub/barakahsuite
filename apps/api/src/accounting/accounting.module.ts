@@ -10,6 +10,7 @@ import { PurchasesService } from './purchases.service.js';
 import { RequisitionsService } from './requisitions.service.js';
 import { StockService } from './stock.service.js';
 import { ChartController } from './chart.controller.js';
+import { ChartMoveService } from './chart-move.service.js';
 import { ChartService } from './chart.service.js';
 import { ExpensesController } from './expenses.controller.js';
 import { ExpensesService } from './expenses.service.js';
@@ -67,6 +68,7 @@ import { CurrenciesService } from './currencies.service.js';
     PurchasesService,
     RequisitionsService,
     ExpensesService,
+    ChartMoveService,
     ChartService,
     StockService,
     QuickSaleService,

@@ -457,8 +457,8 @@ describe('Fixed Assets module (M4-S5)', () => {
     );
     const drLine = jLines.rows.find((r) => BigInt(r.debit) > 0n);
     const crLine = jLines.rows.find((r) => BigInt(r.credit) > 0n);
-    expect(drLine).toMatchObject({ code: '6510', debit: '1000000' });
-    expect(crLine).toMatchObject({ code: '1630', credit: '1000000' });
+    expect(drLine).toMatchObject({ code: '6502', debit: '1000000' });
+    expect(crLine).toMatchObject({ code: '1605', credit: '1000000' });
 
     // Asset NBV drops from ₦360,000 to ₦350,000
     const after = (await get(c, `/assets/${licence.id}`).expect(200)).body;

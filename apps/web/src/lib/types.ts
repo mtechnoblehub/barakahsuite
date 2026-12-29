@@ -384,6 +384,7 @@ export interface Account {
   name: string;
   type: string;
   subtype?: string | null;
+  isControl?: boolean;
   isActive: boolean;
 }
 export interface BillRow {
@@ -812,6 +813,12 @@ export interface ChartAccount {
   isGroup: boolean;
   hasPostings: boolean;
   isMapped: boolean;
+  accountClass: string;
+  description: string | null;
+  isControl: boolean;
+  normalBalance: 'debit' | 'credit';
+  /** its number before the business moved to the standard chart */
+  formerCode: string | null;
 
   balance: string;
 

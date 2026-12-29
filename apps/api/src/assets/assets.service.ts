@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { z } from 'zod';
 import { assetTagProblem } from '@barakah/contracts';
 import type {
+  AccountMappingKey,
   assetCategorySchema,
   assetImportSchema,
   depreciationRunSchema,
@@ -87,21 +88,37 @@ function assertBranchAllowed(
 }
 
 const DEFAULT_CATEGORIES = [
-  { code: 'IT', name: 'IT & Computers', method: 'straight_line', life: 36, residualBps: 0 },
+  {
+    code: 'IT',
+    name: 'IT & Computers',
+    method: 'straight_line',
+    life: 36,
+    residualBps: 0,
+    account: '1506',
+  },
   {
     code: 'FURN',
     name: 'Office Furniture & Fittings',
     method: 'straight_line',
     life: 60,
     residualBps: 500,
+    account: '1504',
   },
-  { code: 'VEH', name: 'Motor Vehicles', method: 'reducing_balance', life: 48, residualBps: 1000 },
+  {
+    code: 'VEH',
+    name: 'Motor Vehicles',
+    method: 'reducing_balance',
+    life: 48,
+    residualBps: 1000,
+    account: '1503',
+  },
   {
     code: 'PLANT',
     name: 'Plant & Machinery',
     method: 'reducing_balance',
     life: 84,
     residualBps: 1000,
+    account: '1507',
   },
   {
     code: 'BLDG',
@@ -109,6 +126,7 @@ const DEFAULT_CATEGORIES = [
     method: 'straight_line',
     life: 240,
     residualBps: 0,
+    account: '1502',
   },
   // amortized, not depreciated: straight-line to its own accounts
   {
@@ -117,6 +135,7 @@ const DEFAULT_CATEGORIES = [
     method: 'straight_line',
     life: 36,
     residualBps: 0,
+    account: '1601',
     intangible: true,
   },
 ] as const;
@@ -141,16 +160,19 @@ export class AssetsService {
     });
   }
 
+  /** The code of the account chosen, or of the one mapped to `key` when none was. */
   private async accountCodeById(
     tx: Tx,
     id: string | null | undefined,
-    fallbackCode: string,
+    key: AccountMappingKey,
   ): Promise<string> {
-    if (id) {
-      const r = await tx.query(`SELECT code FROM accounts WHERE id=$1`, [id]);
-      if (r.rows[0]?.code) return r.rows[0].code as string;
-    }
-    return fallbackCode;
+    const r = await tx.query(
+      `SELECT code FROM accounts WHERE id = COALESCE($1::uuid, (SELECT account_id FROM account_mappings WHERE key=$2))`,
+      [id ?? null, key],
+    );
+    if (!r.rows[0])
+      throw fail('ACCOUNT_NOT_MAPPED', 422, `No account is set for "${key}" in the chart`);
+    return r.rows[0].code as string;
   }
 
   // ---------------------------------------------------------------- categories (FA-002)
@@ -158,10 +180,21 @@ export class AssetsService {
   private async ensureDefaultCategories(tx: Tx, tenantId: string) {
     const n = await tx.query(`SELECT COUNT(*)::int AS c FROM asset_categories`);
     if (Number(n.rows[0]!.c) > 0) return;
-    const byCode = async (code: string) =>
-      ((await tx.query(`SELECT id FROM accounts WHERE code=$1`, [code])).rows[0]?.id as
-        | string
-        | undefined) ?? null;
+    const mapped = async (key: AccountMappingKey) =>
+      ((await tx.query(`SELECT account_id AS id FROM account_mappings WHERE key=$1`, [key])).rows[0]
+        ?.id as string | undefined) ?? null;
+    // the framework chart has an account for each of these; the classic one keeps them all together
+    const framework = (
+      await tx.query(`SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1'`)
+    ).rowCount;
+    const own = async (code: string) =>
+      framework
+        ? (((
+            await tx.query(`SELECT id FROM accounts WHERE code=$1 AND type='asset' AND is_active`, [
+              code,
+            ])
+          ).rows[0]?.id as string | undefined) ?? null)
+        : null;
     for (const c of DEFAULT_CATEGORIES) {
       const intangible = 'intangible' in c && c.intangible;
       await tx.query(
@@ -178,9 +211,9 @@ export class AssetsService {
           c.life,
           c.residualBps,
           intangible ? 'intangible' : 'tangible',
-          intangible ? await byCode('1620') : null,
-          intangible ? await byCode('1630') : null,
-          intangible ? await byCode('6510') : null,
+          (await own(c.account)) ?? (intangible ? await mapped('INTANGIBLE_COST') : null),
+          intangible ? await mapped('ACCUM_AMORTIZATION') : null,
+          intangible ? await mapped('AMORTIZATION_EXPENSE') : null,
         ],
       );
     }
@@ -619,13 +652,13 @@ export class AssetsService {
           const assetAccCode = await this.accountCodeById(
             tx,
             cat.asset_account_id as string | null,
-            '1600',
+            cat.asset_class === 'intangible' ? 'INTANGIBLE_COST' : 'FIXED_ASSET_COST',
           );
           // a donated asset is income in kind, not money paid out of the bank
           const contraCode = await this.accountCodeById(
             tx,
             i.contraAccountId,
-            acquisition === 'donated' ? '4100' : '1110',
+            acquisition === 'donated' ? 'DONATED_ASSET_INCOME' : 'BANK_DEFAULT',
           );
           const posted = await this.posting.post(tx, a.tenantId, {
             entryDate: capDate,
@@ -1110,12 +1143,12 @@ export class AssetsService {
           const depExpCode = await this.accountCodeById(
             tx,
             x.dep_expense_account_id as string | null,
-            x.asset_class === 'intangible' ? '6510' : '6500',
+            x.asset_class === 'intangible' ? 'AMORTIZATION_EXPENSE' : 'DEPRECIATION_EXPENSE',
           );
           const accumCode = await this.accountCodeById(
             tx,
             x.accum_dep_account_id as string | null,
-            x.asset_class === 'intangible' ? '1630' : '1610',
+            x.asset_class === 'intangible' ? 'ACCUM_AMORTIZATION' : 'ACCUM_DEPRECIATION',
           );
           computed.push({
             assetId: x.id as string,
@@ -1256,7 +1289,7 @@ export class AssetsService {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const x = (
         await tx.query(
-          `SELECT a.*, c.asset_account_id, c.accum_dep_account_id, c.dep_expense_account_id
+          `SELECT a.*, c.asset_account_id, c.accum_dep_account_id, c.asset_class
              FROM fixed_assets a JOIN asset_categories c ON c.id = a.category_id
             WHERE a.id=$1 FOR UPDATE OF a`,
           [id],
@@ -1285,19 +1318,20 @@ export class AssetsService {
         proceeds,
       });
 
-      const assetCode = await this.accountCodeById(tx, x.asset_account_id as string | null, '1600');
+      const intangible = x.asset_class === 'intangible';
+      const assetCode = await this.accountCodeById(
+        tx,
+        x.asset_account_id as string | null,
+        intangible ? 'INTANGIBLE_COST' : 'FIXED_ASSET_COST',
+      );
       const accumCode = await this.accountCodeById(
         tx,
         x.accum_dep_account_id as string | null,
-        '1610',
+        intangible ? 'ACCUM_AMORTIZATION' : 'ACCUM_DEPRECIATION',
       );
-      const bankCode = await this.accountCodeById(tx, i.proceedsAccountId, '1110');
-      const lossCode = await this.accountCodeById(
-        tx,
-        x.dep_expense_account_id as string | null,
-        '6500',
-      );
-      const gainCode = '4100'; // Other income
+      const bankCode = await this.accountCodeById(tx, i.proceedsAccountId, 'BANK_DEFAULT');
+      const lossCode = await this.accountCodeById(tx, null, 'ASSET_DISPOSAL_LOSS');
+      const gainCode = await this.accountCodeById(tx, null, 'ASSET_DISPOSAL_GAIN');
 
       const lines: Array<{ accountCode: string; debit?: bigint; credit?: bigint; memo?: string }> =
         [];
@@ -1457,9 +1491,13 @@ export class AssetsService {
 
       if (cost > 0n) {
         const drCode = capitalise
-          ? await this.accountCodeById(tx, cur.asset_account_id as string | null, '1600')
-          : await this.accountCodeById(tx, i.expenseAccountId, '6300');
-        const crCode = await this.accountCodeById(tx, i.paymentAccountId, '1110');
+          ? await this.accountCodeById(
+              tx,
+              cur.asset_account_id as string | null,
+              'FIXED_ASSET_COST',
+            )
+          : await this.accountCodeById(tx, i.expenseAccountId, 'MAINTENANCE_EXPENSE');
+        const crCode = await this.accountCodeById(tx, i.paymentAccountId, 'BANK_DEFAULT');
         const posted = await this.posting.post(tx, a.tenantId, {
           entryDate: i.maintenanceDate,
           sourceType: 'asset_maintenance',

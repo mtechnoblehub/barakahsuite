@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { DomainError } from '../../common/domain-error.js';
 import type { Tx } from '../../db/db.service.js';
-import { mirrorLines, type PostingRequest, validatePosting } from './domain/posting.js';
+import {
+  journalTypeOf,
+  mirrorLines,
+  type PostingRequest,
+  validatePosting,
+} from './domain/posting.js';
 
 export interface PostedEntry {
   id: string;
@@ -44,8 +49,8 @@ export class PostingEngine {
     const entryNo = await this.nextEntryNo(tx, tenantId);
     const id = randomUUID();
     const inserted = await tx.query<EntryRow>(
-      `INSERT INTO journal_entries (id, tenant_id, entry_no, entry_date, period_id, branch_id, source_type, source_id, memo, currency, posted_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      `INSERT INTO journal_entries (id, tenant_id, entry_no, entry_date, period_id, branch_id, source_type, source_id, memo, currency, posted_by, journal_type)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,COALESCE($12, default_journal_type($7, false)))
        ON CONFLICT ON CONSTRAINT journal_entries_one_posting_per_source DO NOTHING
        RETURNING id, entry_no, entry_date::text, period_id`,
       [
@@ -60,6 +65,7 @@ export class PostingEngine {
         req.memo ?? null,
         req.currency,
         req.postedBy ?? null,
+        journalTypeOf(req),
       ],
     );
     if (inserted.rowCount === 0) {
@@ -115,8 +121,8 @@ export class PostingEngine {
     const entryNo = await this.nextEntryNo(tx, tenantId);
     const id = randomUUID();
     const ins = await tx.query<EntryRow>(
-      `INSERT INTO journal_entries (id, tenant_id, entry_no, entry_date, period_id, branch_id, source_type, source_id, memo, currency, reversal_of_id, posted_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+      `INSERT INTO journal_entries (id, tenant_id, entry_no, entry_date, period_id, branch_id, source_type, source_id, memo, currency, reversal_of_id, posted_by, journal_type)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'J22')
        ON CONFLICT ON CONSTRAINT journal_entries_one_posting_per_source DO NOTHING
        RETURNING id, entry_no, entry_date::text, period_id`,
       [

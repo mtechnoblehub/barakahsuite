@@ -1,8 +1,12 @@
+import type { JournalType } from '@barakah/contracts';
+
 export interface JournalRow {
   id: string;
   number: number;
   date: string;
   source: string;
+  type: JournalType;
+  typeName: string;
   memo: string | null;
   reversal: boolean;
   total: string;
@@ -26,6 +30,8 @@ export interface JournalDoc {
   number: string;
   date: string;
   memo: string;
+  type: JournalType;
+  typeName: string;
   state: string;
   workflowId: string;
   createdBy: { id: string; name: string };

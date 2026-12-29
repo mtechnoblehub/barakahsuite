@@ -18,6 +18,8 @@ import {
   type recordWaqfTransactionSchema,
   type recordZakahPaymentSchema,
   type updateZakahSettingsSchema,
+  type IslamicFundType,
+  type JournalType,
 } from '@barakah/contracts';
 import PDFDocument from 'pdfkit';
 import { ensureQardStaffReceivable } from '../accounting/shared.js';
@@ -208,6 +210,15 @@ ${section(
 </body></html>`;
   return Buffer.from(html, 'utf8');
 }
+
+const FUND_JOURNAL: Record<IslamicFundType, JournalType> = {
+  zakah: 'J32',
+  waqf: 'J33',
+  sadaqah: 'J34',
+  grant: 'J35',
+  qard_hasan: 'J31',
+  general_donation: 'J41',
+};
 
 @Injectable()
 export class IslamicService {
@@ -645,7 +656,7 @@ export class IslamicService {
                               OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id AND m.key = 'AR_CONTROL')) THEN 'receivable'
                             WHEN a.type = 'asset' AND (a.subtype = 'inventory'
                               OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id AND m.key = 'INVENTORY')) THEN 'inventory'
-                            WHEN a.type = 'liability' AND (a.subtype IN ('payable', 'reimbursements', 'tax', 'payroll_tax', 'payroll')
+                            WHEN a.type = 'liability' AND (a.subtype IN ('payable', 'reimbursements', 'tax', 'tax_payable', 'payroll_tax', 'payroll')
                               OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id
                                           AND m.key IN ('AP_CONTROL', 'EMP_PAYABLE', 'VAT_OUTPUT', 'PAYE_PAYABLE', 'PENSION_PAYABLE', 'NHF_PAYABLE', 'SALARIES_PAYABLE'))) THEN 'liability'
                           END AS bucket,
@@ -1129,8 +1140,8 @@ export class IslamicService {
     input: z.infer<typeof recordDonationSchema>,
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
-      const fQ = await tx.query<{ id: string; name: string }>(
-        `SELECT id, name FROM islamic_funds WHERE id = $1 FOR UPDATE`,
+      const fQ = await tx.query<{ id: string; name: string; fund_type: IslamicFundType }>(
+        `SELECT id, name, fund_type FROM islamic_funds WHERE id = $1 FOR UPDATE`,
         [input.fundId],
       );
       const fund = fQ.rows[0];
@@ -1158,6 +1169,7 @@ export class IslamicService {
           : await this.postEntry(tx, tenantId, {
               entryDate: input.donationDate,
               sourceType: 'islamic_donation',
+              journalType: FUND_JOURNAL[fund.fund_type],
               sourceId: id,
               currency: 'NGN',
               memo: `Donation ${receiptNo} to ${fund.name}`,
@@ -1522,8 +1534,8 @@ export class IslamicService {
       if (d.status !== 'approved') {
         throw fail('INVALID_STATE', 409, 'Only approved disbursements can be paid.');
       }
-      const fQ = await tx.query<{ current_balance_kobo: string }>(
-        `SELECT current_balance_kobo::text FROM islamic_funds WHERE id = $1 FOR UPDATE`,
+      const fQ = await tx.query<{ current_balance_kobo: string; fund_type: IslamicFundType }>(
+        `SELECT current_balance_kobo::text, fund_type FROM islamic_funds WHERE id = $1 FOR UPDATE`,
         [d.fund_id],
       );
       const avail = BigInt(fQ.rows[0]?.current_balance_kobo ?? '0');
@@ -1538,6 +1550,7 @@ export class IslamicService {
           : await this.postEntry(tx, tenantId, {
               entryDate: d.disbursement_date,
               sourceType: 'islamic_disbursement',
+              journalType: fQ.rows[0] && FUND_JOURNAL[fQ.rows[0].fund_type],
               sourceId: d.id,
               currency: 'NGN',
               memo: `Fund disbursement ${d.disbursement_no}`,

@@ -1706,11 +1706,11 @@ export class InventoryService {
 
       let openingEntryNumber: string | null = null;
       if (openingLines.length > 0) {
-        // Pick Owner's capital (3100) by default if openingAccountId was not provided and value > 0.
+        // Pick Owner's capital by default if openingAccountId was not provided and value > 0.
         let contraAccountId = i.openingAccountId;
         if (!contraAccountId) {
           const eq = await tx.query(
-            `SELECT id FROM accounts WHERE code='3100' AND is_active LIMIT 1`,
+            `SELECT a.id FROM account_mappings m JOIN accounts a ON a.id = m.account_id WHERE m.key='OWNER_CAPITAL' AND a.is_active`,
           );
           contraAccountId = (eq.rows[0]?.id as string | undefined) ?? undefined;
         }
@@ -1768,6 +1768,7 @@ export class InventoryService {
               sourceType: 'stock_entry',
               sourceId: entryId,
               currency: 'NGN',
+              journalType: 'J02',
               memo: `Opening stock import ${openingEntryNumber}`,
               postedBy: a.userId,
               lines: [

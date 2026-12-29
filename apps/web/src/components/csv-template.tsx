@@ -82,7 +82,7 @@ export const TEMPLATES = {
       {
         title: 'Category',
         required: true,
-        note: '(expense account code e.g. 6100, or category name)',
+        note: '(expense account code e.g. 6205, or category name)',
       },
       { title: 'Description', required: true },
       { title: 'Amount', required: true, note: '(in Naira)' },
@@ -95,7 +95,7 @@ export const TEMPLATES = {
     example: [
       [
         '2026-10-01',
-        '6100',
+        '6205',
         'Office stationery and printing',
         '18500',
         'CSS Bookshop',
@@ -106,7 +106,7 @@ export const TEMPLATES = {
       ],
       [
         '2026-10-03',
-        '6200',
+        '6210',
         'Generator diesel',
         '45000',
         'NNPC Station',
@@ -252,10 +252,10 @@ export const TEMPLATES = {
       { title: 'Parent ID', note: '(the heading’s code)' },
     ],
     example: [
-      ['1000', 'Current Assets', 'asset', 'Yes', ''],
-      ['1111', 'Cash in hand', 'asset', 'No', '1000'],
-      ['5000', 'Operating Expenses', 'expense', 'Yes', ''],
-      ['5310', 'Office rent', 'expense', 'No', '5000'],
+      ['1000', 'Assets', 'asset', 'Yes', ''],
+      ['1120', 'Shop tills', 'asset', 'No', '1000'],
+      ['6000', 'Operating expenses', 'expense', 'Yes', ''],
+      ['6220', 'Warehouse rent', 'expense', 'No', '6000'],
     ],
   },
   bankStatement: {
@@ -461,7 +461,7 @@ export const TEMPLATES = {
       { title: 'Amount', required: true, note: '(naira, for the whole period)' },
       { title: 'Notes' },
     ],
-    example: [['Finance', '6200', 'Office rent', '2400000', '']],
+    example: [['Finance', '6201', 'Office rent', '2400000', '']],
   },
   supplierBanks: {
     fileName: 'supplier-bank-details-template.csv',
@@ -501,7 +501,7 @@ export const TEMPLATES = {
         'Adeola Properties',
         '2026-10-01',
         '2026-10-15',
-        '6200',
+        '6201',
         'Shop rent, October',
         '1',
         '350000',
@@ -513,7 +513,7 @@ export const TEMPLATES = {
         'Adeola Properties',
         '2026-10-01',
         '2026-10-15',
-        '6200',
+        '6201',
         'Service charge',
         '1',
         '40000',
@@ -536,11 +536,12 @@ export const TEMPLATES = {
       { title: 'Credit', note: '(naira)' },
       { title: 'Line Memo' },
       { title: 'Memo', note: '(for the whole journal)' },
+      { title: 'Type', note: '(blank: Opening balance)' },
     ],
     example: [
-      ['OB-2026', '2026-01-01', '1100', '250000', '', 'Cash on hand', 'Opening balances'],
-      ['OB-2026', '2026-01-01', '1110', '1800000', '', 'Bank', 'Opening balances'],
-      ['OB-2026', '2026-01-01', '3100', '', '2050000', 'Owner’s capital', 'Opening balances'],
+      ['OB-2026', '2026-01-01', '1101', '250000', '', 'Cash in hand', 'Opening balances', ''],
+      ['OB-2026', '2026-01-01', '1103', '1800000', '', 'Bank', 'Opening balances', ''],
+      ['OB-2026', '2026-01-01', '3101', '', '2050000', 'Owner’s capital', 'Opening balances', ''],
     ],
   },
 } satisfies Record<string, unknown>;

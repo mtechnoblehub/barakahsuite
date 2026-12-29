@@ -81,15 +81,17 @@ export async function ensureEmployeePayable(tx: Tx, tenantId: string): Promise<v
   if ((await tx.query(`SELECT 1 FROM account_mappings WHERE key='EMP_PAYABLE'`)).rowCount) return;
   await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`emp-payable:${tenantId}`]);
   if ((await tx.query(`SELECT 1 FROM account_mappings WHERE key='EMP_PAYABLE'`)).rowCount) return;
-  let id = (await tx.query(`SELECT id FROM accounts WHERE code='2150'`)).rows[0]?.id as
-    | string
-    | undefined;
+  let id = (
+    await tx.query(
+      `SELECT id FROM accounts WHERE subtype='reimbursements' OR code='2150' ORDER BY (subtype='reimbursements') DESC LIMIT 1`,
+    )
+  ).rows[0]?.id as string | undefined;
   if (!id) {
     const parent =
       (await tx.query(`SELECT id FROM accounts WHERE code='2000'`)).rows[0]?.id ?? null;
     id = randomUUID();
     await tx.query(
-      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, is_system) VALUES ($1,$2,'2150','Employee reimbursements payable','liability','reimbursements',$3,true)`,
+      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, is_system, is_control) VALUES ($1,$2,'2150','Employee reimbursements payable','liability','reimbursements',$3,true,true)`,
       [id, tenantId, parent],
     );
   }
@@ -232,3 +234,28 @@ export const likePattern = (text: string | undefined): string | null => {
   const t = text?.trim();
   return t ? `%${t.replace(/[\\%_]/g, '\\$&')}%` : null;
 };
+
+/**
+ * The code and parent for a new bank account's own ledger account. The framework chart numbers them under the bank
+ * account (1103.01, 1103.02); the classic chart uses its bank range (1111 to 1199).
+ */
+export async function nextBankCode(tx: Tx): Promise<{ code: string; parent: string | null }> {
+  const framework =
+    (await tx.query(`SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1'`))
+      .rowCount !== 0;
+  const used = new Set(
+    (await tx.query(`SELECT code FROM accounts WHERE code LIKE '11%'`)).rows.map(
+      (r) => r.code as string,
+    ),
+  );
+  const codes = framework
+    ? Array.from({ length: 999 }, (_, n) => `1103.${String(n + 1).padStart(2, '0')}`)
+    : Array.from({ length: 89 }, (_, n) => String(1111 + n));
+  const code = codes.find((x) => !used.has(x));
+  if (!code)
+    throw fail('NO_FREE_ACCOUNT_CODE', 409, 'The account codes kept for banks are all in use');
+  const parent =
+    (await tx.query(`SELECT id FROM accounts WHERE code=$1`, [framework ? '1100' : '1000'])).rows[0]
+      ?.id ?? null;
+  return { code, parent };
+}

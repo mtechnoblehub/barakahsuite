@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MANUAL_JOURNAL_TYPES } from './ledger.js';
 
 const kobo = z.string().regex(/^\d{1,15}$/, 'Amount in kobo, digits only');
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
@@ -7,6 +8,7 @@ export const journalSchema = z
   .object({
     date,
     memo: z.string().trim().min(3).max(300),
+    type: z.enum(MANUAL_JOURNAL_TYPES).optional(),
     lines: z
       .array(
         z

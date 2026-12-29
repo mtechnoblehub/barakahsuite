@@ -3,6 +3,7 @@ export const APP_PAGES: readonly string[] = [
   '/accounting/bills',
   '/accounting/bills/new',
   '/accounting/chart',
+  '/accounting/chart/mappings',
   '/accounting/credit-notes/new',
   '/accounting/customers',
   '/accounting/expenses',

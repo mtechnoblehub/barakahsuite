@@ -1,3 +1,4 @@
+import { JOURNAL_TYPES, type JournalType, MANUAL_JOURNAL_TYPES } from '@barakah/contracts';
 import { Inject, Injectable } from '@nestjs/common';
 import { DomainError } from '../common/domain-error.js';
 import { DbService, type Tx } from '../db/db.service.js';
@@ -29,6 +30,15 @@ interface DocLine {
   problems: string[];
   [k: string]: unknown;
 }
+
+/** A journal type by code or name. This import is for opening balances, so that is what a file without one means. */
+const journalTypeFrom = (text: string): JournalType | undefined => {
+  const t = text.trim().toLowerCase();
+  if (!t) return 'J02';
+  return MANUAL_JOURNAL_TYPES.find(
+    (x) => x.toLowerCase() === t || JOURNAL_TYPES[x].toLowerCase() === t,
+  );
+};
 
 @Injectable()
 export class ImportsService {
@@ -813,6 +823,7 @@ export class ImportsService {
           credit: ['Credit', 'Cr'],
           lineMemo: ['Line Memo', 'Line description', 'Description'],
           memo: ['Memo', 'Narration', 'Journal memo'],
+          type: ['Type', 'Journal Type'],
         },
         ['ref', 'date', 'account'],
       );
@@ -841,6 +852,7 @@ export class ImportsService {
         problems,
         date: date.date,
         memo: r.get('memo'),
+        type: r.get('type'),
         debit: d,
         credit: c,
         line_: {
@@ -863,6 +875,11 @@ export class ImportsService {
         problems.push('Every row of one journal must have the same date');
       const dr = d.rows.reduce((s, r) => s + (r.debit as bigint), 0n);
       const cr = d.rows.reduce((s, r) => s + (r.credit as bigint), 0n);
+      const type = journalTypeFrom(String(head.type ?? ''));
+      if (!type)
+        problems.push(
+          `"${String(head.type)}" is not a journal type. Use a name or code from the list, for example Opening balance or J02`,
+        );
       if (d.rows.length < 2) problems.push('A journal needs at least two lines');
       if (dr !== cr)
         problems.push(`Debits (${naira(dr)}) and credits (${naira(cr)}) do not balance`);
@@ -888,6 +905,7 @@ export class ImportsService {
           ref: d.ref,
           input: {
             date: head.date,
+            type,
             memo: memo.length >= 3 ? memo : `Journal ${d.ref}`,
             lines: d.rows.map((r) => r.line_),
           },

@@ -1,4 +1,5 @@
 'use client';
+import { JOURNAL_TYPE_CODES, JOURNAL_TYPES } from '@barakah/contracts';
 import { ImportCsv } from '@/components/csv-import';
 import { ExportCsv } from '@/components/list-export';
 import {
@@ -8,6 +9,7 @@ import {
   EmptyState,
   Money,
   PageHead,
+  SelectField,
   Skeleton,
   StatusBadge,
 } from '@barakah/ui';
@@ -25,10 +27,11 @@ export default function JournalEntriesPage() {
   const { can } = useSession();
   const [search, setSearch] = useState('');
   const term = useDebounced(search.trim());
+  const [type, setType] = useState('');
   const [offset, setOffset] = useState(0);
   const q = useApi<{ entries: JournalRow[]; more: boolean; total?: number }>(
     '/accounting/journal-entries',
-    { search: term, limit: PAGE, offset },
+    { search: term, ...(type ? { type } : {}), limit: PAGE, offset },
     { enabled: can('accounting:journal:read') },
   );
   const docs = useApi<{
@@ -57,7 +60,10 @@ export default function JournalEntriesPage() {
         }
         actions={
           <div className="actions">
-            <ExportCsv preset="journalEntries" query={{ search: term }} />
+            <ExportCsv
+              preset="journalEntries"
+              query={{ search: term, ...(type ? { type } : {}) }}
+            />
             <ImportCsv kind="journals" label="Import opening balances" />
             {can('accounting:journal:create') && (
               <Link className={buttonClass('primary')} href="/accounting/journals/new">
@@ -95,15 +101,30 @@ export default function JournalEntriesPage() {
           }}
           placeholder="Entry number or description"
         />
+        <SelectField
+          label="Type"
+          value={type}
+          onChange={(e) => {
+            setType(e.target.value);
+            setOffset(0);
+          }}
+        >
+          <option value="">All types</option>
+          {JOURNAL_TYPE_CODES.map((t) => (
+            <option key={t} value={t}>
+              {JOURNAL_TYPES[t]}
+            </option>
+          ))}
+        </SelectField>
       </div>
       {q.isPending ? (
         <Skeleton lines={5} />
       ) : q.isError ? (
         <Alert tone="danger">{q.error.message}</Alert>
       ) : rows.length === 0 ? (
-        <EmptyState title={term ? 'No entries match' : 'No entries yet'}>
-          {term
-            ? 'Try a different number or word.'
+        <EmptyState title={term || type ? 'No entries match' : 'No entries yet'}>
+          {term || type
+            ? 'Try a different number, word or type.'
             : 'Entries appear here as you record sales and spending.'}
         </EmptyState>
       ) : (
@@ -115,6 +136,7 @@ export default function JournalEntriesPage() {
                 <tr>
                   <th>No.</th>
                   <th>Date</th>
+                  <th>Type</th>
                   <th>From</th>
                   <th>Description</th>
                   <th className="num-col">Amount</th>
@@ -129,6 +151,7 @@ export default function JournalEntriesPage() {
                       </Link>
                     </td>
                     <td>{showDate(r.date)}</td>
+                    <td>{r.typeName}</td>
                     <td>
                       {sourceLabel(r.source)}
                       {r.reversal ? ' (reversal)' : ''}

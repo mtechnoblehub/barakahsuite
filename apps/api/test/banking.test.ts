@@ -196,7 +196,7 @@ describe('bank accounts', () => {
       name: 'Main bank account',
       isDefault: true,
       ledgerBalance: '0',
-      ledgerAccount: { code: '1110' },
+      ledgerAccount: { code: '1103' },
     });
     const b = await bankAccount(c, {
       name: 'GTBank current',
@@ -207,9 +207,9 @@ describe('bank accounts', () => {
       name: 'GTBank current',
       accountNumber: '******6789',
       isDefault: false,
-      ledgerAccount: { code: '1111' },
+      ledgerAccount: { code: '1103.01' },
     });
-    expect((await bankAccount(c)).ledgerAccount.code).toBe('1112');
+    expect((await bankAccount(c)).ledgerAccount.code).toBe('1103.02');
     expect(
       (await http.get('/accounting/bank-accounts').set(bearer(c.token)).expect(200)).body
         .bankAccounts,
@@ -226,7 +226,9 @@ describe('bank accounts', () => {
           .send({ name: 'Bad', accountNumber: '12ab' })
       ).status,
     ).toBe(422);
-    const revenue = (await rows(c, `SELECT id FROM accounts WHERE type='income' LIMIT 1`))[0]!.id;
+    const revenue = (
+      await rows(c, `SELECT id FROM accounts WHERE type='income' AND subtype <> 'header' LIMIT 1`)
+    )[0]!.id;
     expect(
       (
         await http
@@ -330,7 +332,10 @@ describe('choosing the bank for money in and out', () => {
     expect(await bal(c, b.ledgerAccount.id)).toBe(107_500n);
     const s = await supplier(c);
     const exp = (
-      await rows(c, `SELECT id FROM accounts WHERE type='expense' ORDER BY code LIMIT 1`)
+      await rows(
+        c,
+        `SELECT id FROM accounts WHERE type='expense' AND subtype <> 'header' ORDER BY code LIMIT 1`,
+      )
     )[0]!.id;
     const bill = (
       await http
@@ -665,7 +670,10 @@ describe('matching', () => {
     const c = await company();
     const b = await bankAccount(c);
     const exp = (
-      await rows(c, `SELECT id, code FROM accounts WHERE type='expense' ORDER BY code DESC LIMIT 1`)
+      await rows(
+        c,
+        `SELECT id, code FROM accounts WHERE type='expense' AND subtype <> 'header' ORDER BY code DESC LIMIT 1`,
+      )
     )[0]!;
     await importRows(c, b.id, [
       [TODAY, 'SMS alert charge', -5_250],
@@ -695,7 +703,9 @@ describe('matching', () => {
       (await http.post(`/accounting/statement-lines/${charge.id}/unmatch`).set(bearer(c.token)))
         .body.code,
     ).toBe('BOOKED_FROM_STATEMENT');
-    const income = (await rows(c, `SELECT id FROM accounts WHERE type='income' LIMIT 1`))[0]!.id;
+    const income = (
+      await rows(c, `SELECT id FROM accounts WHERE type='income' AND subtype <> 'header' LIMIT 1`)
+    )[0]!.id;
     const interest = ls.find((l: any) => l.amount === '1000');
     await http
       .post(`/accounting/statement-lines/${interest.id}/book`)
@@ -719,7 +729,9 @@ describe('matching', () => {
         .send({ accountId });
     expect((await book(b.ledgerAccount.id)).body.code).toBe('SAME_ACCOUNT');
     expect((await book(ar)).body.code).toBe('CONTROL_ACCOUNT');
-    const exp = (await rows(c, `SELECT id FROM accounts WHERE type='expense' LIMIT 1`))[0]!.id;
+    const exp = (
+      await rows(c, `SELECT id FROM accounts WHERE type='expense' AND subtype <> 'header' LIMIT 1`)
+    )[0]!.id;
     await db.forTenant(c.tenantId, (tx) =>
       tx.query(`UPDATE accounts SET is_active=false WHERE id=$1`, [exp]),
     );
@@ -748,7 +760,10 @@ describe('reconciling', () => {
     await receive(c, k.id, 500_000, b.id).expect(201); // paid on account
     const s = await supplier(c);
     const exp = (
-      await rows(c, `SELECT id FROM accounts WHERE type='expense' ORDER BY code LIMIT 1`)
+      await rows(
+        c,
+        `SELECT id FROM accounts WHERE type='expense' AND subtype <> 'header' ORDER BY code LIMIT 1`,
+      )
     )[0]!.id;
     const bill = (
       await http
@@ -1000,7 +1015,8 @@ describe('reconciling', () => {
 
 describe('transfers, cash and bank books', () => {
   const cashId = async (c: Co) =>
-    (await rows(c, `SELECT id FROM accounts WHERE subtype='cash' LIMIT 1`))[0]!.id as string;
+    (await rows(c, `SELECT id FROM accounts WHERE subtype='cash' ORDER BY code LIMIT 1`))[0]!
+      .id as string;
   const transfer = (c: Co, body: Record<string, unknown>, key?: string) => {
     const r = http.post('/accounting/transfers').set(bearer(c.token));
     if (key) r.set('Idempotency-Key', key);
@@ -1071,7 +1087,9 @@ describe('transfers, cash and bank books', () => {
     const c = await company();
     const b = await bankAccount(c);
     const cash = await cashId(c);
-    const revenue = (await rows(c, `SELECT id FROM accounts WHERE type='income' LIMIT 1`))[0]!.id;
+    const revenue = (
+      await rows(c, `SELECT id FROM accounts WHERE type='income' AND subtype <> 'header' LIMIT 1`)
+    )[0]!.id;
     expect(
       (await transfer(c, { fromAccountId: cash, toAccountId: cash, amount: '100' })).body.code,
     ).toBe('SAME_ACCOUNT');

@@ -1,3 +1,4 @@
+import { accountClass } from '@barakah/contracts';
 export type AccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
 
 export interface AccountTotals {
@@ -130,12 +131,13 @@ export function cashFlow(rows: BalanceMove[], accumulatedDepreciationIds: string
     name: r.name,
     amount: -delta(r),
   });
-  const isAccum = (r: BalanceMove) => accumulatedDepreciationIds.includes(r.id);
-  const isFixed = (r: BalanceMove) =>
-    r.type === 'asset' && r.subtype === 'fixed_asset' && !isAccum(r);
+  // Classified by what the account is; `accumulatedDepreciationIds` adds accounts used as such without the class.
+  const kind = (r: BalanceMove) => accountClass(r.subtype)?.cashFlow;
+  const isAccum = (r: BalanceMove) =>
+    r.type === 'asset' && (kind(r) === 'non_cash' || accumulatedDepreciationIds.includes(r.id));
+  const isFixed = (r: BalanceMove) => r.type === 'asset' && kind(r) === 'investing' && !isAccum(r);
   const isFinancing = (r: BalanceMove) =>
-    r.type === 'equity' ||
-    (r.type === 'liability' && (r.subtype === 'loan' || r.subtype === 'long_term'));
+    r.type === 'equity' || (r.type === 'liability' && kind(r) === 'financing');
   const section = (xs: BalanceMove[]) => {
     const lines = byCode(xs.map((r) => ({ ...line(r) })));
     return { lines, total: sum(lines.map((l) => l.amount)) };

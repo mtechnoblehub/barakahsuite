@@ -44,7 +44,7 @@ export default function JournalPage({ params }: { params: Promise<{ id: string }
     <>
       <PageHead
         title={`${j.number}: ${j.memo}`}
-        sub={`${showDate(j.date)} · written by ${j.createdBy.name}`}
+        sub={`${j.typeName} · ${showDate(j.date)} · written by ${j.createdBy.name}`}
         actions={
           <>
             <StatusBadge status={posted ? 'posted' : j.state} />

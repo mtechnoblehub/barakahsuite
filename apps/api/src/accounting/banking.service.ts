@@ -26,7 +26,7 @@ import {
   type StatementRow,
 } from './banking.logic.js';
 import { InvoicePaymentsService } from './invoice-payments.service.js';
-import { fail, lagosDate, nextNumber } from './shared.js';
+import { fail, lagosDate, nextBankCode, nextNumber } from './shared.js';
 import { type Actor, retryOnKeyRace } from './sales.service.js';
 
 const mask = (n: string | null) =>
@@ -230,26 +230,7 @@ export class BankingService {
         )
           throw fail('ALREADY_A_BANK_ACCOUNT', 409, 'That account already is a bank account');
       } else {
-        // The next free code in the bank range, under the assets parent.
-        const used = new Set(
-          (await tx.query(`SELECT code FROM accounts WHERE code ~ '^11[1-9][0-9]$'`)).rows.map(
-            (r) => r.code as string,
-          ),
-        );
-        let code: string | undefined;
-        for (let n = 1111; n <= 1199; n++)
-          if (!used.has(String(n))) {
-            code = String(n);
-            break;
-          }
-        if (!code)
-          throw fail(
-            'NO_FREE_ACCOUNT_CODE',
-            409,
-            'The bank account codes (1111 to 1199) are all in use',
-          );
-        const parent =
-          (await tx.query(`SELECT id FROM accounts WHERE code='1000'`)).rows[0]?.id ?? null;
+        const { code, parent } = await nextBankCode(tx);
         ledgerId = randomUUID();
         await tx.query(
           `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id) VALUES ($1,$2,$3,$4,'asset','bank',$5)`,
@@ -289,7 +270,7 @@ export class BankingService {
           postedBy: a.userId,
           lines: [
             { accountCode: code, debit: opening },
-            { accountCode: '3100', credit: opening },
+            { accountKey: 'OWNER_CAPITAL', credit: opening },
           ],
         });
       }
@@ -421,10 +402,10 @@ export class BankingService {
             amount > 0n
               ? [
                   { accountCode: b.ledger_code as string, debit: value },
-                  { accountCode: '3100', credit: value },
+                  { accountKey: 'OWNER_CAPITAL', credit: value },
                 ]
               : [
-                  { accountCode: '3100', debit: value },
+                  { accountKey: 'OWNER_CAPITAL', debit: value },
                   { accountCode: b.ledger_code as string, credit: value },
                 ],
         });
@@ -872,17 +853,13 @@ export class BankingService {
           422,
           'Choose the account the money belongs to, not the bank account itself',
         );
-      const control = (
-        await tx.query(
-          `SELECT 1 FROM account_mappings WHERE account_id=$1 AND key IN ('AR_CONTROL','AP_CONTROL')`,
-          [x.id],
-        )
-      ).rowCount;
+      const control = (await tx.query(`SELECT 1 FROM accounts WHERE id=$1 AND is_control`, [x.id]))
+        .rowCount;
       if (control)
         throw fail(
           'CONTROL_ACCOUNT',
           422,
-          'Receivable and payable accounts need a customer or supplier. Record a receipt or a payment instead',
+          'This account is kept by its own records (customers, suppliers, stock). Record a receipt, a payment or a stock entry instead',
         );
       const amount = BigInt(l.amount);
       const abs = amount < 0n ? -amount : amount;
@@ -890,6 +867,7 @@ export class BankingService {
         entryDate: l.txn_d,
         sourceType: 'bank_statement_line',
         sourceId: lineId,
+        journalType: amount < 0n ? 'J10' : 'J09',
         currency: b.currency,
         memo: i.memo ?? `${l.description}${l.reference ? ` (${l.reference})` : ''}`.slice(0, 200),
         postedBy: a.userId,

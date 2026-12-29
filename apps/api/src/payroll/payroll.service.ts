@@ -168,25 +168,12 @@ export class PayrollService implements OnModuleInit {
     }
   }
 
-  private async accountByMappingOrCode(
-    tx: Tx,
-    mappingKey: string,
-    fallbackCode: string,
-  ): Promise<string> {
-    const mapped = (
-      await tx.query(`SELECT account_id FROM account_mappings WHERE key=$1`, [mappingKey])
-    ).rows[0]?.account_id as string | undefined;
-    if (mapped) return mapped;
-    const byCode = (await tx.query(`SELECT id FROM accounts WHERE code=$1`, [fallbackCode])).rows[0]
-      ?.id as string | undefined;
-    if (!byCode) {
-      throw fail(
-        'ACCOUNT_MAPPING_MISSING',
-        422,
-        `Account mapping "${mappingKey}" (code ${fallbackCode}) is missing from the chart of accounts`,
-      );
-    }
-    return byCode;
+  private async mappedAccount(tx: Tx, key: string): Promise<string> {
+    const id = (await tx.query(`SELECT account_id FROM account_mappings WHERE key=$1`, [key]))
+      .rows[0]?.account_id as string | undefined;
+    if (!id)
+      throw fail('ACCOUNT_MAPPING_MISSING', 422, `No account is set for "${key}" in the chart`);
+    return id;
   }
 
   // ---------------------------------------------------------------- lazy defaults
@@ -1507,8 +1494,6 @@ export class PayrollService implements OnModuleInit {
     const totalNhf = BigInt(run.total_nhf);
     const otherDed = BigInt(run.total_deductions) - (totalPaye + totalPenEmp + totalNhf);
 
-    const has6110 = Boolean((await tx.query(`SELECT 1 FROM accounts WHERE code='6110'`)).rowCount);
-
     const branchId = (run.branch_id as string | null) ?? undefined;
     const lines: Array<{
       accountKey?: string;
@@ -1529,7 +1514,7 @@ export class PayrollService implements OnModuleInit {
     }
     if (totalPenEmpr > 0n) {
       lines.push({
-        ...(has6110 ? { accountCode: '6110' } : { accountKey: 'PAYROLL_EXPENSE' }),
+        accountKey: 'EMPLOYER_PENSION_EXPENSE',
         debit: totalPenEmpr,
         branchId,
         memo: `Employer pension contribution — ${run.number}`,
@@ -1733,8 +1718,7 @@ export class PayrollService implements OnModuleInit {
         );
       }
 
-      const bankAcc =
-        i.paymentAccountId ?? (await this.accountByMappingOrCode(tx, 'BANK_DEFAULT', '1110'));
+      const bankAcc = i.paymentAccountId ?? (await this.mappedAccount(tx, 'BANK_DEFAULT'));
       const bankCode = (await tx.query(`SELECT code FROM accounts WHERE id=$1`, [bankAcc])).rows[0]
         ?.code as string | undefined;
       if (!bankCode) throw fail('ACCOUNT_NOT_FOUND', 404, 'Payment account not found');

@@ -156,6 +156,7 @@ export const EXPORTS = {
     columns: [
       { title: 'Entry No', value: (r) => r.number },
       { title: 'Date', value: (r) => r.date },
+      { title: 'Type', value: (r) => r.typeName },
       { title: 'Source', value: (r) => r.source },
       { title: 'Memo', value: (r) => r.memo },
       { title: 'Reversal', value: (r) => (r.reversal ? 'Yes' : '') },
