@@ -114,7 +114,7 @@ export class ReportsService {
            LEFT JOIN expense_claims ec ON je.source_type = 'expense' AND ec.id = je.source_id
           WHERE ($1::date IS NULL OR je.entry_date >= $1::date) AND je.entry_date <= $2::date
             AND (je.source_type NOT IN ('sales_invoice','credit_note','bill','supplier_credit_note','expense','expense_reimbursement')
-                 OR (je.source_type = 'sales_invoice' AND a.type = 'expense')
+                 OR (je.source_type IN ('sales_invoice','credit_note') AND a.type = 'expense')
                  OR (je.source_type = 'expense' AND ec.paid_by = 'company'))
           GROUP BY jl.account_id),
        paid_in AS (
@@ -456,18 +456,22 @@ export class ReportsService {
           base: string;
           amount: string;
         }>(
-          `SELECT l.wht_rate_bp AS rate_bp,
-                  COUNT(DISTINCT i.id)::int AS invoices,
-                  COALESCE(SUM(l.net), 0)::text AS base,
-                  COALESCE(SUM(l.wht_amount), 0)::text AS amount
-             FROM sales_invoice_lines l
-             JOIN sales_invoices i ON i.id = l.invoice_id AND i.tenant_id = l.tenant_id
-            WHERE i.status = 'issued'
-              AND i.issue_date BETWEEN $1::date AND $2::date
-              AND l.wht_rate_bp > 0
-              AND l.wht_amount > 0
-            GROUP BY l.wht_rate_bp
-            ORDER BY l.wht_rate_bp DESC`,
+          `SELECT x.rate_bp,
+                  COUNT(DISTINCT x.invoice_id)::int AS invoices,
+                  COALESCE(SUM(x.net), 0)::text AS base,
+                  COALESCE(SUM(x.wht), 0)::text AS amount
+             FROM (SELECT l.wht_rate_bp AS rate_bp, i.id AS invoice_id, l.net, l.wht_amount AS wht
+                     FROM sales_invoice_lines l
+                     JOIN sales_invoices i ON i.id = l.invoice_id AND i.tenant_id = l.tenant_id
+                    WHERE i.status = 'issued' AND i.issue_date BETWEEN $1::date AND $2::date AND l.wht_amount > 0
+                   UNION ALL
+                   -- what credit notes in the period gave back comes off
+                   SELECT (l->>'whtRateBp')::int, NULL, -(l->>'net')::bigint, -(l->>'wht')::bigint
+                     FROM credit_notes c, jsonb_array_elements(c.lines) l
+                    WHERE c.status = 'issued' AND c.issue_date BETWEEN $1::date AND $2::date
+                      AND c.wht_total > 0 AND (l->>'wht')::bigint > 0) x
+            GROUP BY x.rate_bp
+            ORDER BY x.rate_bp DESC`,
           [from, to],
         )
       ).rows;
@@ -506,11 +510,10 @@ export class ReportsService {
       const vatWithheldTotal = BigInt(
         (
           await tx.query<{ total: string }>(
-            `SELECT COALESCE(SUM(vat_withheld_total), 0)::text AS total
-               FROM sales_invoices
-              WHERE status = 'issued'
-                AND issue_date BETWEEN $1::date AND $2::date
-                AND vat_withheld_total > 0`,
+            `SELECT (COALESCE((SELECT SUM(vat_withheld_total) FROM sales_invoices
+                                WHERE status = 'issued' AND issue_date BETWEEN $1::date AND $2::date), 0)
+                   - COALESCE((SELECT SUM(vat_withheld_total) FROM credit_notes
+                                WHERE status = 'issued' AND issue_date BETWEEN $1::date AND $2::date), 0))::text AS total`,
             [from, to],
           )
         ).rows[0]?.total ?? '0',
@@ -660,12 +663,18 @@ export class ReportsService {
       );
       // Credit notes in the period take their (VAT-free) amount off the item they name; ones that name no item are totalled apart.
       const cr = await tx.query(
-        `SELECT lower(btrim(l->>'description')) AS k, SUM((l->>'net')::bigint) AS net
-           FROM credit_notes c, jsonb_array_elements(c.lines) l
+        `SELECT lower(btrim(l->>'description')) AS k, SUM((l->>'net')::bigint) AS net,
+                COALESCE(SUM(ROUND(s.unit_cost * (l->>'quantityMilli')::numeric / 1000)) FILTER (WHERE (l->>'returned')::boolean), 0) AS cost
+           FROM credit_notes c
+          CROSS JOIN LATERAL jsonb_array_elements(c.lines) l
+           LEFT JOIN LATERAL (SELECT MAX(il.unit_cost)::numeric AS unit_cost FROM sales_invoice_lines il
+                               WHERE il.invoice_id = c.invoice_id AND il.item_id = (l->>'itemId')::uuid) s ON true
           WHERE c.status = 'issued' AND c.issue_date BETWEEN $1::date AND $2::date GROUP BY 1`,
         [from, to],
       );
       const credited = new Map<string, bigint>(cr.rows.map((x) => [x.k as string, BigInt(x.net)]));
+      // goods that came back are no longer a cost of selling
+      const returned = new Map<string, bigint>(cr.rows.map((x) => [x.k as string, BigInt(x.cost)]));
       const totalCredits = [...credited.values()].reduce((t, v) => t + v, 0n);
       let matchedCredits = 0n;
       const items = r.rows.map((x) => {
@@ -673,7 +682,7 @@ export class ReportsService {
         matchedCredits += credit;
         const sales = BigInt(x.sales) - credit;
         const costedSales = BigInt(x.costed_sales) - credit;
-        const cost = BigInt(x.cost);
+        const cost = BigInt(x.cost) - (returned.get(x.k as string) ?? 0n);
         return {
           item: x.item as string,
           quantityMilli: String(x.qty),
@@ -1000,9 +1009,15 @@ export class ReportsService {
           GROUP BY a.id ORDER BY a.code`,
         [from, to],
       );
-      const accum = (
-        await tx.query(`SELECT account_id FROM account_mappings WHERE key = 'ACCUM_DEPRECIATION'`)
-      ).rows.map((x) => x.account_id as string);
+      const accum =
+        // Depreciation and amortization alike, wherever an asset category keeps its own: none of it is cash.
+        (
+          await tx.query(
+            `SELECT account_id FROM account_mappings WHERE key = 'ACCUM_DEPRECIATION'
+           UNION SELECT accum_dep_account_id FROM asset_categories WHERE accum_dep_account_id IS NOT NULL
+           UNION SELECT id FROM accounts WHERE is_system AND code IN ('1610', '1630')`,
+          )
+        ).rows.map((x) => x.account_id as string);
       const f = cashFlow(
         r.rows.map((x) => ({
           id: x.id,

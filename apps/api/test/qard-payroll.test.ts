@@ -165,6 +165,12 @@ describe('Qard Hasan to staff, repaid through payroll', () => {
       '5000000',
     ]);
 
+    // the loan was paid out in 2025, so the books need that year to hold it
+    await post(c, '/accounting/fiscal-years', {
+      name: 'FY 2025',
+      startDate: '2025-01-01',
+      endDate: '2025-12-31',
+    }).expect(201);
     // paid back directly, not through payroll: never deducted
     await post(c, '/islamic/qard-hasan', {
       employeeId: bala.id,
@@ -299,6 +305,12 @@ describe('Qard Hasan to staff, repaid through payroll', () => {
       }).expect(201)
     ).body;
     const emp = await employee(c, struct.id, 'Q-101', 'Dauda Musa');
+    // the loan was paid out in 2025, so the books need that year to hold it
+    await post(c, '/accounting/fiscal-years', {
+      name: 'FY 2025',
+      startDate: '2025-01-01',
+      endDate: '2025-12-31',
+    }).expect(201);
     // NGN 500,000 a month against a NGN 200,000 salary
     await post(c, '/islamic/qard-hasan', {
       employeeId: emp.id,

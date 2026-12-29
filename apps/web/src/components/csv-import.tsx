@@ -121,7 +121,7 @@ const KINDS = {
   },
   supplierBanks: {
     endpoint: '/accounting/suppliers-bank/import',
-    permission: 'accounting:contact:create',
+    permission: 'accounting:payment:create',
     title: 'Import supplier bank details',
     noun: ['bank account', 'bank accounts'],
     template: TEMPLATES.supplierBanks,

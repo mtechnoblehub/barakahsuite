@@ -375,30 +375,67 @@ export class StockService {
     );
   }
 
+  /**
+   * Goods a customer sent back. They return at what they cost when this invoice sold them, not at today's average, so
+   * the cost of the sale is undone exactly. Returns the value put back, for the ledger to post.
+   */
   async forSalesReturn(
     tx: Tx,
     tenantId: string,
     userId: string,
     creditNoteId: string,
+    invoiceId: string,
     lines: Array<{ itemId?: string; returned?: boolean; quantityMilli: string }>,
     date: string,
-  ) {
-    await this.record(
+  ): Promise<bigint> {
+    const back = lines.filter((l) => l.itemId && l.returned);
+    if (!back.length) return 0n;
+    const sold = await tx.query(
+      `SELECT i.id, i.track_stock, COALESCE(m.unit_cost, l.unit_cost) AS unit_cost
+         FROM items i
+         LEFT JOIN (SELECT item_id, ROUND(SUM(value) * 1000 / NULLIF(SUM(quantity_milli), 0)) AS unit_cost
+                      FROM stock_movements
+                     WHERE source_type = 'sales_invoice' AND source_id = $1 AND kind = 'sale'
+                     GROUP BY item_id) m ON m.item_id = i.id
+         LEFT JOIN (SELECT item_id, ROUND(SUM(unit_cost::numeric * quantity_milli) / NULLIF(SUM(quantity_milli), 0)) AS unit_cost
+                      FROM sales_invoice_lines
+                     WHERE invoice_id = $1 AND unit_cost IS NOT NULL
+                     GROUP BY item_id) l ON l.item_id = i.id
+        WHERE i.id = ANY($2::uuid[])`,
+      [invoiceId, [...new Set(back.map((l) => l.itemId!))]],
+    );
+    const info = new Map(
+      sold.rows.map((x) => [
+        x.id as string,
+        {
+          tracked: x.track_stock as boolean,
+          unitCost: x.unit_cost === null ? undefined : BigInt(x.unit_cost),
+        },
+      ]),
+    );
+    const tracked = await this.record(
       tx,
       tenantId,
       userId,
-      lines
-        .filter((l) => l.itemId && l.returned)
-        .map((l) => ({
-          itemId: l.itemId!,
-          quantityMilli: BigInt(l.quantityMilli),
-          kind: 'sale_return' as const,
-          sourceType: 'credit_note',
-          sourceId: creditNoteId,
-          date,
-        })),
+      back.map((l) => ({
+        itemId: l.itemId!,
+        quantityMilli: BigInt(l.quantityMilli),
+        unitCost: info.get(l.itemId!)?.unitCost,
+        kind: 'sale_return' as const,
+        sourceType: 'credit_note',
+        sourceId: creditNoteId,
+        date,
+      })),
       { checkNegative: false },
     );
+    // An item that is not counted still had its set cost posted when it was sold, so that comes back too.
+    const uncounted = back.reduce((t, l) => {
+      const x = info.get(l.itemId!);
+      return x && !x.tracked && x.unitCost
+        ? t + divHalfUp(x.unitCost * BigInt(l.quantityMilli), 1000n)
+        : t;
+    }, 0n);
+    return tracked + uncounted;
   }
 
   async forPurchaseReturn(

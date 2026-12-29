@@ -567,7 +567,7 @@ export interface CreditNote {
     vat: string;
     total: string;
   }>;
-  totals: { net: string; vat: string; total: string };
+  totals: { net: string; vat: string; wht?: string; vatWithheld?: string; total: string };
   applied: string;
   unapplied: string;
 }

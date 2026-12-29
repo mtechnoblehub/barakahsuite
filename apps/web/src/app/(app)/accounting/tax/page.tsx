@@ -12,6 +12,7 @@ import {
 } from '@barakah/ui';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { useSession } from '@/lib/session';
 import { ExportRows } from '@/components/list-export';
 
 interface TaxRate {
@@ -26,6 +27,7 @@ interface TaxRate {
 
 export default function TaxSettingsPage() {
   const toast = useToast();
+  const { can } = useSession();
   const [rates, setRates] = useState<TaxRate[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -111,7 +113,9 @@ export default function TaxSettingsPage() {
                 { title: 'Active', value: (r) => (r.is_active ? 'Yes' : 'No') },
               ]}
             />
-            <Button onClick={() => setOpen(true)}>Add tax rate</Button>
+            {can('accounting:account:create') && (
+              <Button onClick={() => setOpen(true)}>Add tax rate</Button>
+            )}
           </div>
         }
       />
@@ -152,14 +156,16 @@ export default function TaxSettingsPage() {
                       </div>
                     </td>
                     <td>
-                      <Button
-                        small
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => void toggleActive(r)}
-                      >
-                        {r.is_active ? 'Disable' : 'Enable'}
-                      </Button>
+                      {can('accounting:account:edit') && (
+                        <Button
+                          small
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() => void toggleActive(r)}
+                        >
+                          {r.is_active ? 'Disable' : 'Enable'}
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 ))}

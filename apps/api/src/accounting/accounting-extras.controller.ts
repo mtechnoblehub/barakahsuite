@@ -11,7 +11,7 @@ import {
   Query,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { RequireModule, TenantMember } from '../access/require.decorators.js';
+import { RequireModule, RequirePermission, TenantMember } from '../access/require.decorators.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
 import { AccountingExtrasService } from './accounting-extras.service.js';
@@ -75,11 +75,13 @@ export class AccountingExtrasController {
   constructor(@Inject(AccountingExtrasService) private readonly svc: AccountingExtrasService) {}
 
   @Get('suppliers-bank')
+  @RequirePermission('accounting:payment:read')
   listSupplierBanks(@Query('contactId') contactId?: string) {
     return this.svc.listSupplierBankAccounts(actor().tenantId, contactId || undefined);
   }
 
   @Post('suppliers-bank')
+  @RequirePermission('accounting:payment:create')
   createSupplierBank(
     @Body(new ZodValidationPipe(createSupplierBankSchema))
     body: z.infer<typeof createSupplierBankSchema>,
@@ -89,6 +91,7 @@ export class AccountingExtrasController {
   }
 
   @Post('suppliers-bank/import')
+  @RequirePermission('accounting:payment:create')
   @HttpCode(200)
   importSupplierBanks(
     @Body(
@@ -105,7 +108,9 @@ export class AccountingExtrasController {
     return this.svc.importSupplierBankAccounts(a.tenantId, a.userId, body.csv, body.commit);
   }
 
+  // marking an account as verified decides where money may be sent, so it takes an approver
   @Patch('suppliers-bank/:id')
+  @RequirePermission('accounting:payment:approve')
   updateSupplierBank(
     @Param('id', uuid) id: string,
     @Body(new ZodValidationPipe(updateSupplierBankSchema))
@@ -115,11 +120,13 @@ export class AccountingExtrasController {
   }
 
   @Get('fiscal-years')
+  @RequirePermission('accounting:period:read')
   listFiscalPeriods() {
     return this.svc.listFiscalPeriods(actor().tenantId);
   }
 
   @Post('fiscal-years')
+  @RequirePermission('accounting:period:create')
   createFiscalPeriod(
     @Body(new ZodValidationPipe(createFiscalPeriodSchema))
     body: z.infer<typeof createFiscalPeriodSchema>,
@@ -128,23 +135,27 @@ export class AccountingExtrasController {
   }
 
   @Post('fiscal-years/:id/close')
+  @RequirePermission('accounting:period:approve')
   closeFiscalPeriod(@Param('id', uuid) id: string) {
     const a = actor();
     return this.svc.setFiscalPeriodStatus(a.tenantId, a.userId, id, 'closed');
   }
 
   @Post('fiscal-years/:id/reopen')
+  @RequirePermission('accounting:period:approve')
   reopenFiscalPeriod(@Param('id', uuid) id: string) {
     const a = actor();
     return this.svc.setFiscalPeriodStatus(a.tenantId, a.userId, id, 'open');
   }
 
+  // open to every member: anyone writing an invoice or a bill picks from these
   @Get('tax-rates')
   listTaxRates() {
     return this.svc.listTaxRates(actor().tenantId);
   }
 
   @Post('tax-rates')
+  @RequirePermission('accounting:account:create')
   createTaxRate(
     @Body(new ZodValidationPipe(createTaxRateSchema))
     body: z.infer<typeof createTaxRateSchema>,
@@ -153,6 +164,7 @@ export class AccountingExtrasController {
   }
 
   @Patch('tax-rates/:id')
+  @RequirePermission('accounting:account:edit')
   updateTaxRate(
     @Param('id', uuid) id: string,
     @Body(new ZodValidationPipe(updateTaxRateSchema))

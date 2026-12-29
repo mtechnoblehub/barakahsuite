@@ -92,12 +92,14 @@ export function invoiceLines(
   ];
 }
 
+/** The mirror of `invoiceLines`: `cost` is the value of goods that came back into stock. */
 export function creditNoteLines(
-  t: Totals,
+  t: Totals & { vatWithheld?: bigint },
   contactId: string,
   branchId?: string,
 
   revenue?: Array<{ accountCode?: string; net: bigint }>,
+  cost: bigint = 0n,
 ): PostingLine[] {
   const one = (code: string | undefined, amount: bigint): PostingLine =>
     code
@@ -114,10 +116,20 @@ export function creditNoteLines(
             .map((amount, i) => one(revenue[i]!.accountCode, amount))
             .filter((l) => (l.debit ?? 0n) > 0n)
         : [one(revenue?.[0]?.accountCode, t.net)];
+  const wht = t.wht ?? 0n;
+  const vatWithheld = t.vatWithheld ?? 0n;
   return [
     ...debits,
     ...(t.vat > 0n ? [{ accountKey: 'VAT_OUTPUT', debit: t.vat, branchId }] : []),
     { accountKey: 'AR_CONTROL', credit: t.total, contactId, branchId },
+    ...(wht > 0n ? [{ accountKey: 'WHT_RECEIVABLE', credit: wht, branchId }] : []),
+    ...(vatWithheld > 0n ? [{ accountKey: 'VAT_WITHHELD', credit: vatWithheld, branchId }] : []),
+    ...(cost > 0n
+      ? [
+          { accountKey: 'INVENTORY', debit: cost, branchId },
+          { accountKey: 'COGS', credit: cost, branchId },
+        ]
+      : []),
   ];
 }
 export const METHODS = ['cash', 'bank_transfer', 'cheque', 'card', 'pos', 'mobile_money'] as const;

@@ -12,6 +12,7 @@ import {
 } from '@barakah/ui';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { useSession } from '@/lib/session';
 
 interface FiscalPeriod {
   id: string;
@@ -24,6 +25,8 @@ interface FiscalPeriod {
 
 export default function FiscalYearsPage() {
   const toast = useToast();
+  const { can } = useSession();
+  const canClose = can('accounting:period:approve');
   const [periods, setPeriods] = useState<FiscalPeriod[]>([]);
   const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
@@ -87,7 +90,11 @@ export default function FiscalYearsPage() {
       <PageHead
         title="Fiscal Years & Periods"
         sub="Open, close, and reopen non-overlapping accounting periods to govern journal postings."
-        actions={<Button onClick={() => setOpen(true)}>New fiscal period</Button>}
+        actions={
+          can('accounting:period:create') ? (
+            <Button onClick={() => setOpen(true)}>New fiscal period</Button>
+          ) : undefined
+        }
       />
 
       {loading && <Skeleton lines={5} />}
@@ -123,14 +130,16 @@ export default function FiscalYearsPage() {
                       <Badge tone={p.status === 'open' ? 'success' : 'neutral'}>{p.status}</Badge>
                     </td>
                     <td>
-                      <Button
-                        small
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={() => void toggle(p)}
-                      >
-                        {p.status === 'open' ? 'Close period' : 'Reopen'}
-                      </Button>
+                      {canClose && (
+                        <Button
+                          small
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() => void toggle(p)}
+                        >
+                          {p.status === 'open' ? 'Close period' : 'Reopen'}
+                        </Button>
+                      )}
                     </td>
                   </tr>
                 ))}

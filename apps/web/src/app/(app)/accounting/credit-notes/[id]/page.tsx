@@ -150,6 +150,18 @@ export default function CreditNotePage({ params }: { params: Promise<{ id: strin
                 <dt>VAT</dt>
                 <dd className="money">{formatNaira(c.totals.vat)}</dd>
               </div>
+              {c.totals.vatWithheld && (
+                <div>
+                  <dt>Less: Withholding VAT (at source)</dt>
+                  <dd className="money">-{formatNaira(c.totals.vatWithheld)}</dd>
+                </div>
+              )}
+              {c.totals.wht && (
+                <div>
+                  <dt>Less: Withholding tax (WHT)</dt>
+                  <dd className="money">-{formatNaira(c.totals.wht)}</dd>
+                </div>
+              )}
               <div className="grand">
                 <dt>Total credited</dt>
                 <dd className="money">{formatNaira(c.totals.total)}</dd>

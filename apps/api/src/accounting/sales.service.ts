@@ -1167,15 +1167,32 @@ export class SalesService implements OnModuleInit {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const inv = (
         await tx.query(
-          `SELECT id, contact_id, status, total, number FROM sales_invoices WHERE id=$1`,
+          `SELECT id, contact_id, status, total, number, wht_total, vat_withheld, vat_withheld_total FROM sales_invoices WHERE id=$1`,
           [i.invoiceId],
         )
       ).rows[0];
       if (!inv) throw fail('INVOICE_NOT_FOUND', 404, 'Invoice not found');
       if (inv.status !== 'issued')
         throw fail('INVOICE_NOT_ISSUED', 409, 'Only an issued invoice can be credited');
-      const lines = buildLines(i.lines);
-      const t = documentTotals(lines);
+      const rateFor = await this.withholdingRates(tx, inv.id);
+      const lines = buildLines(
+        i.lines.map((l) => ({ ...l, whtRateBp: l.whtRateBp ?? rateFor(l) })),
+      );
+      // Tax the customer withheld is given back with the sale, but never more of it than the invoice still holds.
+      const done = await this.withheldCredited(tx, inv.id);
+      let whtLeft = BigInt(inv.wht_total) - done.wht;
+      for (const l of lines) {
+        const asked = l.wht ?? 0n;
+        const wht = asked < whtLeft ? asked : whtLeft > 0n ? whtLeft : 0n;
+        whtLeft -= wht;
+        l.wht = wht;
+        l.total += asked - wht;
+      }
+      const sums = documentTotals(lines);
+      const vatLeft = BigInt(inv.vat_withheld_total) - done.vat;
+      const vatWithheld =
+        !inv.vat_withheld || vatLeft <= 0n ? 0n : sums.vat < vatLeft ? sums.vat : vatLeft;
+      const t = { ...sums, total: sums.total - vatWithheld };
       if (t.total <= 0n) throw fail('ZERO_CREDIT', 422, 'A credit note must be for more than zero');
       await this.assertCreditable(tx, inv, t.total);
       await this.freeQuota?.assertWithinDocumentLimit(tx, a.tenantId);
@@ -1189,12 +1206,14 @@ export class SalesService implements OnModuleInit {
         unitPrice: l.unitPrice.toString(),
         discountBp: l.discountBp,
         taxRateBp: l.taxRateBp,
+        whtRateBp: l.whtRateBp,
         net: l.net.toString(),
         vat: l.vat.toString(),
+        wht: (l.wht ?? 0n).toString(),
         total: l.total.toString(),
       }));
       await tx.query(
-        `INSERT INTO credit_notes (id, tenant_id, invoice_id, contact_id, issue_date, reason, lines, net_total, vat_total, total, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        `INSERT INTO credit_notes (id, tenant_id, invoice_id, contact_id, issue_date, reason, lines, net_total, vat_total, wht_total, vat_withheld_total, total, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [
           id,
           a.tenantId,
@@ -1205,6 +1224,8 @@ export class SalesService implements OnModuleInit {
           JSON.stringify(stored),
           t.net.toString(),
           t.vat.toString(),
+          (t.wht ?? 0n).toString(),
+          vatWithheld.toString(),
           t.total.toString(),
           a.userId,
         ],
@@ -1220,6 +1241,34 @@ export class SalesService implements OnModuleInit {
       });
       return this.creditNoteIn(tx, id);
     });
+  }
+
+  /** The withholding tax rate of the invoice line a credit is for, for a credit that does not say. */
+  private async withholdingRates(tx: Tx, invoiceId: string) {
+    const rows = (
+      await tx.query(
+        `SELECT item_id, description, wht_rate_bp FROM sales_invoice_lines WHERE invoice_id=$1 ORDER BY line_no`,
+        [invoiceId],
+      )
+    ).rows as Array<{ item_id: string | null; description: string; wht_rate_bp: number }>;
+    const only = new Set(rows.map((r) => r.wht_rate_bp)).size === 1 ? rows[0]!.wht_rate_bp : 0;
+    return (l: { itemId?: string; description: string }): number =>
+      (
+        rows.find((r) => r.description === l.description && r.item_id === (l.itemId ?? null)) ??
+        rows.find((r) => l.itemId !== undefined && r.item_id === l.itemId) ??
+        rows.find((r) => r.description === l.description)
+      )?.wht_rate_bp ?? only;
+  }
+
+  /** Withheld tax already given back by issued credit notes against an invoice. */
+  private async withheldCredited(tx: Tx, invoiceId: string) {
+    const r = (
+      await tx.query(
+        `SELECT COALESCE(SUM(wht_total),0) AS wht, COALESCE(SUM(vat_withheld_total),0) AS vat FROM credit_notes WHERE invoice_id=$1 AND status='issued'`,
+        [invoiceId],
+      )
+    ).rows[0];
+    return { wht: BigInt(r.wht), vat: BigInt(r.vat) };
   }
 
   private async assertCreditable(
@@ -1257,7 +1306,7 @@ export class SalesService implements OnModuleInit {
         throw fail('ALREADY_ISSUED', 409, 'This credit note is already issued');
       const inv = (
         await tx.query(
-          `SELECT id, total, number, status, branch_id FROM sales_invoices WHERE id=$1 FOR UPDATE`,
+          `SELECT id, total, number, status, branch_id, wht_total, vat_withheld_total FROM sales_invoices WHERE id=$1 FOR UPDATE`,
           [cn.invoice_id],
         )
       ).rows[0];
@@ -1268,10 +1317,33 @@ export class SalesService implements OnModuleInit {
         discount: 0n,
         net: BigInt(cn.net_total),
         vat: BigInt(cn.vat_total),
+        wht: BigInt(cn.wht_total),
+        vatWithheld: BigInt(cn.vat_withheld_total),
         total: BigInt(cn.total),
       };
       await this.assertCreditable(tx, inv, t.total);
+      // Another credit note may have been issued since this draft was made.
+      const done = await this.withheldCredited(tx, inv.id);
+      if (
+        done.wht + t.wht > BigInt(inv.wht_total) ||
+        done.vat + t.vatWithheld > BigInt(inv.vat_withheld_total)
+      )
+        throw fail(
+          'WITHHELD_TAX_ALREADY_CREDITED',
+          409,
+          `The tax withheld on ${inv.number} has since been credited by another credit note. Delete this draft and make it again`,
+        );
       const number = await this.nextNumber(tx, a.tenantId, 'credit_note', 'CN-');
+      // Stock moves first: what the returned goods cost is what the entry takes off the cost of sales.
+      const cost = await this.stock.forSalesReturn(
+        tx,
+        a.tenantId,
+        a.userId,
+        id,
+        inv.id,
+        cn.lines as Array<{ itemId?: string; returned?: boolean; quantityMilli: string }>,
+        cn.d,
+      );
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: cn.d,
         sourceType: 'credit_note',
@@ -1285,16 +1357,9 @@ export class SalesService implements OnModuleInit {
           c.id,
           inv.branch_id ?? undefined,
           await this.revenueSplit(tx, inv.id),
+          cost,
         ),
       });
-      await this.stock.forSalesReturn(
-        tx,
-        a.tenantId,
-        a.userId,
-        id,
-        cn.lines as Array<{ itemId?: string; returned?: boolean; quantityMilli: string }>,
-        cn.d,
-      );
       await tx.query(
         `UPDATE credit_notes SET status='issued', number=$2, entry_id=$3, issued_by=$4, issued_at=$5 WHERE id=$1`,
         [id, number, entry.id, a.userId, this.clock.now().toISOString()],
@@ -1364,7 +1429,13 @@ export class SalesService implements OnModuleInit {
       date: c.d,
       reason: c.reason,
       lines: c.lines,
-      totals: { net: String(c.net_total), vat: String(c.vat_total), total: String(c.total) },
+      totals: {
+        net: String(c.net_total),
+        vat: String(c.vat_total),
+        ...(BigInt(c.wht_total) > 0n ? { wht: String(c.wht_total) } : {}),
+        ...(BigInt(c.vat_withheld_total) > 0n ? { vatWithheld: String(c.vat_withheld_total) } : {}),
+        total: String(c.total),
+      },
       applied: used.toString(),
       unapplied: c.status === 'issued' ? (BigInt(c.total) - used).toString() : '0',
     };

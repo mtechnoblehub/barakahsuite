@@ -78,6 +78,7 @@ function NewCreditNote() {
             unitPrice: l.unitPrice,
             discountBp: l.discountBp,
             taxRateBp: l.taxRateBp,
+            whtRateBp: l.whtRateBp ?? 0,
             ...(l.itemId ? { itemId: l.itemId } : {}),
             ...(l.itemId && back[l.lineNo] ? { returned: true } : {}),
           })),

@@ -316,18 +316,16 @@ export class IslamicService {
     return method === 'cash' ? 'CASH' : 'BANK_DEFAULT';
   }
 
-  private async tryPost(
+  /**
+   * Posts to the ledger, or fails the whole action. A date with no open period is refused with the reason, so money
+   * is never recorded in a register while the books miss it.
+   */
+  private async postEntry(
     tx: Tx,
     tenantId: string,
     req: Parameters<PostingEngine['post']>[2],
-  ): Promise<string | null> {
-    const periodQ = await tx.query(
-      `SELECT id FROM fiscal_periods WHERE tenant_id = $1 AND status = 'open' AND $2::date BETWEEN start_date AND end_date LIMIT 1`,
-      [tenantId, req.entryDate],
-    );
-    if (periodQ.rowCount === 0) return null;
-    const posted = await this.posting.post(tx, tenantId, req);
-    return posted.id;
+  ): Promise<string> {
+    return (await this.posting.post(tx, tenantId, req)).id;
   }
 
   // ---------------------------------------------------------------- Shariah Compliance Dashboard
@@ -471,7 +469,7 @@ export class IslamicService {
       const amount = BigInt(input.amountKobo);
       const bankKey = this.cashOrBankKey(input.method);
 
-      const entryId = await this.tryPost(tx, tenantId, {
+      const entryId = await this.postEntry(tx, tenantId, {
         entryDate: input.entryDate,
         sourceType: `purification_${input.direction}`,
         sourceId: id,
@@ -636,38 +634,37 @@ export class IslamicService {
       let liabKobo = BigInt(input.deductibleLiabilitiesKobo ?? '0');
 
       if (input.mode === 'ledger') {
-        // Compute live ledger balances from journal_lines joined to accounts by code prefix
-        const balQ = await tx.query<{ code: string; net: string }>(
-          `SELECT a.code, (COALESCE(SUM(jl.debit), 0) - COALESCE(SUM(jl.credit), 0))::text AS net
-             FROM accounts a
-             LEFT JOIN journal_lines jl ON jl.account_id = a.id AND jl.tenant_id = a.tenant_id
-            WHERE a.tenant_id = $1
-              AND a.code IN ('1100', '1110', '1200', '1400', '2100', '2150', '2300', '2410', '2420', '2430', '2440')
-            GROUP BY a.code`,
-          [tenantId],
+        // Balances on the assessment date, by what each account is and not by its number: a business can hold any
+        // number of bank accounts, and each has its own ledger account.
+        const balQ = await tx.query<{ bucket: string; net: string }>(
+          `SELECT bucket, SUM(net)::text AS net
+             FROM (SELECT CASE
+                            WHEN a.type = 'asset' AND (a.subtype IN ('cash', 'bank')
+                              OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id AND m.key IN ('CASH', 'BANK_DEFAULT'))) THEN 'cash'
+                            WHEN a.type = 'asset' AND (a.subtype = 'receivable'
+                              OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id AND m.key = 'AR_CONTROL')) THEN 'receivable'
+                            WHEN a.type = 'asset' AND (a.subtype = 'inventory'
+                              OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id AND m.key = 'INVENTORY')) THEN 'inventory'
+                            WHEN a.type = 'liability' AND (a.subtype IN ('payable', 'reimbursements', 'tax', 'payroll_tax', 'payroll')
+                              OR EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = a.id
+                                          AND m.key IN ('AP_CONTROL', 'EMP_PAYABLE', 'VAT_OUTPUT', 'PAYE_PAYABLE', 'PENSION_PAYABLE', 'NHF_PAYABLE', 'SALARIES_PAYABLE'))) THEN 'liability'
+                          END AS bucket,
+                          jl.debit - jl.credit AS net
+                     FROM journal_lines jl
+                     JOIN journal_entries je ON je.id = jl.entry_id
+                     JOIN accounts a ON a.id = jl.account_id
+                    WHERE jl.tenant_id = $1 AND je.entry_date <= $2::date) x
+            WHERE bucket IS NOT NULL
+            GROUP BY bucket`,
+          [tenantId, input.assessmentDate],
         );
-        const byCode = new Map(balQ.rows.map((r) => [r.code, BigInt(r.net)]));
+        const net = new Map(balQ.rows.map((r) => [r.bucket, BigInt(r.net)]));
         const pos = (v: bigint) => (v > 0n ? v : 0n);
-        if (input.cashAndBankKobo === undefined) {
-          cashKobo = pos((byCode.get('1100') ?? 0n) + (byCode.get('1110') ?? 0n));
-        }
-        if (input.receivablesKobo === undefined) {
-          recvKobo = pos(byCode.get('1200') ?? 0n);
-        }
-        if (input.inventoryKobo === undefined) {
-          invKobo = pos(byCode.get('1400') ?? 0n);
-        }
-        if (input.deductibleLiabilitiesKobo === undefined) {
-          const sumLiab =
-            -(byCode.get('2100') ?? 0n) -
-            (byCode.get('2150') ?? 0n) -
-            (byCode.get('2300') ?? 0n) -
-            (byCode.get('2410') ?? 0n) -
-            (byCode.get('2420') ?? 0n) -
-            (byCode.get('2430') ?? 0n) -
-            (byCode.get('2440') ?? 0n);
-          liabKobo = pos(sumLiab);
-        }
+        if (input.cashAndBankKobo === undefined) cashKobo = pos(net.get('cash') ?? 0n);
+        if (input.receivablesKobo === undefined) recvKobo = pos(net.get('receivable') ?? 0n);
+        if (input.inventoryKobo === undefined) invKobo = pos(net.get('inventory') ?? 0n);
+        if (input.deductibleLiabilitiesKobo === undefined)
+          liabKobo = pos(-(net.get('liability') ?? 0n));
       }
 
       const totalAssets = cashKobo + recvKobo + invKobo + investKobo;
@@ -763,7 +760,7 @@ export class IslamicService {
       let entryId: string | null = null;
 
       if (accrual && due > 0n) {
-        entryId = await this.tryPost(tx, tenantId, {
+        entryId = await this.postEntry(tx, tenantId, {
           entryDate: a.assessment_date,
           sourceType: 'zakah_accrual',
           sourceId: a.id,
@@ -826,7 +823,7 @@ export class IslamicService {
       const entryId =
         input.method === 'in_kind'
           ? null
-          : await this.tryPost(tx, tenantId, {
+          : await this.postEntry(tx, tenantId, {
               entryDate: input.paidDate,
               sourceType: 'zakah_payment',
               sourceId: payId,
@@ -1158,7 +1155,7 @@ export class IslamicService {
       const entryId =
         method === 'in_kind' || amt === 0n
           ? null
-          : await this.tryPost(tx, tenantId, {
+          : await this.postEntry(tx, tenantId, {
               entryDate: input.donationDate,
               sourceType: 'islamic_donation',
               sourceId: id,
@@ -1538,7 +1535,7 @@ export class IslamicService {
       const entryId =
         d.method === 'in_kind'
           ? null
-          : await this.tryPost(tx, tenantId, {
+          : await this.postEntry(tx, tenantId, {
               entryDate: d.disbursement_date,
               sourceType: 'islamic_disbursement',
               sourceId: d.id,
@@ -1758,7 +1755,7 @@ export class IslamicService {
       // deductions and direct repayments credit the same account back.
       let entryId: string | null = null;
       if (input.employeeId) {
-        entryId = await this.tryPost(tx, tenantId, {
+        entryId = await this.postEntry(tx, tenantId, {
           entryDate: input.disbursedDate,
           sourceType: 'qard_hasan_disbursement',
           sourceId: id,
@@ -1813,7 +1810,7 @@ export class IslamicService {
       const id = randomUUID();
       // a staff member repaying directly: DR cash or bank, CR 'Qard Hasan loans to staff'
       const entryId = loan.employee_id
-        ? await this.tryPost(tx, tenantId, {
+        ? await this.postEntry(tx, tenantId, {
             entryDate: input.paidDate,
             sourceType: 'qard_hasan_repayment',
             sourceId: id,

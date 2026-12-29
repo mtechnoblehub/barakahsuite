@@ -360,6 +360,17 @@ export class DocumentsService {
         totals: [
           { label: 'Subtotal', value: BigInt(c.totals.net) },
           { label: 'VAT', value: BigInt(c.totals.vat) },
+          ...(c.totals.vatWithheld
+            ? [
+                {
+                  label: 'Less: Withholding VAT (at source)',
+                  value: -BigInt(c.totals.vatWithheld),
+                },
+              ]
+            : []),
+          ...(c.totals.wht
+            ? [{ label: 'Less: Withholding tax (WHT)', value: -BigInt(c.totals.wht) }]
+            : []),
           { label: 'Total credit', value: BigInt(c.totals.total), strong: true },
         ],
         notes: `Reason: ${c.reason}`,
