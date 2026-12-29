@@ -709,6 +709,8 @@
     "journalEntries": "Journal entries",
     "chartOfAccounts": "Chart of accounts",
     "fiscalYears": "Fiscal years",
+    "recurringJournals": "Recurring journals",
+    "reconciliation": "Reconciliation",
     "taxRates": "Tax rates",
     "reports": "Reports",
     "orgAndTeam": "Organization & team",

@@ -147,7 +147,9 @@ describe('1. who may control periods, tax rates and supplier bank details', () =
     }).expect(201);
     await P.post(admin, `/accounting/fiscal-years/${fy.body.id}/close`).expect(403);
     await P.post(accountant, `/accounting/fiscal-years/${fy.body.id}/close`).expect(201);
-    await P.post(accountant, `/accounting/fiscal-years/${fy.body.id}/reopen`).expect(201);
+    await P.post(accountant, `/accounting/fiscal-years/${fy.body.id}/reopen`, {
+      reason: 'Closed by mistake',
+    }).expect(201);
   });
 });
 
@@ -186,7 +188,9 @@ describe('2. Islamic finance never records money the ledger missed', () => {
       );
     expect(await rows()).toEqual({ n: 0, posted: 0 });
 
-    await P.post(c.token, `/accounting/fiscal-years/${open.id}/reopen`).expect(201);
+    await P.post(c.token, `/accounting/fiscal-years/${open.id}/reopen`, {
+      reason: 'Closed by mistake',
+    }).expect(201);
     await inflow(TODAY).expect(201);
     expect(await rows()).toEqual({ n: 1, posted: 1 });
     expect((await balances(c)).NON_COMPLIANT_INCOME).toBe('-500000');

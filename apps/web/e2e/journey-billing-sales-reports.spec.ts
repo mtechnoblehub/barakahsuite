@@ -147,7 +147,7 @@ test.describe('quick sale and reports', () => {
     await expect(page.getByTestId('closing-cash')).toHaveText('₦2,150.00');
     // and the general ledger lists every account's entries
     await page.getByRole('link', { name: 'General ledger' }).click();
-    await expect(page.getByRole('heading', { name: '1100 Cash on hand' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '1101 Cash in hand' })).toBeVisible();
     await expectAccessible(page);
 
     // exports download as real files

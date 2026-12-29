@@ -824,6 +824,8 @@ export interface ChartAccount {
   hasPostings: boolean;
   isMapped: boolean;
   accountClass: string;
+  /** when it falls due; null follows the class */
+  term: 'current' | 'non_current' | null;
   description: string | null;
   isControl: boolean;
   normalBalance: 'debit' | 'credit';

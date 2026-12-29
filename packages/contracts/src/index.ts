@@ -15,6 +15,7 @@ export * from './banking.js';
 export * from './enquiry.js';
 export * from './invoice-math.js';
 export * from './journal.js';
+export * from './close.js';
 export * from './inventory.js';
 export * from './hr.js';
 export * from './payroll.js';

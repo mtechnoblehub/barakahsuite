@@ -115,6 +115,12 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         permission: 'accounting:journal:read',
       },
       {
+        key: 'recurringJournals',
+        href: '/accounting/recurring',
+        label: 'Recurring journals',
+        permission: 'accounting:journal:read',
+      },
+      {
         key: 'chartOfAccounts',
         href: '/accounting/chart',
         label: 'Chart of accounts',
@@ -124,7 +130,13 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         key: 'fiscalYears',
         href: '/accounting/fiscal-years',
         label: 'Fiscal years',
-        permission: 'accounting:account:read',
+        permission: 'accounting:period:read',
+      },
+      {
+        key: 'reconciliation',
+        href: '/accounting/reconciliation',
+        label: 'Reconciliation',
+        permission: 'reports:report:read',
       },
       {
         key: 'taxRates',

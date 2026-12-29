@@ -214,6 +214,7 @@ export function ReasonModal({
   onConfirm,
   pending,
   confirmLabel = 'Confirm reversal',
+  minLength = 2,
 }: {
   open: boolean;
   title: string;
@@ -224,6 +225,7 @@ export function ReasonModal({
   onConfirm: () => void;
   pending: boolean;
   confirmLabel?: string;
+  minLength?: number;
 }) {
   return (
     <Modal open={open} onClose={onClose} title={title}>
@@ -242,7 +244,7 @@ export function ReasonModal({
           <Button
             variant="danger"
             loading={pending}
-            disabled={reason.trim().length < 2}
+            disabled={reason.trim().length < minLength}
             onClick={onConfirm}
           >
             {confirmLabel}

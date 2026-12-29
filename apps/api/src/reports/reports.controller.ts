@@ -1,18 +1,62 @@
-import { Controller, Get, Inject, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Inject,
+  Param,
+  ParseUUIDPipe,
+  Put,
+  Query,
+  Res,
+} from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
+import { STATEMENT_NOTE_KEYS, statementNoteSchema } from '@barakah/contracts';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
 import { RateLimit } from '../security/rate-limit.decorator.js';
 import { ReportOutput, ReportsService } from './reports.service.js';
+import { StatementsService } from './statements.service.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const format = z.enum(['json', 'xlsx', 'pdf']).optional();
-const asOfQuery = z.object({ asOf: date.optional(), format }).strict();
+const id = z.string().uuid().optional();
+const narrow = { branchId: id, projectId: id, fundId: id };
+const compare = z.enum(['previous_period', 'previous_year']).optional();
 const rangeQuery = z.object({ from: date.optional(), to: date.optional(), format }).strict();
 
-const plQuery = rangeQuery.extend({ basis: z.enum(['accrual', 'cash']).optional() });
+const trialQuery = z
+  .object({
+    asOf: date.optional(),
+    from: date.optional(),
+    view: z.enum(['adjusted', 'unadjusted', 'post_closing']).optional(),
+    category: z.enum(['asset', 'liability', 'equity', 'income', 'expense']).optional(),
+    compare,
+    ...narrow,
+    format,
+  })
+  .strict();
+const plQuery = rangeQuery.extend({
+  basis: z.enum(['accrual', 'cash']).optional(),
+  by: z.enum(['month', 'quarter']).optional(),
+  compare,
+  ...narrow,
+});
+const balanceQuery = z
+  .object({
+    asOf: date.optional(),
+    compare: z.enum(['year_start', 'previous_year']).optional(),
+    branchId: id,
+    format,
+  })
+  .strict();
+const cashQuery = rangeQuery.extend({
+  method: z.enum(['direct', 'indirect']).optional(),
+  compare,
+  branchId: id,
+});
+const noteKey = z.enum(STATEMENT_NOTE_KEYS);
 const uuid = new ParseUUIDPipe();
 
 const EXPORT_LIMIT = { name: 'report-export', limit: 120, windowSeconds: 3600, by: 'ip' as const };
@@ -22,6 +66,7 @@ const EXPORT_LIMIT = { name: 'report-export', limit: 120, windowSeconds: 3600, b
 export class ReportsController {
   constructor(
     @Inject(ReportsService) private readonly reports: ReportsService,
+    @Inject(StatementsService) private readonly statements: StatementsService,
     @Inject(ReportOutput) private readonly out: ReportOutput,
   ) {}
 
@@ -29,11 +74,11 @@ export class ReportsController {
   @RequirePermission('reports:report:read')
   @RateLimit(EXPORT_LIMIT)
   async trialBalance(
-    @Query(new ZodValidationPipe(asOfQuery)) q: z.infer<typeof asOfQuery>,
+    @Query(new ZodValidationPipe(trialQuery)) q: z.infer<typeof trialQuery>,
     @Res({ passthrough: true }) res: Response,
   ) {
     const a = actor();
-    const r = await this.reports.trialBalance(a.tenantId, q.asOf);
+    const r = await this.statements.trialBalance(a.tenantId, q);
     return this.out.respond(res, a, q.format, r.json, async () => r.doc);
   }
 
@@ -45,7 +90,7 @@ export class ReportsController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const a = actor();
-    const r = await this.reports.profitAndLoss(a.tenantId, q);
+    const r = await this.statements.profitAndLoss(a.tenantId, q);
     return this.out.respond(res, a, q.format, r.json, async () => r.doc);
   }
 
@@ -53,11 +98,11 @@ export class ReportsController {
   @RequirePermission('reports:report:read')
   @RateLimit(EXPORT_LIMIT)
   async balanceSheet(
-    @Query(new ZodValidationPipe(asOfQuery)) q: z.infer<typeof asOfQuery>,
+    @Query(new ZodValidationPipe(balanceQuery)) q: z.infer<typeof balanceQuery>,
     @Res({ passthrough: true }) res: Response,
   ) {
     const a = actor();
-    const r = await this.reports.balanceSheet(a.tenantId, q.asOf);
+    const r = await this.statements.balanceSheet(a.tenantId, q);
     return this.out.respond(res, a, q.format, r.json, async () => r.doc);
   }
 
@@ -101,12 +146,51 @@ export class ReportsController {
   @RequirePermission('reports:report:read')
   @RateLimit(EXPORT_LIMIT)
   async cashFlow(
+    @Query(new ZodValidationPipe(cashQuery)) q: z.infer<typeof cashQuery>,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const a = actor();
+    const r = await this.statements.cashFlow(a.tenantId, q);
+    return this.out.respond(res, a, q.format, r.json, async () => r.doc);
+  }
+
+  @Get('changes-in-equity')
+  @RequirePermission('reports:report:read')
+  @RateLimit(EXPORT_LIMIT)
+  async changesInEquity(
     @Query(new ZodValidationPipe(rangeQuery)) q: z.infer<typeof rangeQuery>,
     @Res({ passthrough: true }) res: Response,
   ) {
     const a = actor();
-    const r = await this.reports.cashFlow(a.tenantId, q);
+    const r = await this.statements.changesInEquity(a.tenantId, q);
     return this.out.respond(res, a, q.format, r.json, async () => r.doc);
+  }
+
+  @Get('notes')
+  @RequirePermission('reports:report:read')
+  @RateLimit(EXPORT_LIMIT)
+  async notes(
+    @Query(new ZodValidationPipe(rangeQuery)) q: z.infer<typeof rangeQuery>,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const a = actor();
+    const r = await this.statements.notes(a.tenantId, q);
+    return this.out.respond(res, a, q.format, r.json, async () => r.doc);
+  }
+
+  @Put('notes/:key')
+  @RequirePermission('accounting:period:approve')
+  saveNote(
+    @Param('key', new ZodValidationPipe(noteKey)) key: z.infer<typeof noteKey>,
+    @Body(new ZodValidationPipe(statementNoteSchema)) b: z.infer<typeof statementNoteSchema>,
+  ) {
+    return this.statements.saveNote(actor(), key, b.body);
+  }
+
+  @Get('filters')
+  @RequirePermission('reports:report:read')
+  filterOptions() {
+    return this.statements.filterOptions(actor().tenantId);
   }
 
   @Get('ledger-accounts')

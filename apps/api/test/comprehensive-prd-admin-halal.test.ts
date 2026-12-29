@@ -291,11 +291,9 @@ describe('Comprehensive PRD — Admin Parity, Zakah Remittances, Takaful, Halal 
     );
     expect(closed.body.status).toBe('closed');
 
-    const reopened = await P.post(
-      token,
-      `/accounting/fiscal-years/${fy.body.id}/reopen`,
-      {},
-    ).expect(201);
+    const reopened = await P.post(token, `/accounting/fiscal-years/${fy.body.id}/reopen`, {
+      reason: 'Closed by mistake',
+    }).expect(201);
     expect(reopened.body.status).toBe('open');
 
     // 6. Tax Rates (auto-seeds Nigerian defaults + CRUD)

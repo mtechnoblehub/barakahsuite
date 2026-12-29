@@ -320,7 +320,15 @@ export class WorkflowService {
     return { ...done, state: now.state, version: now.version };
   }
 
-  async transitionSystem(tx: Tx, tenantId: string, id: string, action: string, comment?: string) {
+  async transitionSystem(
+    tx: Tx,
+    tenantId: string,
+    id: string,
+    action: string,
+    comment?: string,
+    /** who allowed it beforehand, when a standing rule and not a person takes the step */
+    actorId: string | null = null,
+  ) {
     const inst = await this.load(tx, id, true);
     const def = this.def(inst.doc_type);
     const t = transitionFor(def, inst.state, action);
@@ -336,7 +344,7 @@ export class WorkflowService {
       inst,
       def,
       t,
-      null,
+      actorId,
       comment,
       await this.settingsFor(tx, inst.doc_type),
     );

@@ -22,6 +22,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   transfer: 'Bank transfer',
   bank_opening_balance: 'Opening balance',
   bank_statement_line: 'Bank statement',
+  year_end_close: 'Year-end closing',
 };
 export const sourceLabel = (s: string) => SOURCE_LABEL[s] ?? s.replace(/_/g, ' ');
 

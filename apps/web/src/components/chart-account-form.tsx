@@ -40,6 +40,7 @@ export function ChartAccountForm({
   const type = parent?.type ?? ownType;
   const [group, setGroup] = useState(account?.isGroup ?? false);
   const [ownClass, setClass] = useState(account?.accountClass ?? 'general');
+  const [term, setTerm] = useState<string>(account?.term ?? '');
   const [description, setDescription] = useState(account?.description ?? '');
   const [tried, setTried] = useState(false);
   const s = useSubmit();
@@ -49,6 +50,7 @@ export function ChartAccountForm({
   const classes = CLASSES.filter(([, k]) => k.type === type && k.selectable);
   const accountClass = classes.some(([k]) => k === ownClass) ? ownClass : '';
   const classChanged = accountClass !== '' && accountClass !== account?.accountClass;
+  const hasTerm = !group && (type === 'asset' || type === 'liability');
   const bad = {
     code: !/^[0-9A-Za-z.-]{2,12}$/.test(code.trim()),
     name: name.trim().length < 2,
@@ -69,6 +71,7 @@ export function ChartAccountForm({
             name: name.trim(),
             description: description.trim(),
             ...(!classLocked && classChanged ? { accountClass } : {}),
+            ...(hasTerm && term !== (account!.term ?? '') ? { term: term || null } : {}),
             ...((account!.isSystem && !account!.isGroup) || parentId === (account!.parentId ?? '')
               ? {}
               : { parentId: parentId || null }),
@@ -85,6 +88,7 @@ export function ChartAccountForm({
             isGroup: group,
             ...(description.trim() ? { description: description.trim() } : {}),
             ...(!group && accountClass ? { accountClass } : {}),
+            ...(hasTerm && term ? { term } : {}),
           },
         });
       await qc.invalidateQueries();
@@ -172,6 +176,18 @@ export function ChartAccountForm({
                   {d.label}
                 </option>
               ))}
+            </SelectField>
+          )}
+          {hasTerm && (
+            <SelectField
+              label="Falls due"
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+              hint="Which part of the balance sheet it appears in."
+            >
+              <option value="">Follow its class</option>
+              <option value="current">Within a year (current)</option>
+              <option value="non_current">After more than a year (non-current)</option>
             </SelectField>
           )}
           <TextField

@@ -11,6 +11,8 @@ export interface PostingLine {
   fundId?: string;
   branchId?: string;
   memo?: string;
+  /** what the money was for, when the account on this line does not say: paying a supplier for equipment */
+  cashFlow?: 'operating' | 'investing' | 'financing';
 }
 
 export interface PostingRequest {

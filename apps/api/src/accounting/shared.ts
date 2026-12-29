@@ -276,6 +276,7 @@ export const LATER_MAPPINGS = {
   UNIDENTIFIED_RECEIPTS: 2163,
   WHT_PAYABLE: 2310,
   INCOME_TAX_PAYABLE: 2311,
+  RETAINED_EARNINGS: 3250,
   PURCHASE_VARIANCE: 6550,
   PROCESSING_FEES: 6610,
 } satisfies Partial<Record<AccountMappingKey, number>>;
@@ -305,6 +306,11 @@ export async function ensureMapped(tx: Tx, tenantId: string, keys: LaterMapping[
       ? ((await tx.query(`SELECT id FROM accounts WHERE code=$1 AND type=$2`, [def.code, def.type]))
           .rows[0]?.id as string | undefined)
       : undefined;
+    // every chart has had this one from the start; it only had no posting name
+    if (!id && key === 'RETAINED_EARNINGS')
+      id = (
+        await tx.query(`SELECT id FROM accounts WHERE subtype='retained' ORDER BY code LIMIT 1`)
+      ).rows[0]?.id as string | undefined;
     if (!id) {
       const start = LATER_MAPPINGS[key];
       const used = new Set(
@@ -317,7 +323,9 @@ export async function ensureMapped(tx: Tx, tenantId: string, keys: LaterMapping[
       );
       let code = start;
       while (used.has(String(code))) code++;
-      const parent = { asset: '1000', liability: '2000', expense: '6000' }[def.type as 'asset'];
+      const parent = { asset: '1000', liability: '2000', equity: '3000', expense: '6000' }[
+        def.type as 'asset'
+      ];
       id = randomUUID();
       await tx.query(
         `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, is_system)

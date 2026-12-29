@@ -102,7 +102,7 @@ describe('RLS coverage (structure)', () => {
     const { rows } = await owner.query<{ table_name: string }>(
       `SELECT DISTINCT table_name FROM information_schema.columns
        WHERE table_schema='public' AND column_name='tenant_id'
-         AND table_name NOT IN (SELECT relname FROM pg_class WHERE relispartition)
+         AND table_name NOT IN (SELECT relname FROM pg_class WHERE relispartition OR relkind = 'v')
        UNION SELECT 'tenants'`,
     );
     expect(rows.length).toBeGreaterThanOrEqual(3);
@@ -121,6 +121,19 @@ describe('RLS coverage (structure)', () => {
       );
       expect(pol.rowCount, `${table_name} needs the tenant_isolation policy`).toBe(1);
     }
+  });
+
+  it('every view reads its tables with the rights of whoever asks, so their row security holds', async () => {
+    const { rows } = await owner.query<{ relname: string; reloptions: string[] | null }>(
+      `SELECT relname, reloptions FROM pg_class
+        WHERE relkind = 'v' AND relnamespace = 'public'::regnamespace
+          AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = pg_class.oid AND d.deptype = 'e')`,
+    );
+    expect(rows.map((r) => r.relname)).toContain('entry_projects');
+    for (const r of rows)
+      expect(r.reloptions ?? [], `${r.relname} must be security_invoker`).toContain(
+        'security_invoker=true',
+      );
   });
 
   it('the app role cannot bypass RLS and does not own tables', async () => {

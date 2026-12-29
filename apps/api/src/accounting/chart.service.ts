@@ -50,6 +50,7 @@ interface Row {
   is_control: boolean;
   is_contra: boolean;
   former_code: string | null;
+  term: 'current' | 'non_current' | null;
 }
 
 @Injectable()
@@ -62,7 +63,7 @@ export class ChartService {
   private async all(tx: Tx): Promise<Row[]> {
     return (
       await tx.query(
-        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code FROM accounts ORDER BY code`,
+        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code, term FROM accounts ORDER BY code`,
       )
     ).rows as Row[];
   }
@@ -109,6 +110,7 @@ export class ChartService {
           isControl: r.is_control,
           normalBalance: debitNormal(r.type) !== r.is_contra ? 'debit' : 'credit',
           formerCode: r.former_code,
+          term: r.term,
 
           hasPostings: sums.has(r.id),
 
@@ -152,12 +154,22 @@ export class ChartService {
   private async load(tx: Tx, id: string): Promise<Row> {
     const r = (
       await tx.query(
-        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code FROM accounts WHERE id=$1 FOR UPDATE`,
+        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code, term FROM accounts WHERE id=$1 FOR UPDATE`,
         [id],
       )
     ).rows[0];
     if (!r) throw fail('ACCOUNT_NOT_FOUND', 404, 'Account not found');
     return r as Row;
+  }
+
+  private checkTerm(type: string, term: 'current' | 'non_current' | null | undefined) {
+    if (term && type !== 'asset' && type !== 'liability')
+      throw fail(
+        'TERM_NOT_FOR_TYPE',
+        422,
+        'Only an asset or a liability is current or non-current',
+      );
+    return term ?? null;
   }
 
   private async checkParent(
@@ -205,7 +217,7 @@ export class ChartService {
     this.checkClass(i.type, i.accountClass);
     const id = randomUUID();
     await tx.query(
-      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, flags, description, is_contra) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, flags, description, is_contra, term) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [
         id,
         a.tenantId,
@@ -217,6 +229,7 @@ export class ChartService {
         JSON.stringify(i.isGroup ? { header: true } : {}),
         i.description ?? null,
         !i.isGroup && CONTRA.has(i.accountClass),
+        this.checkTerm(i.type, i.term),
       ],
     );
     await this.audit.record(tx, {
@@ -269,7 +282,7 @@ export class ChartService {
         this.checkClass(cur.type, i.accountClass);
       }
       await tx.query(
-        `UPDATE accounts SET code=$2, name=$3, parent_id=$4, subtype=$5, description=$6, is_contra=$7, updated_at=now() WHERE id=$1`,
+        `UPDATE accounts SET code=$2, name=$3, parent_id=$4, subtype=$5, description=$6, is_contra=$7, term=$8, updated_at=now() WHERE id=$1`,
         [
           id,
           i.code ?? cur.code,
@@ -278,6 +291,7 @@ export class ChartService {
           i.accountClass ?? cur.subtype,
           i.description === undefined ? cur.description : i.description || null,
           i.accountClass === undefined ? cur.is_contra : CONTRA.has(i.accountClass),
+          i.term === undefined ? cur.term : this.checkTerm(cur.type, i.term),
         ],
       );
       await this.audit.record(tx, {
@@ -292,6 +306,9 @@ export class ChartService {
           ...(i.code && i.code !== cur.code ? { code: { from: cur.code, to: i.code } } : {}),
           ...(i.accountClass && i.accountClass !== cur.subtype
             ? { class: { from: cur.subtype, to: i.accountClass } }
+            : {}),
+          ...(i.term !== undefined && i.term !== cur.term
+            ? { term: { from: cur.term, to: i.term } }
             : {}),
         },
       });

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional, type OnModuleInit } from '@nestjs/common';
 import { FreeTierQuotaService } from '../billing/free-tier-quota.service.js';
 import type { z } from 'zod';
+import { ACCOUNT_CLASS_KEYS, ACCOUNT_CLASSES } from '@barakah/contracts';
 import type {
   applySupplierCreditSchema,
   billSchema,
@@ -845,7 +846,7 @@ export class PurchasesService implements OnModuleInit {
               c.id,
               p.branch_id ?? undefined,
               await bankCodeFor(tx, p.method, p.bank_account_id ?? undefined),
-              { held, wht },
+              { held, wht, investing: await this.assetPart(tx, parts) },
             ),
       });
       await tx.query(
@@ -868,6 +869,26 @@ export class PurchasesService implements OnModuleInit {
       });
       return this.paymentIn(tx, id);
     });
+  }
+
+  /** How much of what these bills are being paid is for equipment and other long-term assets. */
+  private async assetPart(tx: Tx, parts: Array<{ billId: string; amount: bigint }>) {
+    if (!parts.length) return 0n;
+    const rows = (
+      await tx.query(
+        `SELECT l.bill_id, SUM(l.net) AS net, COALESCE(SUM(l.net) FILTER (WHERE a.subtype = ANY($2::text[])), 0) AS assets
+           FROM bill_lines l JOIN accounts a ON a.id = l.account_id WHERE l.bill_id = ANY($1::uuid[]) GROUP BY l.bill_id`,
+        [
+          parts.map((p) => p.billId),
+          ACCOUNT_CLASS_KEYS.filter((k) => ACCOUNT_CLASSES[k].cashFlow === 'investing'),
+        ],
+      )
+    ).rows;
+    return parts.reduce((t, p) => {
+      const b = rows.find((r) => r.bill_id === p.billId);
+      const net = BigInt(b?.net ?? 0);
+      return net > 0n ? t + (p.amount * BigInt(b!.assets)) / net : t;
+    }, 0n);
   }
 
   private async paymentIn(tx: Tx, id: string) {

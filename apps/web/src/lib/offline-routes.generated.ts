@@ -17,6 +17,8 @@ export const APP_PAGES: readonly string[] = [
   '/accounting/quick-sale',
   '/accounting/receipts',
   '/accounting/receipts/new',
+  '/accounting/reconciliation',
+  '/accounting/recurring',
   '/accounting/reports',
   '/accounting/requisitions',
   '/accounting/requisitions/new',

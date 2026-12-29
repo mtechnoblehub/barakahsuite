@@ -1,0 +1,63 @@
+import { Inject, Injectable, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
+import { Clock } from '../common/clock.js';
+import { type Env, ENV } from '../config/env.js';
+import { Logger } from '../logger/logger.js';
+import { WorkerDbService } from '../notifications/worker-db.service.js';
+import { JournalTemplatesService } from './journal-templates.service.js';
+import { lagosDate } from './shared.js';
+
+/** Makes the recurring journals that have come due, for every business. */
+@Injectable()
+export class JournalTemplateJobs implements OnApplicationBootstrap, OnModuleDestroy {
+  private timer?: NodeJS.Timeout;
+  private running = false;
+
+  constructor(
+    @Inject(ENV) private readonly env: Env,
+    @Inject(WorkerDbService) private readonly worker: WorkerDbService,
+    @Inject(JournalTemplatesService) private readonly templates: JournalTemplatesService,
+    @Inject(Clock) private readonly clock: Clock,
+    @Inject(Logger) private readonly log: Logger,
+  ) {}
+
+  onApplicationBootstrap(): void {
+    if (this.env.JOBS_ENABLED !== 'true' || !this.worker.enabled) return;
+    this.timer = setInterval(
+      () => void this.tick().catch((err) => this.log.error({ err }, 'recurring journals failed')),
+      30 * 60_000,
+    );
+  }
+  onModuleDestroy(): void {
+    if (this.timer) clearInterval(this.timer);
+  }
+
+  async tick(): Promise<{ created: number; posted: number }> {
+    const out = { created: 0, posted: 0 };
+    if (this.running || !this.worker.enabled) return out;
+    this.running = true;
+    try {
+      const due = (
+        await this.worker.run((tx) =>
+          tx.query<{ tenant_id: string }>(
+            `SELECT DISTINCT tenant_id FROM journal_templates WHERE is_active AND next_date <= $1::date`,
+            [lagosDate(this.clock.now())],
+          ),
+        )
+      ).rows;
+      for (const { tenant_id } of due) {
+        try {
+          const r = await this.templates.runDue(tenant_id, true);
+          out.created += r.created;
+          out.posted += r.posted;
+          for (const p of r.problems)
+            this.log.warn({ tenantId: tenant_id, ...p }, 'recurring journal could not be made');
+        } catch (err) {
+          this.log.error({ err, tenantId: tenant_id }, 'recurring journals failed for a business');
+        }
+      }
+      return out;
+    } finally {
+      this.running = false;
+    }
+  }
+}

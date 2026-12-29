@@ -119,12 +119,6 @@ export class AccountingExtrasController {
     return this.svc.updateSupplierBankAccount(actor().tenantId, id, body);
   }
 
-  @Get('fiscal-years')
-  @RequirePermission('accounting:period:read')
-  listFiscalPeriods() {
-    return this.svc.listFiscalPeriods(actor().tenantId);
-  }
-
   @Post('fiscal-years')
   @RequirePermission('accounting:period:create')
   createFiscalPeriod(
@@ -132,20 +126,6 @@ export class AccountingExtrasController {
     body: z.infer<typeof createFiscalPeriodSchema>,
   ) {
     return this.svc.createFiscalPeriod(actor().tenantId, body);
-  }
-
-  @Post('fiscal-years/:id/close')
-  @RequirePermission('accounting:period:approve')
-  closeFiscalPeriod(@Param('id', uuid) id: string) {
-    const a = actor();
-    return this.svc.setFiscalPeriodStatus(a.tenantId, a.userId, id, 'closed');
-  }
-
-  @Post('fiscal-years/:id/reopen')
-  @RequirePermission('accounting:period:approve')
-  reopenFiscalPeriod(@Param('id', uuid) id: string) {
-    const a = actor();
-    return this.svc.setFiscalPeriodStatus(a.tenantId, a.userId, id, 'open');
   }
 
   // open to every member: anyone writing an invoice or a bill picks from these

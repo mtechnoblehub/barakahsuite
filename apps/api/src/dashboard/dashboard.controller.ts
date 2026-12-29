@@ -15,6 +15,7 @@ import { HrService } from '../hr/hr.service.js';
 import { InventoryReportsService } from '../inventory/inventory-reports.service.js';
 import { ProjectsService } from '../projects/projects.service.js';
 import { ReportsService } from '../reports/reports.service.js';
+import { StatementsService } from '../reports/statements.service.js';
 import {
   bucketIndex,
   bucketStarts,
@@ -48,6 +49,7 @@ export class DashboardController {
     @Inject(PurchasesService) private readonly purchases: PurchasesService,
     @Inject(BankingService) private readonly banking: BankingService,
     @Inject(ReportsService) private readonly reports: ReportsService,
+    @Inject(StatementsService) private readonly statements: StatementsService,
     @Inject(CrmService) private readonly crm: CrmService,
     @Inject(InventoryReportsService) private readonly invReports: InventoryReportsService,
     @Inject(HrService) private readonly hr: HrService,
@@ -104,7 +106,7 @@ export class DashboardController {
       canReports ? this.sales.ageing(tenantId, today) : Promise.resolve(null),
       canReports ? this.purchases.ageing(tenantId, today) : Promise.resolve(null),
       canReports
-        ? this.reports.profitAndLoss(tenantId, { from, to: today }).then((r) => ({
+        ? this.statements.profitAndLoss(tenantId, { from, to: today }).then((r) => ({
             netProfit: r.json.netProfit,
             sales: r.json.income.total,
           }))
@@ -139,7 +141,7 @@ export class DashboardController {
       canReports ? this.sales.ageing(tenantId, prev.to) : Promise.resolve(null),
       canReports ? this.purchases.ageing(tenantId, prev.to) : Promise.resolve(null),
       canReports
-        ? this.reports.profitAndLoss(tenantId, prev).then((r) => ({
+        ? this.statements.profitAndLoss(tenantId, prev).then((r) => ({
             netProfit: r.json.netProfit,
             sales: r.json.income.total,
           }))

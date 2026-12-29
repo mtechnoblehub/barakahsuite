@@ -132,6 +132,7 @@ export const ACCOUNT_MAPPING_KEYS = {
   SALES_REVENUE: m('Sales', 'income'),
   COGS: m('Cost of goods sold', 'expense'),
   OWNER_CAPITAL: m('Opening balances and owner’s capital', 'equity'),
+  RETAINED_EARNINGS: m('Profit kept from closed years', 'equity'),
   OTHER_INCOME: m('Other income', 'income'),
   FIXED_ASSET_COST: m('Cost of property and equipment', 'asset'),
   ACCUM_DEPRECIATION: m('Accumulated depreciation', 'asset'),

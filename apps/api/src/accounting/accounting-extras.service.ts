@@ -351,17 +351,6 @@ export class AccountingExtrasService {
 
   // ---- Fiscal Years / Periods ---------------------------------------------
 
-  async listFiscalPeriods(tenantId: string) {
-    return this.db.forTenant(tenantId, async (tx) => {
-      const { rows } = await tx.query(
-        `SELECT id, name, start_date::text, end_date::text, status, closed_at::text, closed_by
-           FROM fiscal_periods
-          ORDER BY start_date DESC`,
-      );
-      return { periods: rows };
-    });
-  }
-
   async createFiscalPeriod(
     tenantId: string,
     input: { name: string; startDate: string; endDate: string },
@@ -404,35 +393,6 @@ export class AccountingExtrasService {
       }
       throw err;
     }
-  }
-
-  async setFiscalPeriodStatus(
-    tenantId: string,
-    userId: string,
-    id: string,
-    status: 'open' | 'closed',
-  ) {
-    return this.db.forTenant(tenantId, async (tx) => {
-      const { rows } = await tx.query(
-        `UPDATE fiscal_periods
-            SET status = $2,
-                closed_at = CASE WHEN $2 = 'closed' THEN now() ELSE NULL END,
-                closed_by = CASE WHEN $2 = 'closed' THEN $3::uuid ELSE NULL END
-          WHERE id = $1
-          RETURNING id, name, start_date::text, end_date::text, status, closed_at::text`,
-        [id, status, userId],
-      );
-      if (!rows.length) throw fail('FISCAL_PERIOD_NOT_FOUND', 404, 'Fiscal period not found');
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: status === 'closed' ? 'fiscal_period.closed' : 'fiscal_period.reopened',
-        category: 'financial',
-        entityType: 'fiscal_period',
-        entityId: id,
-        summary: `${status === 'closed' ? 'Closed' : 'Reopened'} fiscal period ${rows[0].name}`,
-      });
-      return rows[0];
-    });
   }
 
   // ---- Tax Rates ----------------------------------------------------------

@@ -5,15 +5,20 @@ import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import {
   Ageing,
-  BalanceSheet,
-  CashFlow,
   GeneralLedger,
-  ProfitAndLoss,
   SalesAnalytics,
   SalesByPerson,
-  TrialBalance,
   VatSummary,
 } from '@/components/report-views';
+import {
+  BalanceSheet,
+  CashFlow,
+  ChangesInEquity,
+  ledgerHref,
+  ProfitAndLoss,
+  StatementNotes,
+  TrialBalance,
+} from '@/components/statement-views';
 import { SectionSelect } from '@/components/list-kit';
 import { apiFile, saveFile } from '@/lib/api';
 import { lagosToday } from '@/lib/invoice-form';
@@ -31,34 +36,6 @@ const REPORTS: Array<{ key: string; label: string; path: string; kind: Kind; blu
     blurb: 'What you earned and spent in a period.',
   },
   {
-    key: 'cash-flow',
-    label: 'Cash flow',
-    path: '/accounting/reports/cash-flow',
-    kind: 'range',
-    blurb: 'Where your cash came from and where it went: operating, investing and financing.',
-  },
-  {
-    key: 'general-ledger',
-    label: 'General ledger',
-    path: '/accounting/reports/general-ledger',
-    kind: 'range',
-    blurb: 'Every entry in your books, account by account, with a running balance.',
-  },
-  {
-    key: 'sales-analytics',
-    label: 'Sales analytics',
-    path: '/accounting/reports/sales-analytics',
-    kind: 'range',
-    blurb: 'Total sales, best and worst sellers, and profit after cost, for a period.',
-  },
-  {
-    key: 'sales-by-person',
-    label: 'Sales by sales person',
-    path: '/accounting/reports/sales-by-person',
-    kind: 'range',
-    blurb: 'What each sales person sold and collected in a period, and what is still owed.',
-  },
-  {
     key: 'balance-sheet',
     label: 'Balance sheet',
     path: '/accounting/reports/balance-sheet',
@@ -66,11 +43,39 @@ const REPORTS: Array<{ key: string; label: string; path: string; kind: Kind; blu
     blurb: 'What you own and owe on a date.',
   },
   {
+    key: 'cash-flow',
+    label: 'Cash flow',
+    path: '/accounting/reports/cash-flow',
+    kind: 'range',
+    blurb: 'Where your cash came from and where it went: operating, investing and financing.',
+  },
+  {
+    key: 'changes-in-equity',
+    label: 'Changes in equity',
+    path: '/accounting/reports/changes-in-equity',
+    kind: 'range',
+    blurb: 'What changed the owners’ share and each fund: profit, money added and money taken out.',
+  },
+  {
+    key: 'notes',
+    label: 'Notes',
+    path: '/accounting/reports/notes',
+    kind: 'range',
+    blurb: 'What a reader needs to know about the statements, and the schedules behind them.',
+  },
+  {
     key: 'trial-balance',
     label: 'Trial balance',
     path: '/accounting/reports/trial-balance',
     kind: 'asof',
     blurb: 'Every account’s balance; debits equal credits.',
+  },
+  {
+    key: 'general-ledger',
+    label: 'General ledger',
+    path: '/accounting/reports/general-ledger',
+    kind: 'range',
+    blurb: 'Every entry in your books, account by account, with a running balance.',
   },
   {
     key: 'vat-summary',
@@ -93,34 +98,103 @@ const REPORTS: Array<{ key: string; label: string; path: string; kind: Kind; blu
     kind: 'asof',
     blurb: 'Whom you owe, and for how long.',
   },
+  {
+    key: 'sales-analytics',
+    label: 'Sales analytics',
+    path: '/accounting/reports/sales-analytics',
+    kind: 'range',
+    blurb: 'Total sales, best and worst sellers, and profit after cost, for a period.',
+  },
+  {
+    key: 'sales-by-person',
+    label: 'Sales by sales person',
+    path: '/accounting/reports/sales-by-person',
+    kind: 'range',
+    blurb: 'What each sales person sold and collected in a period, and what is still owed.',
+  },
 ];
+
+/** What each statement can be narrowed to, compared with or split by. */
+const OPTIONS: Record<string, readonly string[]> = {
+  'profit-and-loss': ['compare', 'by', 'branchId', 'projectId', 'fundId'],
+  'cash-flow': ['compare', 'method', 'branchId'],
+  'balance-sheet': ['compareDate', 'branchId'],
+  'trial-balance': ['view', 'category', 'compare', 'branchId', 'projectId', 'fundId'],
+};
+interface Named {
+  id: string;
+  name: string;
+}
 
 function Reports() {
   const { can } = useSession();
-  const pick = useSearchParams().get('r') ?? 'profit-and-loss';
+  const sp = useSearchParams();
+  const pick = sp.get('r') ?? 'profit-and-loss';
   const rep = REPORTS.find((r) => r.key === pick) ?? REPORTS[0]!;
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [from, setFrom] = useState(sp.get('start') ?? '');
+  const [to, setTo] = useState(sp.get('end') ?? '');
   const [asOf, setAsOf] = useState('');
   // The profit and loss can be read on the other basis for comparison. Blank follows the company's setting.
   const [basis, setBasis] = useState('');
+  const [choice, setChoice] = useState<Record<string, string>>({});
   // the general ledger is every account, or the one chosen
-  const [ledgerAccount, setLedgerAccount] = useState('');
+  const [ledgerAccount, setLedgerAccount] = useState(sp.get('account') ?? '');
   const ledgerAccounts = useApi<{ accounts: Array<{ id: string; code: string; name: string }> }>(
     '/accounting/reports/ledger-accounts',
     undefined,
     { enabled: can('reports:report:read') && pick === 'general-ledger' },
   );
+  const cash = rep.key === 'profit-and-loss' && basis === 'cash';
+  // the cash basis is worked out from whole documents, which cannot be cut by branch, project or fund
+  const offered = (OPTIONS[rep.key] ?? []).filter((k) => !(cash && k.endsWith('Id')));
+  const filters = useApi<{ branches: Named[]; projects: Named[]; funds: Named[] }>(
+    '/accounting/reports/filters',
+    undefined,
+    { enabled: can('reports:report:read') && offered.length > 0 },
+  );
+  const chosen = Object.fromEntries(
+    offered
+      .filter((k) => choice[k] && !(k === 'compare' && choice.by && offered.includes('by')))
+      .map((k) => [k === 'compareDate' ? 'compare' : k, choice[k]!]),
+  );
   const path =
     rep.key === 'general-ledger' && ledgerAccount ? `${rep.path}/${ledgerAccount}` : rep.path;
   const query =
     rep.kind === 'range'
-      ? { from, to, ...(rep.key === 'profit-and-loss' && basis ? { basis } : {}) }
-      : { asOf };
+      ? { from, to, ...(rep.key === 'profit-and-loss' && basis ? { basis } : {}), ...chosen }
+      : { asOf, ...(rep.key === 'trial-balance' ? { from } : {}), ...chosen };
   const q = useApi<Record<string, any>>(path, query, { enabled: can('reports:report:read') });
+  const pickOne = (
+    key: string,
+    label: string,
+    options: Array<[string, string]>,
+    blank: string,
+    disabled = false,
+  ) =>
+    offered.includes(key) &&
+    options.length > 0 && (
+      <SelectField
+        label={label}
+        value={choice[key] ?? ''}
+        disabled={disabled}
+        onChange={(e) => setChoice((c) => ({ ...c, [key]: e.target.value }))}
+      >
+        <option value="">{blank}</option>
+        {options.map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </SelectField>
+    );
+  const names = (xs: Named[] | undefined) =>
+    (xs ?? []).map((x): [string, string] => [x.id, x.name]);
   const exp = useSubmit();
 
-  const here = `/accounting/reports?r=${rep.key}`;
+  const here =
+    rep.key === 'general-ledger' && ledgerAccount
+      ? ledgerHref(ledgerAccount, from, to)
+      : `/accounting/reports?r=${rep.key}`;
 
   if (!can('reports:report:read'))
     return <Alert tone="warning">You do not have permission to see reports. Ask the owner.</Alert>;
@@ -183,13 +257,24 @@ function Reports() {
               />
             </>
           ) : (
-            <TextField
-              label="As at"
-              type="date"
-              value={asOf}
-              onChange={(e) => setAsOf(e.target.value)}
-              hint="Blank: today."
-            />
+            <>
+              {rep.key === 'trial-balance' && (
+                <TextField
+                  label="Movements from"
+                  type="date"
+                  value={from}
+                  onChange={(e) => setFrom(e.target.value)}
+                  hint="Blank: start of your financial year."
+                />
+              )}
+              <TextField
+                label="As at"
+                type="date"
+                value={asOf}
+                onChange={(e) => setAsOf(e.target.value)}
+                hint="Blank: today."
+              />
+            </>
           )}
           {rep.key === 'general-ledger' && (
             <SelectField
@@ -212,6 +297,60 @@ function Reports() {
               <option value="cash">Cash basis</option>
             </SelectField>
           )}
+          {pickOne(
+            'view',
+            'View',
+            [
+              ['unadjusted', 'Before adjustments'],
+              ['post_closing', 'After year-end closing'],
+            ],
+            'After adjustments',
+          )}
+          {pickOne(
+            'category',
+            'Accounts',
+            [
+              ['asset', 'Assets'],
+              ['liability', 'Liabilities'],
+              ['equity', 'Equity'],
+              ['income', 'Income'],
+              ['expense', 'Expenses'],
+            ],
+            'All accounts',
+          )}
+          {pickOne('method', 'Method', [['direct', 'Direct']], 'Indirect')}
+          {pickOne(
+            'by',
+            'Split by',
+            [
+              ['month', 'Month'],
+              ['quarter', 'Quarter'],
+            ],
+            'Whole period',
+          )}
+          {pickOne(
+            'compare',
+            'Compare with',
+            [
+              ['previous_period', 'The period before'],
+              ['previous_year', 'The same time last year'],
+            ],
+            'Nothing',
+            offered.includes('by') && Boolean(choice.by),
+          )}
+          {pickOne(
+            'compareDate',
+            'Compare with',
+            [
+              ['year_start', 'Start of the year'],
+              ['previous_year', 'The same day last year'],
+            ],
+            'Nothing',
+          )}
+          {(filters.data?.branches.length ?? 0) > 1 &&
+            pickOne('branchId', 'Branch', names(filters.data?.branches), 'All branches')}
+          {pickOne('projectId', 'Project', names(filters.data?.projects), 'All projects')}
+          {pickOne('fundId', 'Fund', names(filters.data?.funds), 'All funds')}
           {can('reports:report:export') && (
             <div className="toolbar-end">
               <Button
@@ -241,9 +380,13 @@ function Reports() {
           <>
             <p className="muted small">
               {rep.kind === 'range' ? `${q.data.from} to ${q.data.to}` : `As at ${q.data.asOf}`}
+              {q.data.generatedAt &&
+                `. Produced ${new Date(q.data.generatedAt).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short' })}`}
             </p>
             {rep.key === 'profit-and-loss' && <ProfitAndLoss d={q.data} />}
             {rep.key === 'cash-flow' && <CashFlow d={q.data} />}
+            {rep.key === 'changes-in-equity' && <ChangesInEquity d={q.data} />}
+            {rep.key === 'notes' && <StatementNotes d={q.data} />}
             {rep.key === 'general-ledger' && <GeneralLedger d={q.data} from={here} />}
             {rep.key === 'sales-by-person' && <SalesByPerson d={q.data} from={here} />}
             {rep.key === 'sales-analytics' && <SalesAnalytics d={q.data} />}
@@ -259,10 +402,16 @@ function Reports() {
   );
 }
 
+/** A link to one account's ledger opens it afresh, with the account and dates of the link. */
+function Opened() {
+  const sp = useSearchParams();
+  return <Reports key={['account', 'start', 'end'].map((k) => sp.get(k) ?? '').join('|')} />;
+}
+
 export default function ReportsPage() {
   return (
     <Suspense>
-      <Reports />
+      <Opened />
     </Suspense>
   );
 }

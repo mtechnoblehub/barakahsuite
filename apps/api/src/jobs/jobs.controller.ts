@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto';
 import { Controller, Headers, HttpCode, Inject, NotFoundException, Post } from '@nestjs/common';
+import { JournalTemplateJobs } from '../accounting/journal-templates.jobs.js';
 import { AmanahService } from '../amanah/amanah.service.js';
 import { BillingJobs } from '../billing/billing.jobs.js';
 import { Public } from '../common/public.decorator.js';
@@ -23,6 +24,7 @@ export class JobsController {
     @Inject(VendorBillingService) private readonly vendorPlans: VendorBillingService,
     @Inject(VirtualAccountJobs) private readonly virtualAccounts: VirtualAccountJobs,
     @Inject(PartnerTierJobs) private readonly partnerTiers: PartnerTierJobs,
+    @Inject(JournalTemplateJobs) private readonly journals: JournalTemplateJobs,
   ) {}
 
   @Post('run')
@@ -36,7 +38,7 @@ export class JobsController {
     const b = Buffer.from(expected);
     if (a.length !== b.length || !timingSafeEqual(a, b))
       throw new DomainError('FORBIDDEN', 403, 'Not allowed');
-    const [hr, billing, amanah, privacy, vendorPlans, virtualAccounts, partnerTiers] =
+    const [hr, billing, amanah, privacy, vendorPlans, virtualAccounts, partnerTiers, journals] =
       await Promise.all([
         this.hr.tick(),
         this.billing.tick(),
@@ -45,7 +47,8 @@ export class JobsController {
         this.vendorPlans.tick(),
         this.virtualAccounts.tick(),
         this.partnerTiers.tick(),
+        this.journals.tick(),
       ]);
-    return { hr, billing, amanah, privacy, vendorPlans, virtualAccounts, partnerTiers };
+    return { hr, billing, amanah, privacy, vendorPlans, virtualAccounts, partnerTiers, journals };
   }
 }

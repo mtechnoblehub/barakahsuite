@@ -386,7 +386,7 @@ describe('manual journals need approval, and can be reversed', () => {
     await wfAct(c.token, rev.workflowId, 'submit').expect(200);
     await wfAct(approver.token, rev.workflowId, 'approve').expect(200);
     await http.post(`/accounting/journals/${rev.id}/post`).set(auth(c)).expect(200);
-    expect(await inBooks(c)).toBeUndefined(); // cancelled out to nothing
+    expect(await inBooks(c)).toMatchObject({ debit: '0', credit: '0' }); // both entries show, and cancel out
     const after = (await http.get(`/accounting/journal-entries/${posted.entryId}`).set(auth(c)))
       .body;
     expect(after.reversible).toBe(false);

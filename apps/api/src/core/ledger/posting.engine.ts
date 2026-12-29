@@ -109,7 +109,7 @@ export class PostingEngine {
       throw fail('ALREADY_REVERSED', 409, 'This entry has already been reversed');
 
     const origLines = await tx.query(
-      `SELECT account_id, debit, credit, contact_id, project_id, fund_id, branch_id, memo FROM journal_lines WHERE tenant_id=$1 AND entry_id=$2 ORDER BY line_no`,
+      `SELECT account_id, debit, credit, contact_id, project_id, fund_id, branch_id, memo, cash_flow FROM journal_lines WHERE tenant_id=$1 AND entry_id=$2 ORDER BY line_no`,
       [tenantId, entryId],
     );
     const mirrored = mirrorLines(
@@ -255,6 +255,7 @@ export class PostingEngine {
       fund_id: l.fundId ?? null,
       branch_id: l.branchId ?? null,
       memo: l.memo ?? null,
+      cash_flow: l.cashFlow ?? null,
     }));
     await this.insertLinesRaw(tx, tenantId, entryId, periodId, entryBranch ?? null, resolved);
   }
@@ -274,13 +275,14 @@ export class PostingEngine {
       fund_id?: string | null;
       branch_id?: string | null;
       memo?: string | null;
+      cash_flow?: string | null;
     }>,
   ) {
     let n = 0;
     for (const l of lines) {
       await tx.query(
-        `INSERT INTO journal_lines (id, tenant_id, entry_id, line_no, account_id, debit, credit, contact_id, project_id, fund_id, branch_id, memo)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        `INSERT INTO journal_lines (id, tenant_id, entry_id, line_no, account_id, debit, credit, contact_id, project_id, fund_id, branch_id, memo, cash_flow)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [
           randomUUID(),
           tenantId,
@@ -294,6 +296,7 @@ export class PostingEngine {
           l.fund_id ?? null,
           l.branch_id ?? null,
           l.memo ?? null,
+          l.cash_flow ?? null,
         ],
       );
     }

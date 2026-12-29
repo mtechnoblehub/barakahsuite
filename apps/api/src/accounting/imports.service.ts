@@ -868,6 +868,7 @@ export class ImportsService {
     const out = empty();
     out.ignoredColumns = t.ignored;
     const ready: Array<{ ref: string; input: Record<string, unknown> }> = [];
+    const seen = new Map<string, string>();
     for (const d of docs) {
       const head = d.rows[0]!;
       const problems = [...new Set(d.rows.flatMap((r) => r.problems))];
@@ -884,6 +885,21 @@ export class ImportsService {
       if (dr !== cr)
         problems.push(`Debits (${naira(dr)}) and credits (${naira(cr)}) do not balance`);
       if (d.rows.length > 100) problems.push('A journal can have up to 100 lines');
+      const wording = JSON.stringify([head.date, d.rows.map((r) => r.line_)]);
+      const twin = seen.get(wording);
+      const same =
+        twin ??
+        (problems.length
+          ? null
+          : await this.db.forTenant(a.tenantId, (tx) =>
+              this.journalsSvc.duplicateOf(
+                tx,
+                String(head.date),
+                d.rows.map((r) => r.line_),
+              ),
+            ));
+      if (same) problems.push(`The same date and lines are already in ${same}`);
+      seen.set(wording, d.ref);
       const status = problems.length ? 'invalid' : 'ok';
       for (const r of d.rows)
         out.rows.push({

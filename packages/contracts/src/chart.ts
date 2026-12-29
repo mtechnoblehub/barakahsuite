@@ -16,6 +16,8 @@ export const accountSchema = z
     isGroup: z.boolean().optional(),
     /** what it is on the statements; see ACCOUNT_CLASSES */
     accountClass: z.enum(ACCOUNT_CLASS_KEYS).optional(),
+    /** when it falls due; null follows the account's class */
+    term: z.enum(['current', 'non_current']).nullable().optional(),
     description: z.string().trim().max(500).optional(),
   })
   .strict();
@@ -26,6 +28,8 @@ export const updateAccountSchema = z
     name: z.string().trim().min(2).max(120).optional(),
     parentId: z.string().uuid().nullable().optional(),
     accountClass: z.enum(ACCOUNT_CLASS_KEYS).optional(),
+    /** when it falls due; null follows the account's class */
+    term: z.enum(['current', 'non_current']).nullable().optional(),
     description: z.string().trim().max(500).optional(),
   })
   .strict()

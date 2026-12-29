@@ -252,14 +252,30 @@ export const supplierPaymentLines = (
   contactId: string,
   branchId?: string,
   bankCode?: string,
-  /** `held`: the part paid ahead of any bill. `wht`: the part kept back for the tax authority. */
-  opts: { held?: bigint; wht?: bigint } = {},
+  /**
+   * `held`: the part paid ahead of any bill. `wht`: the part kept back for the tax authority.
+   * `investing`: the part that pays for equipment or other long-term assets.
+   */
+  opts: { held?: bigint; wht?: bigint; investing?: bigint } = {},
 ): PostingLine[] => {
   const held = opts.held ?? 0n;
   const wht = opts.wht ?? 0n;
+  const investing = opts.investing ?? 0n;
+  const owed = amount - held;
   return [
-    ...(amount > held
-      ? [{ accountKey: 'AP_CONTROL', debit: amount - held, contactId, branchId }]
+    ...(owed > investing
+      ? [{ accountKey: 'AP_CONTROL', debit: owed - investing, contactId, branchId }]
+      : []),
+    ...(investing > 0n
+      ? [
+          {
+            accountKey: 'AP_CONTROL',
+            debit: investing,
+            contactId,
+            branchId,
+            cashFlow: 'investing' as const,
+          },
+        ]
       : []),
     ...(held > 0n ? [{ accountKey: 'SUPPLIER_ADVANCES', debit: held, contactId, branchId }] : []),
     { ...holding(method, bankCode), credit: amount - wht, branchId },

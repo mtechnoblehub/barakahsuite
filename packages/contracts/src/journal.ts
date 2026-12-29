@@ -22,5 +22,7 @@ export const journalSchema = z
       )
       .min(2)
       .max(100),
+    /** save it although a journal with the same date and lines already exists */
+    allowDuplicate: z.boolean().optional(),
   })
   .strict();

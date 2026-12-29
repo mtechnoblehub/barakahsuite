@@ -6,7 +6,7 @@ import { JOURNAL_TYPES, type JournalType, type journalSchema } from '@barakah/co
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
-import { DbService } from '../db/db.service.js';
+import { DbService, type Tx } from '../db/db.service.js';
 import { currentContext } from '../common/request-context.js';
 import { type WorkflowActor, WorkflowService } from '../workflow/workflow.service.js';
 import { fail, lagosDate, likePattern, nextNumber } from './shared.js';
@@ -133,7 +133,7 @@ export class JournalsService {
 
   // ------------------------------------------------- manual journals (documents)
 
-  private async docView(tx: import('../db/db.service.js').Tx, id: string) {
+  private async docView(tx: Tx, id: string) {
     const j = (
       await tx.query(
         `SELECT m.*, m.entry_date::text AS d, w.state, w.version AS wf_version, w.required_approvals, u.name AS by,
@@ -226,7 +226,7 @@ export class JournalsService {
     });
   }
 
-  private async cleanLines(tx: import('../db/db.service.js').Tx, i: z.infer<typeof journalSchema>) {
+  async cleanLines(tx: Tx, i: z.infer<typeof journalSchema>) {
     let debits = 0n;
     let credits = 0n;
     const ids = [...new Set(i.lines.map((l) => l.accountId))];
@@ -281,44 +281,65 @@ export class JournalsService {
       throw fail('FUTURE_DATE', 422, 'A journal cannot be dated in the future');
   }
 
+  /** The number of a journal already written for the same day with the very same lines, if there is one. */
+  async duplicateOf(tx: Tx, date: string, lines: unknown): Promise<string | null> {
+    const r = await tx.query(
+      `SELECT m.number FROM manual_journals m JOIN workflow_instances w ON w.id = m.workflow_id
+        WHERE m.entry_date=$1::date AND m.lines = $2::jsonb AND w.state NOT IN ('rejected','cancelled')
+          AND NOT EXISTS (SELECT 1 FROM journal_entries r WHERE r.reversal_of_id = m.entry_id)
+        ORDER BY m.created_at LIMIT 1`,
+      [date, JSON.stringify(lines)],
+    );
+    return (r.rows[0]?.number as string | undefined) ?? null;
+  }
+
   async create(a: Actor, i: z.infer<typeof journalSchema>) {
+    return this.db.forTenant(a.tenantId, (tx) => this.createIn(tx, a, i));
+  }
+
+  async createIn(tx: Tx, a: Actor, i: z.infer<typeof journalSchema>) {
     this.checkDate(i.date);
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      await this.freeQuota?.assertWithinDocumentLimit(tx, a.tenantId);
-      const { lines, total } = await this.cleanLines(tx, i);
-      const id = randomUUID();
-      const number = await nextNumber(tx, a.tenantId, 'journal', 'JE-');
-      const w = await this.wf.create(tx, a, {
-        docType: 'journal',
-        docId: id,
-        title: `${number}: ${i.memo}`,
-        amount: total,
-      });
-      await tx.query(
-        `INSERT INTO manual_journals (id, tenant_id, number, entry_date, memo, lines, workflow_id, created_by, journal_type) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)`,
-        [
-          id,
-          a.tenantId,
-          number,
-          i.date,
-          i.memo,
-          JSON.stringify(lines),
-          w.id,
-          a.userId,
-          i.type ?? 'J01',
-        ],
+    await this.freeQuota?.assertWithinDocumentLimit(tx, a.tenantId);
+    const { lines, total } = await this.cleanLines(tx, i);
+    const same = i.allowDuplicate ? null : await this.duplicateOf(tx, i.date, lines);
+    if (same)
+      throw fail(
+        'DUPLICATE_JOURNAL',
+        409,
+        `${same} already has the same date and lines. Save it again only if you mean to record it twice`,
       );
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: 'journal_drafted',
-        category: 'financial',
-        entityType: 'manual_journal',
-        entityId: id,
-        summary: `Manual journal ${number} drafted: ${i.memo}`,
-        changes: { total: { from: null, to: total.toString() } },
-      });
-      return this.docView(tx, id);
+    const id = randomUUID();
+    const number = await nextNumber(tx, a.tenantId, 'journal', 'JE-');
+    const w = await this.wf.create(tx, a, {
+      docType: 'journal',
+      docId: id,
+      title: `${number}: ${i.memo}`,
+      amount: total,
     });
+    await tx.query(
+      `INSERT INTO manual_journals (id, tenant_id, number, entry_date, memo, lines, workflow_id, created_by, journal_type) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)`,
+      [
+        id,
+        a.tenantId,
+        number,
+        i.date,
+        i.memo,
+        JSON.stringify(lines),
+        w.id,
+        a.userId,
+        i.type ?? 'J01',
+      ],
+    );
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'journal_drafted',
+      category: 'financial',
+      entityType: 'manual_journal',
+      entityId: id,
+      summary: `Manual journal ${number} drafted: ${i.memo}`,
+      changes: { total: { from: null, to: total.toString() } },
+    });
+    return this.docView(tx, id);
   }
 
   async update(a: Actor, id: string, input: z.infer<typeof journalSchema>) {
@@ -433,82 +454,83 @@ export class JournalsService {
   }
 
   async post(a: Actor, id: string) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      const j = (
-        await tx.query(
-          `SELECT m.*, m.entry_date::text AS d FROM manual_journals m WHERE m.id=$1 FOR UPDATE`,
-          [id],
-        )
-      ).rows[0];
-      if (!j) throw fail('JOURNAL_NOT_FOUND', 404, 'Journal not found');
-      if (j.entry_id) throw fail('ALREADY_POSTED', 409, 'This journal is already in the books');
-      this.checkDate(j.d);
-      await this.wf.transitionSystem(tx, a.tenantId, j.workflow_id, 'post'); // refuses unless approved
-      let entryId: string;
-      if (j.reverses_entry_id) {
-        entryId = (
-          await this.posting.reverse(tx, a.tenantId, j.reverses_entry_id, {
-            entryDate: j.d,
-            memo: j.memo,
-            postedBy: a.userId,
-          })
-        ).id;
-      } else {
-        const lines = j.lines as Array<{
-          accountId: string;
-          debit?: string;
-          credit?: string;
-          memo?: string;
-        }>;
-        const codes = new Map(
-          (
-            await tx.query(
-              `SELECT id, code FROM accounts WHERE id = ANY($1::uuid[]) AND is_active`,
-              [[...new Set(lines.map((l) => l.accountId))]],
-            )
-          ).rows.map((x) => [x.id as string, x.code as string]),
-        );
-        entryId = (
-          await this.posting.post(tx, a.tenantId, {
-            entryDate: j.d,
-            sourceType: 'manual_journal',
-            sourceId: id,
-            journalType: j.journal_type as JournalType,
-            currency: 'NGN',
-            memo: `${j.number}: ${j.memo}`,
-            postedBy: a.userId,
-            lines: lines.map((l, n) => {
-              const code = codes.get(l.accountId);
-              if (!code)
-                throw fail(
-                  'ACCOUNT_NOT_FOUND',
-                  422,
-                  `Line ${n + 1}: that account is no longer active`,
-                );
-              return {
-                accountCode: code,
-                ...(l.debit ? { debit: BigInt(l.debit) } : {}),
-                ...(l.credit ? { credit: BigInt(l.credit) } : {}),
-                memo: l.memo,
-              };
-            }),
-          })
-        ).id;
-      }
-      await tx.query(`UPDATE manual_journals SET entry_id=$2, posted_at=$3 WHERE id=$1`, [
-        id,
-        entryId,
-        this.clock.now().toISOString(),
-      ]);
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: 'journal_posted',
-        category: 'financial',
-        entityType: 'manual_journal',
-        entityId: id,
-        summary: `Manual journal ${j.number} posted: ${j.memo}`,
-      });
-      return this.docView(tx, id);
+    return this.db.forTenant(a.tenantId, (tx) => this.postIn(tx, a, id));
+  }
+
+  async postIn(tx: Tx, a: Actor, id: string) {
+    const j = (
+      await tx.query(
+        `SELECT m.*, m.entry_date::text AS d FROM manual_journals m WHERE m.id=$1 FOR UPDATE`,
+        [id],
+      )
+    ).rows[0];
+    if (!j) throw fail('JOURNAL_NOT_FOUND', 404, 'Journal not found');
+    if (j.entry_id) throw fail('ALREADY_POSTED', 409, 'This journal is already in the books');
+    this.checkDate(j.d);
+    await this.wf.transitionSystem(tx, a.tenantId, j.workflow_id, 'post'); // refuses unless approved
+    let entryId: string;
+    if (j.reverses_entry_id) {
+      entryId = (
+        await this.posting.reverse(tx, a.tenantId, j.reverses_entry_id, {
+          entryDate: j.d,
+          memo: j.memo,
+          postedBy: a.userId,
+        })
+      ).id;
+    } else {
+      const lines = j.lines as Array<{
+        accountId: string;
+        debit?: string;
+        credit?: string;
+        memo?: string;
+      }>;
+      const codes = new Map(
+        (
+          await tx.query(`SELECT id, code FROM accounts WHERE id = ANY($1::uuid[]) AND is_active`, [
+            [...new Set(lines.map((l) => l.accountId))],
+          ])
+        ).rows.map((x) => [x.id as string, x.code as string]),
+      );
+      entryId = (
+        await this.posting.post(tx, a.tenantId, {
+          entryDate: j.d,
+          sourceType: 'manual_journal',
+          sourceId: id,
+          journalType: j.journal_type as JournalType,
+          currency: 'NGN',
+          memo: `${j.number}: ${j.memo}`,
+          postedBy: a.userId,
+          lines: lines.map((l, n) => {
+            const code = codes.get(l.accountId);
+            if (!code)
+              throw fail(
+                'ACCOUNT_NOT_FOUND',
+                422,
+                `Line ${n + 1}: that account is no longer active`,
+              );
+            return {
+              accountCode: code,
+              ...(l.debit ? { debit: BigInt(l.debit) } : {}),
+              ...(l.credit ? { credit: BigInt(l.credit) } : {}),
+              memo: l.memo,
+            };
+          }),
+        })
+      ).id;
+    }
+    await tx.query(`UPDATE manual_journals SET entry_id=$2, posted_at=$3 WHERE id=$1`, [
+      id,
+      entryId,
+      this.clock.now().toISOString(),
+    ]);
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'journal_posted',
+      category: 'financial',
+      entityType: 'manual_journal',
+      entityId: id,
+      summary: `Manual journal ${j.number} posted: ${j.memo}`,
     });
+    return this.docView(tx, id);
   }
 }
