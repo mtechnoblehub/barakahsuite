@@ -30,6 +30,7 @@ import {
   lockContact,
   nextNumber,
   resolveBranch,
+  resolveDepartment,
   likePattern,
 } from './shared.js';
 import {
@@ -212,7 +213,16 @@ export class PurchasesService implements OnModuleInit {
   }
 
   async createBill(a: Actor, i: z.infer<typeof billSchema>, opts: { skipApproval?: boolean } = {}) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
+    return this.db.forTenant(a.tenantId, (tx) => this.createBillIn(tx, a, i, opts));
+  }
+
+  async createBillIn(
+    tx: Tx,
+    a: Actor,
+    i: z.infer<typeof billSchema>,
+    opts: { skipApproval?: boolean } = {},
+  ) {
+    {
       await this.freeQuota?.assertWithinBillLimit(tx, a.tenantId);
       const c = await lockContact(tx, i.contactId, 'supplier');
       if (!c.is_active) throw fail('CONTACT_INACTIVE', 422, 'This supplier is inactive');
@@ -224,7 +234,7 @@ export class PurchasesService implements OnModuleInit {
       const branchId = await resolveBranch(tx, i.branchId);
       const id = randomUUID();
       await tx.query(
-        `INSERT INTO bills (id, tenant_id, contact_id, supplier_ref, branch_id, project_id, bill_date, due_date, gross_total, discount_total, net_total, vat_total, total, notes, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        `INSERT INTO bills (id, tenant_id, contact_id, supplier_ref, branch_id, project_id, bill_date, due_date, gross_total, discount_total, net_total, vat_total, total, notes, created_by, department_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
         [
           id,
           a.tenantId,
@@ -241,6 +251,7 @@ export class PurchasesService implements OnModuleInit {
           t.total.toString(),
           i.notes ?? null,
           a.userId,
+          await resolveDepartment(tx, i.departmentId, null),
         ],
       );
       await this.writeLines(tx, a.tenantId, id, lines);
@@ -264,7 +275,7 @@ export class PurchasesService implements OnModuleInit {
         changes: { total: { from: null, to: t.total.toString() } },
       });
       return this.billIn(tx, id);
-    });
+    }
   }
 
   async updateBill(a: Actor, id: string, i: z.infer<typeof billSchema>) {
@@ -288,7 +299,7 @@ export class PurchasesService implements OnModuleInit {
       await tx.query(`DELETE FROM bill_lines WHERE bill_id=$1`, [id]);
       await this.writeLines(tx, a.tenantId, id, lines);
       await tx.query(
-        `UPDATE bills SET contact_id=$2, supplier_ref=$3, branch_id=$4, bill_date=$5, due_date=$6, gross_total=$7, discount_total=$8, net_total=$9, vat_total=$10, total=$11, notes=$12, version=version+1, updated_at=$13 WHERE id=$1`,
+        `UPDATE bills SET contact_id=$2, supplier_ref=$3, branch_id=$4, bill_date=$5, due_date=$6, gross_total=$7, discount_total=$8, net_total=$9, vat_total=$10, total=$11, notes=$12, version=version+1, updated_at=$13, department_id=$14 WHERE id=$1`,
         [
           id,
           c.id,
@@ -303,6 +314,7 @@ export class PurchasesService implements OnModuleInit {
           t.total.toString(),
           i.notes ?? null,
           this.clock.now().toISOString(),
+          await resolveDepartment(tx, i.departmentId, cur.department_id),
         ],
       );
       if (cur.workflow_id)
@@ -466,6 +478,19 @@ export class PurchasesService implements OnModuleInit {
           409,
           'A payment or credit has been applied to this bill. Issue a supplier credit note instead',
         );
+      if (
+        (
+          await tx.query(
+            `SELECT 1 FROM landed_costs WHERE status='posted' AND (cost_bill_id=$1 OR $1 = ANY(goods_bill_ids))`,
+            [id],
+          )
+        ).rowCount
+      )
+        throw fail(
+          'HAS_LANDED_COSTS',
+          409,
+          'A landed cost uses this bill. Reverse the landed cost first',
+        );
       await this.posting.reverse(tx, a.tenantId, b.entry_id, {
         entryDate: this.today(),
         memo: `Cancellation of ${b.number}: ${reason}`,
@@ -495,6 +520,7 @@ export class PurchasesService implements OnModuleInit {
     const b = (
       await tx.query(
         `SELECT b.*, b.bill_date::text AS bill_d, b.due_date::text AS due_d, c.name AS contact_name,
+                (SELECT d.name FROM departments d WHERE d.id = b.department_id) AS department_name,
                 w.state AS wf_state, w.approvals AS wf_approvals, w.required_approvals AS wf_required
            FROM bills b JOIN contacts c ON c.id=b.contact_id AND c.tenant_id=b.tenant_id
            LEFT JOIN workflow_instances w ON w.id = b.workflow_id AND w.tenant_id = b.tenant_id WHERE b.id=$1`,
@@ -551,6 +577,10 @@ export class PurchasesService implements OnModuleInit {
       approvalsGiven: b.wf_approvals ? (b.wf_approvals as unknown[]).length : 0,
       approvalsRequired: (b.wf_required as number | null) ?? 0,
       branchId: b.branch_id,
+      projectId: (b.project_id as string | null) ?? null,
+      department: b.department_id
+        ? { id: b.department_id as string, name: b.department_name as string }
+        : null,
       billDate: b.bill_d,
       dueDate: b.due_d,
       currency: b.currency,
@@ -1092,7 +1122,7 @@ export class PurchasesService implements OnModuleInit {
         total: l.total.toString(),
       }));
       await tx.query(
-        `INSERT INTO supplier_credit_notes (id, tenant_id, supplier_ref, bill_id, contact_id, issue_date, reason, lines, net_total, vat_total, total, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        `INSERT INTO supplier_credit_notes (id, tenant_id, supplier_ref, bill_id, contact_id, issue_date, reason, lines, net_total, vat_total, total, created_by, kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [
           id,
           a.tenantId,
@@ -1106,6 +1136,7 @@ export class PurchasesService implements OnModuleInit {
           t.vat.toString(),
           t.total.toString(),
           a.userId,
+          i.kind ?? 'credit_note',
         ],
       );
       await this.audit.record(tx, {
@@ -1144,11 +1175,28 @@ export class PurchasesService implements OnModuleInit {
       if (b.status !== 'posted') throw fail('BILL_NOT_POSTED', 409, 'The bill is no longer open');
       const total = BigInt(cn.total);
       await this.assertCreditable(tx, b, total);
-      const parts = (cn.lines as Array<{ code: string; net: string }>).map((l) => ({
-        code: l.code,
-        net: BigInt(l.net),
-      }));
-      const number = await nextNumber(tx, a.tenantId, 'supplier_credit_note', 'SCN-');
+      const debitNote = cn.kind === 'debit_note';
+      const number = debitNote
+        ? await nextNumber(tx, a.tenantId, 'supplier_debit_note', 'SDN-')
+        : await nextNumber(tx, a.tenantId, 'supplier_credit_note', 'SCN-');
+      const lines = cn.lines as Array<{
+        code: string;
+        net: string;
+        itemId?: string;
+        returned?: boolean;
+        quantityMilli: string;
+      }>;
+      // stock lines take off what the store takes off, so the two always agree; the rest is a price difference
+      const off = await this.stock.forSupplierCredit(tx, a, {
+        id,
+        number,
+        date: cn.d,
+        billId: b.id,
+        lines,
+      });
+      const parts = lines.map((l, k) => ({ code: l.code, net: off[k] ?? BigInt(l.net) }));
+      const variance = BigInt(cn.net_total) - parts.reduce((t, p) => t + p.net, 0n);
+      if (variance !== 0n) await ensureMapped(tx, a.tenantId, ['PURCHASE_VARIANCE']);
       const outstanding = BigInt(b.total) - (await this.settledOf(tx, b.id));
       const apply = total < outstanding ? total : outstanding;
       const held = total - apply;
@@ -1159,7 +1207,9 @@ export class PurchasesService implements OnModuleInit {
         sourceId: id,
         branchId: b.branch_id ?? undefined,
         currency: 'NGN',
-        memo: `Supplier credit ${number} from ${c.name}`,
+        memo: debitNote
+          ? `Debit note ${number} to ${c.name}`
+          : `Supplier credit ${number} from ${c.name}`,
         postedBy: a.userId,
         lines: supplierCreditPostingLines(
           parts,
@@ -1168,16 +1218,9 @@ export class PurchasesService implements OnModuleInit {
           c.id,
           b.branch_id ?? undefined,
           held,
+          variance,
         ),
       });
-      await this.stock.forPurchaseReturn(
-        tx,
-        a.tenantId,
-        a.userId,
-        id,
-        cn.lines as Array<{ itemId?: string; returned?: boolean; quantityMilli: string }>,
-        cn.d,
-      );
       await tx.query(
         `UPDATE supplier_credit_notes SET status='issued', number=$2, entry_id=$3, issued_by=$4, issued_at=$5 WHERE id=$1`,
         [id, number, entry.id, a.userId, this.clock.now().toISOString()],
@@ -1233,6 +1276,7 @@ export class PurchasesService implements OnModuleInit {
     return {
       id: c.id,
       number: c.number,
+      kind: c.kind as 'credit_note' | 'debit_note',
       supplierRef: c.supplier_ref,
       status: c.status,
       bill: { id: c.bill_id, number: c.bill_number },

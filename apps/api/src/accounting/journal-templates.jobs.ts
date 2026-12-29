@@ -4,9 +4,10 @@ import { type Env, ENV } from '../config/env.js';
 import { Logger } from '../logger/logger.js';
 import { WorkerDbService } from '../notifications/worker-db.service.js';
 import { JournalTemplatesService } from './journal-templates.service.js';
+import { RecurringDocumentsService } from './recurring-documents.service.js';
 import { lagosDate } from './shared.js';
 
-/** Makes the recurring journals that have come due, for every business. */
+/** Makes the recurring journals, invoices and bills that have come due, for every business. */
 @Injectable()
 export class JournalTemplateJobs implements OnApplicationBootstrap, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
@@ -16,6 +17,7 @@ export class JournalTemplateJobs implements OnApplicationBootstrap, OnModuleDest
     @Inject(ENV) private readonly env: Env,
     @Inject(WorkerDbService) private readonly worker: WorkerDbService,
     @Inject(JournalTemplatesService) private readonly templates: JournalTemplatesService,
+    @Inject(RecurringDocumentsService) private readonly documents: RecurringDocumentsService,
     @Inject(Clock) private readonly clock: Clock,
     @Inject(Logger) private readonly log: Logger,
   ) {}
@@ -53,6 +55,25 @@ export class JournalTemplateJobs implements OnApplicationBootstrap, OnModuleDest
             this.log.warn({ tenantId: tenant_id, ...p }, 'recurring journal could not be made');
         } catch (err) {
           this.log.error({ err, tenantId: tenant_id }, 'recurring journals failed for a business');
+        }
+      }
+      const documents = (
+        await this.worker.run((tx) =>
+          tx.query<{ tenant_id: string }>(
+            `SELECT DISTINCT tenant_id FROM recurring_documents WHERE is_active AND next_date <= $1::date`,
+            [lagosDate(this.clock.now())],
+          ),
+        )
+      ).rows;
+      for (const { tenant_id } of documents) {
+        try {
+          const r = await this.documents.runDue(tenant_id, undefined, true);
+          out.created += r.created;
+          out.posted += r.issued;
+          for (const p of r.problems)
+            this.log.warn({ tenantId: tenant_id, ...p }, 'recurring document could not be made');
+        } catch (err) {
+          this.log.error({ err, tenantId: tenant_id }, 'recurring documents failed for a business');
         }
       }
       return out;

@@ -2,18 +2,42 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Optional } from '@nestjs/common';
 import { FreeTierQuotaService } from '../billing/free-tier-quota.service.js';
 import type { z } from 'zod';
-import { JOURNAL_TYPES, type JournalType, type journalSchema } from '@barakah/contracts';
+import {
+  JOURNAL_TYPES,
+  type JournalType,
+  type journalLineSchema,
+  type journalSchema,
+  toKobo,
+} from '@barakah/contracts';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { currentContext } from '../common/request-context.js';
 import { type WorkflowActor, WorkflowService } from '../workflow/workflow.service.js';
+import {
+  approversOf,
+  DIMENSION_COLUMNS,
+  DIMENSION_JOINS,
+  dimensionView,
+  sourceNumber,
+} from './entry-details.js';
 import { fail, lagosDate, likePattern, nextNumber } from './shared.js';
 import type { Actor } from './sales.service.js';
 
 // entries posted before journal types were kept read the type their source normally has
 const ENTRY_TYPE = `COALESCE(e.journal_type, default_journal_type(e.source_type, e.reversal_of_id IS NOT NULL))`;
+/** What a line may belong to: the field on it, where it is kept and what to call it. */
+const DIMENSIONS = [
+  ['contactId', 'contacts', 'customer or supplier', 'is_active'],
+  ['projectId', 'projects', 'project', 'true'],
+  ['fundId', 'islamic_funds', 'fund', 'true'],
+  ['branchId', 'branches', 'branch', 'true'],
+  ['departmentId', 'departments', 'department', 'is_active'],
+] as const;
+type LineInput = z.infer<typeof journalLineSchema>;
+/** A line as it is kept: naira amounts, and the foreign amount they came from. */
+type KeptLine = LineInput & { fx?: string };
 const typeView = (t: unknown) => ({
   type: t as JournalType,
   typeName: JOURNAL_TYPES[t as JournalType],
@@ -49,6 +73,11 @@ export class JournalsService {
       from?: string;
       to?: string;
       type?: JournalType;
+      userId?: string;
+      status?: 'posted' | 'reversed' | 'reversal';
+      min?: string;
+      max?: string;
+      fundId?: string;
       limit?: number;
       offset?: number;
     },
@@ -56,12 +85,18 @@ export class JournalsService {
     const limit = Math.min(q.limit ?? 20, 100);
     return this.db.forTenant(tenantId, async (tx) => {
       const r = await tx.query(
-        `SELECT COUNT(*) OVER()::int AS _total, e.id, e.entry_no, e.entry_date::text AS d, e.source_type, e.memo, e.reversal_of_id, ${ENTRY_TYPE} AS journal_type,
-                (SELECT COALESCE(SUM(debit),0) FROM journal_lines WHERE entry_id = e.id) AS total
-           FROM journal_entries e
+        `SELECT COUNT(*) OVER()::int AS _total, e.id, e.entry_no, e.entry_date::text AS d, e.source_type, e.memo, e.reversal_of_id, ${ENTRY_TYPE} AS journal_type, u.name AS by, s.total,
+                EXISTS (SELECT 1 FROM journal_entries r WHERE r.reversal_of_id = e.id) AS reversed
+           FROM journal_entries e LEFT JOIN users u ON u.id = e.posted_by
+           CROSS JOIN LATERAL (SELECT COALESCE(SUM(debit),0) AS total FROM journal_lines WHERE entry_id = e.id) s
           WHERE ($1::text IS NULL OR e.memo ILIKE $1 OR e.source_type ILIKE $1 OR e.entry_no::text = $4)
             AND ($2::date IS NULL OR e.entry_date >= $2::date) AND ($3::date IS NULL OR e.entry_date <= $3::date)
             AND ($7::text IS NULL OR ${ENTRY_TYPE} = $7)
+            AND ($8::uuid IS NULL OR e.posted_by = $8)
+            AND ($9::text IS NULL OR $9 = CASE WHEN e.reversal_of_id IS NOT NULL THEN 'reversal'
+                  WHEN EXISTS (SELECT 1 FROM journal_entries r WHERE r.reversal_of_id = e.id) THEN 'reversed' ELSE 'posted' END)
+            AND ($10::bigint IS NULL OR s.total >= $10) AND ($11::bigint IS NULL OR s.total <= $11)
+            AND ($12::uuid IS NULL OR EXISTS (SELECT 1 FROM journal_lines f WHERE f.entry_id = e.id AND f.fund_id = $12))
           ORDER BY e.entry_date DESC, e.entry_no DESC LIMIT $5 OFFSET $6`,
         [
           likePattern(q.search),
@@ -71,6 +106,11 @@ export class JournalsService {
           limit + 1,
           q.offset ?? 0,
           q.type ?? null,
+          q.userId ?? null,
+          q.status ?? null,
+          q.min ?? null,
+          q.max ?? null,
+          q.fundId ?? null,
         ],
       );
       return {
@@ -83,6 +123,8 @@ export class JournalsService {
           ...typeView(x.journal_type),
           memo: (x.memo as string | null) ?? null,
           reversal: x.reversal_of_id !== null,
+          reversed: x.reversed as boolean,
+          by: (x.by as string | null) ?? null,
           total: String(x.total),
         })),
         more: r.rows.length > limit,
@@ -90,21 +132,52 @@ export class JournalsService {
     });
   }
 
+  /** What a journal line can belong to, and who has posted, for the pick lists. */
+  async options(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const scope = currentContext()?.branchScope ?? 'all';
+      const read = async (sql: string) =>
+        (await tx.query(sql)).rows.map((x) => ({ id: x.id as string, name: x.name as string }));
+      return {
+        contacts: await read(
+          `SELECT id, name FROM contacts WHERE is_active ORDER BY name, id LIMIT 2000`,
+        ),
+        projects: await read(`SELECT id, name FROM projects ORDER BY name LIMIT 500`),
+        funds: await read(`SELECT id, name FROM islamic_funds ORDER BY name LIMIT 500`),
+        branches: (
+          await read(`SELECT id, name FROM branches ORDER BY is_default DESC, name`)
+        ).filter((b) => scope === 'all' || scope.includes(b.id)),
+        departments: await read(`SELECT id, name FROM departments WHERE is_active ORDER BY name`),
+        people: await read(
+          `SELECT u.id, u.name FROM users u WHERE u.id IN (SELECT posted_by FROM journal_entries) ORDER BY u.name`,
+        ),
+      };
+    });
+  }
+
+  async departments(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => ({
+      departments: (
+        await tx.query(`SELECT id, name FROM departments WHERE is_active ORDER BY name`)
+      ).rows as Array<{ id: string; name: string }>,
+    }));
+  }
+
   async get(tenantId: string, id: string) {
     return this.db.forTenant(tenantId, async (tx) => {
       const e = (
         await tx.query(
-          `SELECT e.id, e.entry_no, e.entry_date::text AS d, e.source_type, e.memo, e.reversal_of_id, ${ENTRY_TYPE} AS journal_type, u.name AS by,
+          `SELECT e.id, e.entry_no, e.entry_date::text AS d, e.source_type, e.source_id, e.posted_at, e.memo, e.reversal_of_id, ${ENTRY_TYPE} AS journal_type, u.name AS by, p.name AS period, p.status AS period_status,
                 (SELECT r.id FROM journal_entries r WHERE r.reversal_of_id = e.id) AS reversed_by,
-                (SELECT m.id FROM manual_journals m WHERE m.entry_id = e.id) AS journal_id FROM journal_entries e LEFT JOIN users u ON u.id = e.posted_by WHERE e.id=$1`,
+                (SELECT m.id FROM manual_journals m WHERE m.entry_id = e.id) AS journal_id FROM journal_entries e LEFT JOIN users u ON u.id = e.posted_by LEFT JOIN fiscal_periods p ON p.id = e.period_id WHERE e.id=$1`,
           [id],
         )
       ).rows[0];
       if (!e) throw fail('ENTRY_NOT_FOUND', 404, 'Entry not found');
       const l = await tx.query(
-        `SELECT l.line_no, a.code, a.name, l.debit, l.credit, l.memo, c.name AS contact
-           FROM journal_lines l JOIN accounts a ON a.id = l.account_id LEFT JOIN contacts c ON c.id = l.contact_id AND c.tenant_id = l.tenant_id
-          WHERE l.entry_id=$1 ORDER BY l.line_no`,
+        `SELECT a.code, a.name, jl.debit, jl.credit, jl.memo, jl.currency, jl.fx_amount, trim_scale(jl.fx_rate)::text AS fx_rate, ${DIMENSION_COLUMNS}
+           FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts a ON a.id = jl.account_id ${DIMENSION_JOINS}
+          WHERE jl.entry_id=$1 ORDER BY jl.line_no`,
         [id],
       );
       return {
@@ -114,7 +187,14 @@ export class JournalsService {
         source: e.source_type as string,
         ...typeView(e.journal_type),
         memo: (e.memo as string | null) ?? null,
+        sourceId: e.source_id as string,
+        sourceNumber: await sourceNumber(tx, e.source_type, e.source_id),
+        status: e.reversal_of_id ? 'reversal' : e.reversed_by ? 'reversed' : 'posted',
+        period: { name: e.period as string, status: e.period_status as string },
+        postedAt: e.posted_at as string,
         postedBy: (e.by as string | null) ?? null,
+        // a reversal has an approval of its own, on the journal that made it
+        approvedBy: await approversOf(tx, e.journal_id ?? e.source_id),
         journalId: (e.journal_id as string | null) ?? null,
         reversedBy: (e.reversed_by as string | null) ?? null,
 
@@ -128,7 +208,10 @@ export class JournalsService {
           debit: String(x.debit),
           credit: String(x.credit),
           memo: (x.memo as string | null) ?? null,
-          contact: (x.contact as string | null) ?? null,
+          currency: (x.currency as string | null) ?? null,
+          foreign: x.fx_amount === null ? null : String(x.fx_amount),
+          rate: (x.fx_rate as string | null) ?? null,
+          ...dimensionView(x),
         })),
       };
     });
@@ -139,7 +222,7 @@ export class JournalsService {
   private async docView(tx: Tx, id: string) {
     const j = (
       await tx.query(
-        `SELECT m.*, m.entry_date::text AS d, w.state, w.version AS wf_version, w.required_approvals, u.name AS by,
+        `SELECT m.*, m.entry_date::text AS d, trim_scale(m.fx_rate)::text AS rate, w.state, w.version AS wf_version, w.required_approvals, u.name AS by,
                 e.entry_no AS rev_no, e.memo AS rev_memo
            FROM manual_journals m JOIN workflow_instances w ON w.id = m.workflow_id JOIN users u ON u.id = m.created_by
            LEFT JOIN journal_entries e ON e.id = m.reverses_entry_id AND e.tenant_id = m.tenant_id
@@ -149,20 +232,24 @@ export class JournalsService {
     ).rows[0];
     if (!j) throw fail('JOURNAL_NOT_FOUND', 404, 'Journal not found');
     // a reversal shows the mirror of the entry it undoes
-    const raw: Array<{ accountId: string; debit?: string; credit?: string; memo?: string }> =
-      j.reverses_entry_id
-        ? (
-            await tx.query(
-              `SELECT account_id, debit, credit, memo FROM journal_lines WHERE entry_id=$1 ORDER BY line_no`,
-              [j.reverses_entry_id],
-            )
-          ).rows.map((l) => ({
-            accountId: l.account_id as string,
-            debit: String(l.credit),
-            credit: String(l.debit),
-            memo: (l.memo as string | null) ?? undefined,
-          }))
-        : (j.lines ?? []);
+    const raw: KeptLine[] = j.reverses_entry_id
+      ? (
+          await tx.query(
+            `SELECT account_id, debit, credit, memo, contact_id, project_id, fund_id, branch_id, department_id FROM journal_lines WHERE entry_id=$1 ORDER BY line_no`,
+            [j.reverses_entry_id],
+          )
+        ).rows.map((l) => ({
+          accountId: l.account_id as string,
+          debit: String(l.credit),
+          credit: String(l.debit),
+          memo: (l.memo as string | null) ?? undefined,
+          contactId: (l.contact_id as string | null) ?? undefined,
+          projectId: (l.project_id as string | null) ?? undefined,
+          fundId: (l.fund_id as string | null) ?? undefined,
+          branchId: (l.branch_id as string | null) ?? undefined,
+          departmentId: (l.department_id as string | null) ?? undefined,
+        }))
+      : (j.lines ?? []);
     const accts = new Map(
       (
         await tx.query(`SELECT id, code, name FROM accounts WHERE id = ANY($1::uuid[])`, [
@@ -170,6 +257,21 @@ export class JournalsService {
         ])
       ).rows.map((a) => [a.id as string, a]),
     );
+    const names = new Map<string, string>();
+    for (const [field, table] of DIMENSIONS) {
+      const ids = [...new Set(raw.map((l) => l[field]).filter((x): x is string => !!x))];
+      if (ids.length)
+        for (const x of (
+          await tx.query(`SELECT id, name FROM ${table} WHERE id = ANY($1::uuid[])`, [ids])
+        ).rows)
+          names.set(x.id, x.name);
+    }
+    const files = (
+      await tx.query(
+        `SELECT count(*)::int AS n FROM attachments WHERE entity_type='manual_journal' AND entity_id=$1`,
+        [id],
+      )
+    ).rows[0].n as number;
     const lines = raw.map((l) => ({
       accountId: l.accountId,
       code: accts.get(l.accountId)?.code as string,
@@ -177,6 +279,16 @@ export class JournalsService {
       debit: l.debit && l.debit !== '0' ? l.debit : '0',
       credit: l.credit && l.credit !== '0' ? l.credit : '0',
       memo: l.memo ?? null,
+      /** in the journal's own currency, when that is not naira */
+      foreign: l.fx ?? null,
+      ...Object.fromEntries(DIMENSIONS.map(([field]) => [field, l[field] ?? null])),
+      ...dimensionView({
+        contact: names.get(l.contactId ?? ''),
+        project: names.get(l.projectId ?? ''),
+        department: names.get(l.departmentId ?? ''),
+        fund: names.get(l.fundId ?? ''),
+        branch: names.get(l.branchId ?? ''),
+      }),
     }));
     return {
       id: j.id as string,
@@ -185,6 +297,10 @@ export class JournalsService {
       memo: j.memo as string,
       ...typeView(j.reverses_entry_id ? 'J22' : j.journal_type),
       state: j.state as string,
+      currency: j.currency as string,
+      fxRate: (j.rate as string | null) ?? null,
+      evidence: files,
+      evidenceRequired: !j.reverses_entry_id && (await this.evidenceRequired(tx)),
       workflowId: j.workflow_id as string,
       createdBy: { id: j.created_by as string, name: j.by as string },
       entryId: (j.entry_id as string | null) ?? null,
@@ -198,6 +314,12 @@ export class JournalsService {
       lines,
       total: lines.reduce((t, l) => t + BigInt(l.debit), 0n).toString(),
     };
+  }
+
+  private async evidenceRequired(tx: Tx): Promise<boolean> {
+    return Boolean(
+      (await tx.query(`SELECT journal_evidence_required AS on FROM tenant_settings`)).rows[0]?.on,
+    );
   }
 
   getDoc(tenantId: string, id: string) {
@@ -233,18 +355,28 @@ export class JournalsService {
     let debits = 0n;
     let credits = 0n;
     const ids = [...new Set(i.lines.map((l) => l.accountId))];
+    const rate = i.fxRate;
+    const currency = i.currency ?? 'NGN';
     const live = new Map(
       (
         await tx.query(
-          `SELECT id, code, name, is_control FROM accounts WHERE id = ANY($1::uuid[]) AND is_active AND subtype IS DISTINCT FROM 'header'`,
+          `SELECT id, code, name, is_control, currency, fund_id, valid_from::text, valid_to::text FROM accounts WHERE id = ANY($1::uuid[]) AND is_active AND subtype IS DISTINCT FROM 'header'`,
           [ids],
         )
       ).rows.map((x) => [
         x.id as string,
-        { label: `${x.code} ${x.name}`, control: x.is_control as boolean },
+        {
+          label: `${x.code} ${x.name}`,
+          control: x.is_control as boolean,
+          currency: x.currency as string | null,
+          fundId: x.fund_id as string | null,
+          from: x.valid_from as string | null,
+          to: x.valid_to as string | null,
+        },
       ]),
     );
-    const lines = i.lines.map((l, n) => {
+    await this.checkDimensions(tx, i.lines);
+    const lines = i.lines.map((l, n): KeptLine => {
       const d = BigInt(l.debit ?? 0);
       const c = BigInt(l.credit ?? 0);
       if (d > 0n === c > 0n)
@@ -266,17 +398,85 @@ export class JournalsService {
           422,
           `Line ${n + 1}: ${live.get(l.accountId)!.label} is kept by its own records. Use a credit note, a payment or a stock adjustment, or make this an opening balance journal`,
         );
+      const acct = live.get(l.accountId)!;
+      if ((acct.from && i.date < acct.from) || (acct.to && i.date > acct.to))
+        throw fail(
+          'ACCOUNT_NOT_IN_USE',
+          422,
+          `Line ${n + 1}: ${acct.label} is not in use on ${i.date}`,
+        );
+      if (acct.currency && acct.currency !== currency)
+        throw fail(
+          'ACCOUNT_CURRENCY',
+          422,
+          `Line ${n + 1}: ${acct.label} only takes ${acct.currency}`,
+        );
+      if (acct.fundId && l.fundId && l.fundId !== acct.fundId)
+        throw fail('ACCOUNT_FUND', 422, `Line ${n + 1}: ${acct.label} is kept for another fund`);
       debits += d;
       credits += c;
+      const amount = rate ? toKobo(d + c, rate) : d + c;
+      if (amount === 0n)
+        throw fail('INVALID_AMOUNT', 422, `Line ${n + 1}: that is less than one kobo`);
       return {
         accountId: l.accountId,
-        ...(d > 0n ? { debit: d.toString() } : { credit: c.toString() }),
+        ...(d > 0n ? { debit: amount.toString() } : { credit: amount.toString() }),
+        ...(rate ? { fx: (d + c).toString() } : {}),
         ...(l.memo ? { memo: l.memo } : {}),
+        ...(l.contactId ? { contactId: l.contactId } : {}),
+        ...(l.projectId ? { projectId: l.projectId } : {}),
+        // money in an account kept for one fund is that fund's, said or not
+        ...((l.fundId ?? acct.fundId) ? { fundId: (l.fundId ?? acct.fundId)! } : {}),
+        ...(l.branchId ? { branchId: l.branchId } : {}),
+        ...(l.departmentId ? { departmentId: l.departmentId } : {}),
       };
     });
     if (debits !== credits)
       throw fail('UNBALANCED_ENTRY', 422, `Debits (${debits}) must equal credits (${credits})`);
-    return { lines, total: debits };
+    const side = (k: 'debit' | 'credit', of: KeptLine[] = lines) =>
+      of.reduce((t, l) => t + BigInt(l[k] ?? 0), 0n);
+    // equal in dollars can be a kobo or two apart in naira once each line is rounded
+    const gap = side('debit') - side('credit');
+    if (gap !== 0n) {
+      const k = gap > 0n ? 'credit' : 'debit';
+      const most = lines
+        .filter((l) => l[k])
+        .reduce((m, l) => (BigInt(l[k]!) > BigInt(m[k]!) ? l : m));
+      most[k] = (BigInt(most[k]!) + (gap > 0n ? gap : -gap)).toString();
+    }
+    // a fund's own books must balance too, or its statement would show money from nowhere
+    for (const fund of new Set(lines.map((l) => l.fundId).filter(Boolean))) {
+      const own = lines.filter((l) => l.fundId === fund);
+      if (side('debit', own) !== side('credit', own))
+        throw fail(
+          'FUND_UNBALANCED',
+          422,
+          'The lines of each fund must balance on their own. Choose the fund on both sides, or use a fund transfer',
+        );
+    }
+    return { lines, total: side('debit') };
+  }
+
+  /** Everything a line names must exist here, and a person limited to some branches stays in them. */
+  private async checkDimensions(tx: Tx, lines: LineInput[]) {
+    const scope = currentContext()?.branchScope;
+    for (const [field, table, label, live] of DIMENSIONS) {
+      const ids = [...new Set(lines.map((l) => l[field]).filter((x): x is string => !!x))];
+      if (!ids.length) continue;
+      const found = await tx.query(
+        `SELECT id FROM ${table} WHERE id = ANY($1::uuid[]) AND ${live}`,
+        [ids],
+      );
+      const ok = new Set(found.rows.map((x) => x.id as string));
+      lines.forEach((l, n) => {
+        const v = l[field];
+        if (!v) return;
+        if (!ok.has(v))
+          throw fail('DIMENSION_NOT_FOUND', 422, `Line ${n + 1}: choose an active ${label}`);
+        if (field === 'branchId' && scope && scope !== 'all' && !scope.includes(v))
+          throw fail('BRANCH_FORBIDDEN', 403, `Line ${n + 1}: you do not work in that branch`);
+      });
+    }
   }
 
   private checkDate(date: string) {
@@ -320,7 +520,7 @@ export class JournalsService {
       amount: total,
     });
     await tx.query(
-      `INSERT INTO manual_journals (id, tenant_id, number, entry_date, memo, lines, workflow_id, created_by, journal_type) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9)`,
+      `INSERT INTO manual_journals (id, tenant_id, number, entry_date, memo, lines, workflow_id, created_by, journal_type, currency, fx_rate) VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11)`,
       [
         id,
         a.tenantId,
@@ -331,6 +531,8 @@ export class JournalsService {
         w.id,
         a.userId,
         i.type ?? 'J01',
+        i.currency ?? 'NGN',
+        i.fxRate ?? null,
       ],
     );
     await this.audit.record(tx, {
@@ -367,8 +569,8 @@ export class JournalsService {
       const i = { ...input, type: input.type ?? (j.journal_type as typeof input.type) };
       const { lines, total } = await this.cleanLines(tx, i);
       await tx.query(
-        `UPDATE manual_journals SET entry_date=$2, memo=$3, lines=$4::jsonb, journal_type=$5 WHERE id=$1`,
-        [id, i.date, i.memo, JSON.stringify(lines), i.type],
+        `UPDATE manual_journals SET entry_date=$2, memo=$3, lines=$4::jsonb, journal_type=$5, currency=$6, fx_rate=$7 WHERE id=$1`,
+        [id, i.date, i.memo, JSON.stringify(lines), i.type, i.currency ?? 'NGN', i.fxRate ?? null],
       );
       await tx.query(`UPDATE workflow_instances SET title=$2, amount=$3 WHERE id=$1`, [
         j.workflow_id,
@@ -484,16 +686,25 @@ export class JournalsService {
     return this.db.forTenant(a.tenantId, (tx) => this.postIn(tx, a, id));
   }
 
-  async postIn(tx: Tx, a: Actor, id: string) {
+  /** `auto`: posted by a schedule, which has no one to attach a document to each journal it makes. */
+  async postIn(tx: Tx, a: Actor, id: string, auto = false) {
     const j = (
       await tx.query(
-        `SELECT m.*, m.entry_date::text AS d FROM manual_journals m WHERE m.id=$1 FOR UPDATE`,
+        `SELECT m.*, m.entry_date::text AS d, trim_scale(m.fx_rate)::text AS rate,
+                (SELECT count(*)::int FROM attachments t WHERE t.entity_type='manual_journal' AND t.entity_id = m.id) AS files
+           FROM manual_journals m WHERE m.id=$1 FOR UPDATE`,
         [id],
       )
     ).rows[0];
     if (!j) throw fail('JOURNAL_NOT_FOUND', 404, 'Journal not found');
     if (j.entry_id) throw fail('ALREADY_POSTED', 409, 'This journal is already in the books');
     this.checkDate(j.d);
+    if (!auto && !j.reverses_entry_id && j.files === 0 && (await this.evidenceRequired(tx)))
+      throw fail(
+        'EVIDENCE_REQUIRED',
+        409,
+        'Your company asks for evidence on every journal. Attach the document behind it, then post it',
+      );
     await this.wf.transitionSystem(tx, a.tenantId, j.workflow_id, 'post'); // refuses unless approved
     let entryId: string;
     if (j.reverses_entry_id) {
@@ -512,12 +723,7 @@ export class JournalsService {
           [line],
         );
     } else {
-      const lines = j.lines as Array<{
-        accountId: string;
-        debit?: string;
-        credit?: string;
-        memo?: string;
-      }>;
+      const lines = j.lines as KeptLine[];
       const codes = new Map(
         (
           await tx.query(`SELECT id, code FROM accounts WHERE id = ANY($1::uuid[]) AND is_active`, [
@@ -546,6 +752,14 @@ export class JournalsService {
               accountCode: code,
               ...(l.debit ? { debit: BigInt(l.debit) } : {}),
               ...(l.credit ? { credit: BigInt(l.credit) } : {}),
+              ...(l.fx
+                ? { fx: { currency: j.currency as string, amount: BigInt(l.fx), rate: j.rate } }
+                : {}),
+              contactId: l.contactId,
+              projectId: l.projectId,
+              fundId: l.fundId,
+              branchId: l.branchId,
+              departmentId: l.departmentId,
               memo: l.memo,
             };
           }),

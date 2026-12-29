@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { z } from 'zod';
 import type {
   bankAccountSchema,
+  assignLineSchema,
   bookLineSchema,
   importStatementSchema,
   reconciliationSchema,
@@ -26,6 +27,7 @@ import {
   type StatementRow,
 } from './banking.logic.js';
 import { InvoicePaymentsService } from './invoice-payments.service.js';
+import { membersWithPermission } from '../notifications/recipients.js';
 import { fail, lagosDate, nextBankCode, nextNumber } from './shared.js';
 import { type Actor, retryOnKeyRace } from './sales.service.js';
 
@@ -48,7 +50,7 @@ const ledgerView = (x: any) => ({
   entryNo: Number(x.entry_no),
   reversal: x.reversal,
 });
-const lineView = (x: any) => ({
+const lineView = (x: any, today: string) => ({
   id: x.id,
   date: x.txn_d,
   description: x.description,
@@ -62,6 +64,18 @@ const lineView = (x: any) => ({
         memo: x.matched_memo,
         at: x.matched_at,
         booked: !!x.booked_entry_id,
+      }
+    : null,
+  /** days it has waited for a match; null once matched */
+  waiting: x.matched_journal_line_id
+    ? null
+    : Math.max(0, Math.round((Date.parse(today) - Date.parse(x.txn_d)) / 86_400_000)),
+  assigned: x.assigned_to
+    ? {
+        userId: x.assigned_to as string,
+        name: x.assignee as string,
+        note: (x.assigned_note as string | null) ?? null,
+        at: x.assigned_at as string,
       }
     : null,
 });
@@ -609,7 +623,8 @@ export class BankingService {
     return this.db.forTenant(a.tenantId, async (tx) => {
       await this.load(tx, accountId);
       const r = await tx.query(
-        `SELECT s.*, s.txn_date::text AS txn_d, je.entry_no, COALESCE(jl.memo, je.memo) AS matched_memo
+        `SELECT s.*, s.txn_date::text AS txn_d, je.entry_no, COALESCE(jl.memo, je.memo) AS matched_memo,
+                (SELECT u.name FROM users u WHERE u.id = s.assigned_to) AS assignee
            FROM bank_statement_lines s LEFT JOIN journal_lines jl ON jl.id = s.matched_journal_line_id LEFT JOIN journal_entries je ON je.id = jl.entry_id
           WHERE s.bank_account_id=$1 AND ($2::text IS NULL OR ($2 = 'matched') = (s.matched_journal_line_id IS NOT NULL))
             AND ($3::date IS NULL OR s.txn_date >= $3) AND ($4::date IS NULL OR s.txn_date <= $4)
@@ -623,7 +638,8 @@ export class BankingService {
           q.offset ?? 0,
         ],
       );
-      return { lines: r.rows.map(lineView) };
+      const today = lagosDate(this.clock.now());
+      return { lines: r.rows.map((x) => lineView(x, today)) };
     });
   }
 
@@ -799,6 +815,50 @@ export class BankingService {
     });
   }
 
+  linePeople(a: Actor) {
+    return this.db.forTenant(a.tenantId, async (tx) => ({
+      people: (await membersWithPermission(tx, 'accounting:bank_reconciliation:create')).map(
+        (m) => ({ id: m.userId, name: m.name }),
+      ),
+    }));
+  }
+
+  /** Puts a person on a line nobody can explain yet, or takes them off it. */
+  async assign(a: Actor, lineId: string, i: z.infer<typeof assignLineSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const l = await this.loadLine(tx, lineId, true);
+      if (l.matched_journal_line_id)
+        throw fail('ALREADY_MATCHED', 409, 'This statement line is already matched');
+      const who = i.userId
+        ? (await membersWithPermission(tx, 'accounting:bank_reconciliation:create')).find(
+            (m) => m.userId === i.userId,
+          )
+        : null;
+      if (i.userId && !who)
+        throw fail('PERSON_NOT_FOUND', 422, 'Choose someone who can match bank lines');
+      await tx.query(
+        `UPDATE bank_statement_lines SET assigned_to=$2, assigned_note=$3, assigned_at=$4 WHERE id=$1`,
+        [
+          lineId,
+          who?.userId ?? null,
+          who ? i.note || null : null,
+          who ? this.clock.now().toISOString() : null,
+        ],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'statement_line_assigned',
+        category: 'financial',
+        entityType: 'bank_statement_line',
+        entityId: lineId,
+        summary: who
+          ? `Statement line "${l.description}" given to ${who.name}`
+          : `Statement line "${l.description}" is with nobody`,
+      });
+      return this.lineById(tx, lineId);
+    });
+  }
+
   async unmatch(a: Actor, lineId: string) {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const pre = await this.loadLine(tx, lineId);
@@ -918,10 +978,11 @@ export class BankingService {
 
   private async lineById(tx: Tx, id: string) {
     const r = await tx.query(
-      `SELECT s.*, s.txn_date::text AS txn_d, je.entry_no, COALESCE(jl.memo, je.memo) AS matched_memo FROM bank_statement_lines s LEFT JOIN journal_lines jl ON jl.id = s.matched_journal_line_id LEFT JOIN journal_entries je ON je.id = jl.entry_id WHERE s.id=$1`,
+      `SELECT s.*, s.txn_date::text AS txn_d, je.entry_no, COALESCE(jl.memo, je.memo) AS matched_memo,
+                (SELECT u.name FROM users u WHERE u.id = s.assigned_to) AS assignee FROM bank_statement_lines s LEFT JOIN journal_lines jl ON jl.id = s.matched_journal_line_id LEFT JOIN journal_entries je ON je.id = jl.entry_id WHERE s.id=$1`,
       [id],
     );
-    return lineView(r.rows[0]);
+    return lineView(r.rows[0], lagosDate(this.clock.now()));
   }
 
   // ========================================================= reconciliation
@@ -966,7 +1027,10 @@ export class BankingService {
       ledgerBalance: ledgerBalance.toString(),
       matchedLines: matched,
       outstandingLedger: { total: ledgerUnmatched.toString(), lines: outstanding.map(ledgerView) },
-      unbookedStatement: { total: statementUnmatched.toString(), lines: unbooked.map(lineView) },
+      unbookedStatement: {
+        total: statementUnmatched.toString(),
+        lines: unbooked.map((x) => lineView(x, lagosDate(this.clock.now()))),
+      },
       adjustedBankBalance: (statementBalance + ledgerUnmatched).toString(),
       adjustedBookBalance: (ledgerBalance + statementUnmatched).toString(),
       difference: difference.toString(),

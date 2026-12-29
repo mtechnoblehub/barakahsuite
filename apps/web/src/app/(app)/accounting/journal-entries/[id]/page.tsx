@@ -1,16 +1,29 @@
 'use client';
-import { Alert, Button, Card, Money, PageHead, Skeleton, TextField, useToast } from '@barakah/ui';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  formatNaira,
+  Money,
+  PageHead,
+  Skeleton,
+  TextField,
+  useToast,
+} from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { use, useState } from 'react';
+import { LineDimensions } from '@/components/line-dimensions';
+import { sourceHref } from '@/components/report-views';
 import { ConfirmDialog } from '@/components/confirm';
 import { api } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { useSubmit } from '@/lib/use-submit';
 import { showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
-import { sourceLabel } from '@/lib/journal-ui';
+import { type Dimensions, sourceLabel } from '@/lib/journal-ui';
 
 interface Entry {
   id: string;
@@ -19,19 +32,40 @@ interface Entry {
   source: string;
   typeName: string;
   memo: string | null;
+  sourceId: string;
+  sourceNumber: string | null;
+  status: 'posted' | 'reversed' | 'reversal';
+  period: { name: string; status: string };
+  postedAt: string;
   postedBy: string | null;
+  approvedBy: Array<{ name: string; at: string }>;
   journalId: string | null;
   reversedBy: string | null;
   reversible: boolean;
-  lines: Array<{
-    code: string;
-    account: string;
-    debit: string;
-    credit: string;
-    memo: string | null;
-    contact: string | null;
-  }>;
+  lines: Array<
+    Dimensions & {
+      code: string;
+      account: string;
+      debit: string;
+      credit: string;
+      memo: string | null;
+      currency: string | null;
+      foreign: string | null;
+      rate: string | null;
+    }
+  >;
 }
+const STATUS = {
+  posted: ['Posted', 'success'],
+  reversed: ['Reversed', 'warning'],
+  reversal: ['Reversal of another entry', 'info'],
+} as const;
+const when = (t: string) =>
+  new Date(t).toLocaleString('en-GB', {
+    timeZone: 'Africa/Lagos',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
 
 export default function JournalEntryPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -51,13 +85,11 @@ export default function JournalEntryPage({ params }: { params: Promise<{ id: str
       </Alert>
     );
   const e = q.data;
+  const href = sourceHref(e.source, e.sourceId);
   const sum = (k: 'debit' | 'credit') => e.lines.reduce((s, l) => s + BigInt(l[k]), 0n).toString();
   return (
     <>
-      <PageHead
-        title={`Entry ${e.number}`}
-        sub={`${e.typeName} · from ${sourceLabel(e.source).toLowerCase()} · ${showDate(e.date)}${e.postedBy ? ` · posted by ${e.postedBy}` : ''}`}
-      />
+      <PageHead title={`Entry ${e.number}`} sub={`${e.typeName} · ${showDate(e.date)}`} />
       {e.reversedBy && (
         <Alert tone="info">
           This entry has been reversed.{' '}
@@ -68,6 +100,40 @@ export default function JournalEntryPage({ params }: { params: Promise<{ id: str
         </Alert>
       )}
       {e.memo && <p>{e.memo}</p>}
+      <Card>
+        <dl className="kv">
+          <dt>Status</dt>
+          <dd>
+            <Badge tone={STATUS[e.status][1]}>{STATUS[e.status][0]}</Badge>
+          </dd>
+          <dt>Period</dt>
+          <dd>
+            {e.period.name} ({e.period.status})
+          </dd>
+          <dt>Came from</dt>
+          <dd>
+            {sourceLabel(e.source)}{' '}
+            {href ? (
+              <Link className="link" href={href}>
+                {e.sourceNumber ?? 'Open'}
+              </Link>
+            ) : (
+              e.sourceNumber
+            )}
+          </dd>
+          <dt>Posted</dt>
+          <dd>
+            {when(e.postedAt)}
+            {e.postedBy ? ` by ${e.postedBy}` : ''}
+          </dd>
+          <dt>Approved by</dt>
+          <dd>
+            {e.approvedBy.length
+              ? e.approvedBy.map((a) => `${a.name}, ${when(a.at)}`).join('; ')
+              : 'No approval was needed'}
+          </dd>
+        </dl>
+      </Card>
       {e.journalId && (
         <p>
           <Link className="link" href={`/accounting/journals/${e.journalId}`}>
@@ -138,7 +204,12 @@ export default function JournalEntryPage({ params }: { params: Promise<{ id: str
                 <tr key={i}>
                   <td>
                     {l.code} {l.account}
-                    {l.contact ? <span className="muted small"> · {l.contact}</span> : null}
+                    <LineDimensions d={l} />
+                    {l.foreign && (
+                      <div className="muted small">
+                        {l.currency} {formatNaira(l.foreign, { symbol: false })} at ₦{l.rate}
+                      </div>
+                    )}
                   </td>
                   <td>{l.memo ?? ''}</td>
                   <td className="num-col">

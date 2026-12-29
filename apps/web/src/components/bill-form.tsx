@@ -31,6 +31,7 @@ import {
   useWebCurrency,
   withFxNote,
 } from '@/lib/currency';
+import { DepartmentSelect } from '@/components/department-select';
 import { useSession } from '@/lib/session';
 import type { Account, Bill, Contact, Item } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
@@ -111,6 +112,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
   );
   const [contactId, setContactId] = useState(bill?.contact.id ?? initialContactId ?? '');
   const [projectId, setProjectId] = useState('');
+  const [departmentId, setDepartmentId] = useState(bill?.department?.id ?? '');
   const [billDate, setBillDate] = useState(bill?.billDate ?? lagosToday());
   const [dueDate, setDueDate] = useState(bill?.dueDate ?? '');
   const [supplierRef, setSupplierRef] = useState(bill?.supplierRef ?? '');
@@ -188,6 +190,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
         ...(dueDate ? { dueDate } : {}),
         ...(supplierRef.trim() ? { supplierRef: supplierRef.trim() } : {}),
         ...(projectId ? { projectId } : {}),
+        ...(departmentId || bill?.department ? { departmentId: departmentId || null } : {}),
         ...(finalNotes ? { notes: finalNotes } : {}),
         lines: checks.map((c, i) => {
           // goods you count in stock are recorded against the item, so the quantity bought is added to stock when the bill is posted
@@ -275,6 +278,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
                 ))}
             </SelectField>
           )}
+          <DepartmentSelect value={departmentId} onChange={setDepartmentId} />
           <TextField
             label="Bill date"
             type="date"

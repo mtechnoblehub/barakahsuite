@@ -4,6 +4,7 @@ import {
   Button,
   buttonClass,
   Card,
+  formatNaira,
   Money,
   PageHead,
   Skeleton,
@@ -13,7 +14,9 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { use } from 'react';
+import { Attachments } from '@/components/attachments';
 import { ApprovalTrail } from '@/components/approval-trail';
+import { LineDimensions } from '@/components/line-dimensions';
 import { api } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
@@ -100,6 +103,17 @@ export default function JournalPage({ params }: { params: Promise<{ id: string }
             : 'It needs approval from someone other than its author, then it can be posted.'}
         </Alert>
       )}
+      {!posted && j.evidenceRequired && j.evidence === 0 && (
+        <Alert tone="warning">
+          Your company asks for evidence on every journal. Attach the document behind it below, or
+          it cannot be posted.
+        </Alert>
+      )}
+      {j.fxRate && (
+        <p>
+          Written in {j.currency} at ₦{j.fxRate} for 1 {j.currency}. The amounts below are in naira.
+        </p>
+      )}
       <Card>
         <div className="table-wrap stack" tabIndex={0} role="region" aria-label="Journal lines">
           <table className="table">
@@ -116,6 +130,13 @@ export default function JournalPage({ params }: { params: Promise<{ id: string }
                 <tr key={i}>
                   <td>
                     {l.code} {l.account}
+                    {l.memo && <div className="small">{l.memo}</div>}
+                    <LineDimensions d={l} />
+                    {l.foreign && (
+                      <div className="muted small">
+                        {j.currency} {formatNaira(l.foreign, { symbol: false })}
+                      </div>
+                    )}
                   </td>
                   <td className="num-col">
                     {BigInt(l.debit) > 0n ? <Money kobo={l.debit} /> : ''}
@@ -140,6 +161,14 @@ export default function JournalPage({ params }: { params: Promise<{ id: string }
           </table>
         </div>
       </Card>
+      {!j.reverses && (
+        <Attachments
+          type="manual_journal"
+          id={j.id}
+          canAdd={can('accounting:journal:create')}
+          title="Evidence"
+        />
+      )}
       <ApprovalTrail workflowId={j.workflowId} />
     </>
   );

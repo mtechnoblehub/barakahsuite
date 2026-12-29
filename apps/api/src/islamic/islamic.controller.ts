@@ -28,6 +28,7 @@ import {
   recordWaqfTransactionSchema,
   recordZakahPaymentSchema,
   reverseZakahPaymentSchema,
+  updateWaqfAssetSchema,
   updateZakahSettingsSchema,
 } from '@barakah/contracts';
 import { RequirePermission } from '../access/require.decorators.js';
@@ -310,6 +311,13 @@ export class IslamicController {
     const data = check(createWaqfAssetSchema.safeParse(body ?? {}), 'Invalid Waqf asset.');
     const who = actor();
     return this.islamic.createWaqfAsset(who.tenantId, who.userId, data);
+  }
+
+  @Patch('waqf/assets/:id')
+  @RequirePermission('islamic:waqf:create')
+  updateWaqfAsset(@Param('id', uuid) id: string, @Body() body: unknown) {
+    const data = check(updateWaqfAssetSchema.safeParse(body ?? {}), 'Invalid Waqf asset.');
+    return this.islamic.updateWaqfAsset(actor().tenantId, id, data);
   }
 
   @Post('waqf/assets/:id/transactions')

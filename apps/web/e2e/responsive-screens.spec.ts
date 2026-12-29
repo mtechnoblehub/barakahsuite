@@ -115,6 +115,9 @@ test.describe('the new and changed screens on a phone', () => {
       ['profit and loss', '/accounting/reports?r=profit-and-loss'],
       ['cash flow', '/accounting/reports?r=cash-flow'],
       ['general ledger', '/accounting/reports?r=general-ledger'],
+      ['bad debts', '/accounting/bad-debts'],
+      ['recurring bills', '/accounting/recurring-bills'],
+      ['landed costs', '/accounting/landed-costs'],
       ['company settings', '/settings/company'],
       ['approvals', '/approvals'],
     ];

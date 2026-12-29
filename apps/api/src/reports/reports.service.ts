@@ -8,6 +8,13 @@ import { lagosDate } from '../accounting/shared.js';
 import { ExportService } from './export.service.js';
 import { fiscalYearStart, runningLedger, vatPosition } from './statements.logic.js';
 import { safeFileName, type TableDoc } from './table-doc.js';
+import {
+  DIMENSION_COLUMNS,
+  DIMENSION_JOINS,
+  type Dimensions,
+  dimensionView,
+} from '../accounting/entry-details.js';
+import { filterNames, type Filters, NARROW, narrowed } from './narrow.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 export type Format = 'json' | 'xlsx' | 'pdf';
@@ -24,6 +31,10 @@ const MIME: Record<Exclude<Format, 'json'>, string> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   pdf: 'application/pdf',
 };
+
+/** The project, fund, department and branch of a line, in one column. */
+const belongsTo = (d: Dimensions) =>
+  [d.project, d.fund, d.department, d.branch].filter(Boolean).join(', ');
 
 @Injectable()
 export class ReportOutput {
@@ -645,7 +656,11 @@ export class ReportsService {
   }
 
   // ----------------------------------------------------------- general ledger
-  async generalLedger(tenantId: string, accountId: string, q: { from?: string; to?: string }) {
+  async generalLedger(
+    tenantId: string,
+    accountId: string,
+    q: Filters & { from?: string; to?: string },
+  ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const co = await this.company(tx);
       const a = (
@@ -655,17 +670,20 @@ export class ReportsService {
       const to = q.to ?? this.today();
       const from = q.from ?? fiscalYearStart(to, co.fyStart);
       this.checkRange(from, to);
+      const filters = await filterNames(tx, q);
       const open = (
         await tx.query(
-          `SELECT COALESCE(SUM(jl.debit),0) AS d, COALESCE(SUM(jl.credit),0) AS c FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id WHERE jl.account_id=$1 AND je.entry_date < $2::date`,
-          [accountId, from],
+          `SELECT COALESCE(SUM(jl.debit),0) AS d, COALESCE(SUM(jl.credit),0) AS c FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id WHERE ${NARROW} AND jl.account_id=$7 AND je.entry_date < $8::date`,
+          [...narrowed(q), accountId, from],
         )
       ).rows[0];
       const sign = a.type === 'asset' || a.type === 'expense' ? 1n : -1n;
       const opening = sign * (BigInt(open.d) - BigInt(open.c));
       const r = await tx.query(
-        `SELECT je.id AS entry_id, je.source_id, je.entry_date::text AS date, je.entry_no, je.source_type, COALESCE(jl.memo, je.memo) AS memo, jl.debit, jl.credit FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id WHERE jl.account_id=$1 AND je.entry_date BETWEEN $2::date AND $3::date ORDER BY je.entry_date, je.entry_no, jl.line_no`,
-        [accountId, from, to],
+        `SELECT je.id AS entry_id, je.source_id, je.entry_date::text AS date, je.entry_no, je.source_type, COALESCE(jl.memo, je.memo) AS memo, jl.debit, jl.credit, ${DIMENSION_COLUMNS}
+           FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id ${DIMENSION_JOINS}
+          WHERE ${NARROW} AND jl.account_id=$7 AND je.entry_date BETWEEN $8::date AND $9::date ORDER BY je.entry_date, je.entry_no, jl.line_no`,
+        [...narrowed(q), accountId, from, to],
       );
       const moves = r.rows.map((x) => ({ debit: BigInt(x.debit), credit: BigInt(x.credit) }));
       const run = runningLedger(a.type, opening, moves);
@@ -675,6 +693,9 @@ export class ReportsService {
         to,
         openingBalance: s(opening),
         closingBalance: s(run.closing),
+        totalDebit: s(moves.reduce((t, m) => t + m.debit, 0n)),
+        totalCredit: s(moves.reduce((t, m) => t + m.credit, 0n)),
+        filters,
         rows: r.rows.map((x, i) => ({
           entryId: x.entry_id as string,
           sourceId: (x.source_id as string | null) ?? null,
@@ -685,18 +706,21 @@ export class ReportsService {
           debit: s(moves[i]!.debit),
           credit: s(moves[i]!.credit),
           balance: s(run.balances[i]!),
+          ...dimensionView(x),
         })),
       };
       const doc: TableDoc = {
         company: co.name,
         title: `General ledger: ${a.code} ${a.name}`,
-        subtitle: `${from} to ${to}. Amounts in naira`,
+        subtitle: [`${from} to ${to}`, ...filters, 'Amounts in naira'].join('. '),
         slug: `ledger-${a.code}-${from}-to-${to}`,
         columns: [
           { key: 'date', label: 'Date', weight: 2 },
           { key: 'no', label: 'Entry', weight: 1 },
           { key: 'type', label: 'Type', weight: 2 },
-          { key: 'memo', label: 'Memo', weight: 5 },
+          { key: 'memo', label: 'Memo', weight: 4 },
+          { key: 'contact', label: 'Customer or supplier', weight: 2 },
+          { key: 'about', label: 'Belongs to', weight: 3 },
           { key: 'debit', label: 'Debit', kind: 'money', weight: 2 },
           { key: 'credit', label: 'Credit', kind: 'money', weight: 2 },
           { key: 'balance', label: 'Balance', kind: 'money', weight: 2 },
@@ -709,6 +733,8 @@ export class ReportsService {
               no: x.entryNo,
               type: x.type,
               memo: x.memo,
+              contact: x.contact ?? '',
+              about: belongsTo(x),
               debit: BigInt(x.debit),
               credit: BigInt(x.credit),
               balance: BigInt(x.balance),
@@ -716,7 +742,12 @@ export class ReportsService {
           })),
           {
             style: 'total' as const,
-            cells: { memo: 'Closing balance', balance: money(run.closing) },
+            cells: {
+              memo: 'Closing balance',
+              debit: money(BigInt(json.totalDebit)),
+              credit: money(BigInt(json.totalCredit)),
+              balance: money(run.closing),
+            },
           },
         ],
       };
@@ -727,28 +758,29 @@ export class ReportsService {
   // --------------------------------------------------------------- cash flow
   // ------------------------------------------------ general ledger, every account
 
-  async generalLedgerAll(tenantId: string, q: { from?: string; to?: string }) {
+  async generalLedgerAll(tenantId: string, q: Filters & { from?: string; to?: string }) {
     const CAP = 5000;
     return this.db.forTenant(tenantId, async (tx) => {
       const co = await this.company(tx);
       const to = q.to ?? this.today();
       const from = q.from ?? fiscalYearStart(to, co.fyStart);
       this.checkRange(from, to);
+      const filters = await filterNames(tx, q);
       const accts = (await tx.query(`SELECT id, code, name, type FROM accounts ORDER BY code`))
         .rows;
       const open = new Map<string, bigint>(
         (
           await tx.query(
-            `SELECT jl.account_id, SUM(jl.debit - jl.credit) AS n FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id WHERE je.entry_date < $1::date GROUP BY jl.account_id`,
-            [from],
+            `SELECT jl.account_id, SUM(jl.debit - jl.credit) AS n FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id WHERE ${NARROW} AND je.entry_date < $7::date GROUP BY jl.account_id`,
+            [...narrowed(q), from],
           )
         ).rows.map((x) => [x.account_id as string, BigInt(x.n)]),
       );
       const lines = await tx.query(
-        `SELECT jl.account_id, je.id AS entry_id, je.source_id, je.entry_date::text AS date, je.entry_no, je.source_type, COALESCE(jl.memo, je.memo) AS memo, jl.debit, jl.credit
-           FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts a ON a.id = jl.account_id
-          WHERE je.entry_date BETWEEN $1::date AND $2::date ORDER BY a.code, je.entry_date, je.entry_no, jl.line_no LIMIT $3`,
-        [from, to, CAP + 1],
+        `SELECT jl.account_id, je.id AS entry_id, je.source_id, je.entry_date::text AS date, je.entry_no, je.source_type, COALESCE(jl.memo, je.memo) AS memo, jl.debit, jl.credit, ${DIMENSION_COLUMNS}
+           FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts a ON a.id = jl.account_id ${DIMENSION_JOINS}
+          WHERE ${NARROW} AND je.entry_date BETWEEN $7::date AND $8::date ORDER BY a.code, je.entry_date, je.entry_no, jl.line_no LIMIT $9`,
+        [...narrowed(q), from, to, CAP + 1],
       );
       const truncated = lines.rows.length > CAP;
       const by = new Map<string, typeof lines.rows>();
@@ -782,6 +814,7 @@ export class ReportsService {
               debit: mv[i]!.debit,
               credit: mv[i]!.credit,
               balance: run.balances[i]!,
+              ...dimensionView(x),
             })),
           };
         })
@@ -790,6 +823,7 @@ export class ReportsService {
         from,
         to,
         truncated,
+        filters,
         accounts: sections.map((x) => ({
           ...x.account,
           openingBalance: s(x.opening),
@@ -807,13 +841,20 @@ export class ReportsService {
       const doc: TableDoc = {
         company: co.name,
         title: 'General ledger',
-        subtitle: `${from} to ${to}. Every account with a balance or a movement. Amounts in naira`,
+        subtitle: [
+          `${from} to ${to}`,
+          ...filters,
+          'Every account with a balance or a movement',
+          'Amounts in naira',
+        ].join('. '),
         slug: `general-ledger-${from}-to-${to}`,
         columns: [
           { key: 'date', label: 'Date', weight: 2 },
           { key: 'no', label: 'Entry', weight: 1 },
           { key: 'type', label: 'Type', weight: 2 },
-          { key: 'memo', label: 'Memo', weight: 5 },
+          { key: 'memo', label: 'Memo', weight: 4 },
+          { key: 'contact', label: 'Customer or supplier', weight: 2 },
+          { key: 'about', label: 'Belongs to', weight: 3 },
           { key: 'debit', label: 'Debit', kind: 'money', weight: 2 },
           { key: 'credit', label: 'Credit', kind: 'money', weight: 2 },
           { key: 'balance', label: 'Balance', kind: 'money', weight: 2 },
@@ -830,6 +871,8 @@ export class ReportsService {
               no: r.entryNo,
               type: r.type,
               memo: r.memo,
+              contact: r.contact ?? '',
+              about: belongsTo(r),
               debit: r.debit,
               credit: r.credit,
               balance: r.balance,

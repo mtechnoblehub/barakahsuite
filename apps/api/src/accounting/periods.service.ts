@@ -163,6 +163,14 @@ export class PeriodsService {
           'journal',
           `SELECT COUNT(*) AS n FROM manual_journals m JOIN workflow_instances w ON w.id = m.workflow_id WHERE m.entry_id IS NULL AND w.state NOT IN ('cancelled','rejected') AND m.entry_date BETWEEN $1::date AND $2::date`,
         ],
+        [
+          'bad debt or dispute waiting for approval',
+          `SELECT COUNT(*) AS n FROM document_adjustments WHERE status='requested' AND adjust_date BETWEEN $1::date AND $2::date`,
+        ],
+        [
+          'till difference',
+          `SELECT COUNT(*) AS n FROM till_sessions WHERE status='counted' AND (closed_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date`,
+        ],
       ] as const;
       const waiting: string[] = [];
       for (const [name, sql] of drafts) {
@@ -176,16 +184,28 @@ export class PeriodsService {
         'No drafts are left in the period',
         '/accounting/journal-entries',
       );
-      const due = await n(
+      const dueOf = (kind: 'invoice' | 'bill') =>
+        n(
+          `SELECT COUNT(*) AS n FROM recurring_documents WHERE is_active AND next_date <= $1::date AND kind = '${kind}'`,
+          [p.end],
+        );
+      const dueJournals = await n(
         `SELECT COUNT(*) AS n FROM journal_templates WHERE is_active AND next_date <= $1::date`,
         [p.end],
       );
+      const dueInvoices = await dueOf('invoice');
+      const due = dueJournals + dueInvoices + (await dueOf('bill'));
       add(
         'recurring',
-        'Recurring journals are done',
-        due ? `${count(due, 'recurring journal')} due in or before this period` : null,
+        'Recurring journals, invoices and bills are done',
+        due ? `${count(due, 'recurring item')} due in or before this period` : null,
         'None are due',
-        '/accounting/recurring',
+        // where the first of them is waiting
+        dueJournals || !due
+          ? '/accounting/recurring'
+          : dueInvoices
+            ? '/accounting/recurring-invoices'
+            : '/accounting/recurring-bills',
       );
       const banks = (
         await tx.query(

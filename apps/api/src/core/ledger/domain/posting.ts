@@ -10,6 +10,9 @@ export interface PostingLine {
   projectId?: string;
   fundId?: string;
   branchId?: string;
+  departmentId?: string;
+  /** the foreign amount this naira one was worked out from */
+  fx?: { currency: string; amount: bigint; rate: string };
   memo?: string;
   /** what the money was for, when the account on this line does not say: paying a supplier for equipment */
   cashFlow?: 'operating' | 'investing' | 'financing';

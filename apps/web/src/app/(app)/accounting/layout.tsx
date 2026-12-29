@@ -31,6 +31,12 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         permission: 'accounting:invoice:read',
       },
       {
+        key: 'recurringInvoices',
+        href: '/accounting/recurring-invoices',
+        label: 'Recurring invoices',
+        permission: 'accounting:invoice:read',
+      },
+      {
         key: 'receipts',
         href: '/accounting/receipts',
         label: 'Receipts',
@@ -55,10 +61,28 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         permission: 'accounting:quick_sale:create',
       },
       {
+        key: 'tillCounts',
+        href: '/accounting/till',
+        label: 'Till counts',
+        permission: 'accounting:payment:read',
+      },
+      {
         key: 'waybills',
         href: '/accounting/waybills',
         label: 'Waybills',
         permission: 'accounting:waybill:read',
+      },
+      {
+        key: 'retention',
+        href: '/accounting/retention',
+        label: 'Retention',
+        permission: 'accounting:payment:read',
+      },
+      {
+        key: 'badDebts',
+        href: '/accounting/bad-debts',
+        label: 'Bad debts',
+        permission: 'accounting:payment:read',
       },
     ],
   },
@@ -70,6 +94,18 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         key: 'bills',
         href: '/accounting/bills',
         label: 'Bills',
+        permission: 'accounting:bill:read',
+      },
+      {
+        key: 'recurringBills',
+        href: '/accounting/recurring-bills',
+        label: 'Recurring bills',
+        permission: 'accounting:bill:read',
+      },
+      {
+        key: 'landedCosts',
+        href: '/accounting/landed-costs',
+        label: 'Landed costs',
         permission: 'accounting:bill:read',
       },
       {
@@ -156,6 +192,8 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
 
 /** Trading-only screens a charity on the Zakah & Waqf plan does not need. */
 const NOT_FOR_CHARITIES = new Set([
+  '/accounting/till',
+  '/accounting/landed-costs',
   '/accounting/quick-sale',
   '/accounting/waybills',
   '/accounting/vendors',
@@ -170,6 +208,8 @@ const NOT_FOR_FREE_BOOKKEEPING = new Set([
 
 function backTarget(path: string): { href: string; label: string } | null {
   if (path.startsWith('/accounting/credit-notes/'))
+    return { href: '/accounting/invoices', label: 'Back to Invoices' };
+  if (path.startsWith('/accounting/debit-notes/'))
     return { href: '/accounting/invoices', label: 'Back to Invoices' };
   if (path.startsWith('/accounting/supplier-credit-notes/'))
     return { href: '/accounting/bills', label: 'Back to Bills' };

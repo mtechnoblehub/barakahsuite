@@ -114,12 +114,14 @@ const REPORTS: Array<{ key: string; label: string; path: string; kind: Kind; blu
   },
 ];
 
+const EVERY = ['branchId', 'projectId', 'fundId', 'departmentId', 'contactId', 'currency'] as const;
 /** What each statement can be narrowed to, compared with or split by. */
 const OPTIONS: Record<string, readonly string[]> = {
-  'profit-and-loss': ['compare', 'by', 'branchId', 'projectId', 'fundId'],
+  'profit-and-loss': ['compare', 'by', ...EVERY],
   'cash-flow': ['compare', 'method', 'branchId'],
   'balance-sheet': ['compareDate', 'branchId'],
-  'trial-balance': ['view', 'category', 'compare', 'branchId', 'projectId', 'fundId'],
+  'trial-balance': ['view', 'category', 'compare', ...EVERY],
+  'general-ledger': EVERY,
 };
 interface Named {
   id: string;
@@ -146,12 +148,19 @@ function Reports() {
   );
   const cash = rep.key === 'profit-and-loss' && basis === 'cash';
   // the cash basis is worked out from whole documents, which cannot be cut by branch, project or fund
-  const offered = (OPTIONS[rep.key] ?? []).filter((k) => !(cash && k.endsWith('Id')));
-  const filters = useApi<{ branches: Named[]; projects: Named[]; funds: Named[] }>(
-    '/accounting/reports/filters',
-    undefined,
-    { enabled: can('reports:report:read') && offered.length > 0 },
+  const offered = (OPTIONS[rep.key] ?? []).filter(
+    (k) => !(cash && (EVERY as readonly string[]).includes(k)),
   );
+  const filters = useApi<{
+    branches: Named[];
+    projects: Named[];
+    funds: Named[];
+    departments: Named[];
+    contacts: Named[];
+    currencies: string[];
+  }>('/accounting/reports/filters', undefined, {
+    enabled: can('reports:report:read') && offered.length > 0,
+  });
   const chosen = Object.fromEntries(
     offered
       .filter((k) => choice[k] && !(k === 'compare' && choice.by && offered.includes('by')))
@@ -351,6 +360,21 @@ function Reports() {
             pickOne('branchId', 'Branch', names(filters.data?.branches), 'All branches')}
           {pickOne('projectId', 'Project', names(filters.data?.projects), 'All projects')}
           {pickOne('fundId', 'Fund', names(filters.data?.funds), 'All funds')}
+          {pickOne(
+            'departmentId',
+            'Department',
+            names(filters.data?.departments),
+            'All departments',
+          )}
+          {pickOne('contactId', 'Customer or supplier', names(filters.data?.contacts), 'Everyone')}
+          {pickOne(
+            'currency',
+            'Recorded in',
+            (filters.data?.currencies ?? []).length > 0
+              ? [['NGN', 'Naira'], ...filters.data!.currencies.map((c): [string, string] => [c, c])]
+              : [],
+            'Any currency',
+          )}
           {can('reports:report:export') && (
             <div className="toolbar-end">
               <Button
@@ -380,8 +404,8 @@ function Reports() {
           <>
             <p className="muted small">
               {rep.kind === 'range' ? `${q.data.from} to ${q.data.to}` : `As at ${q.data.asOf}`}
-              {q.data.generatedAt &&
-                `. Produced ${new Date(q.data.generatedAt).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short' })}`}
+              {/* every report says how fresh its figures are, whether or not it was asked to */}
+              {`. Produced ${new Date(q.data.generatedAt ?? q.dataUpdatedAt).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short' })}`}
             </p>
             {rep.key === 'profit-and-loss' && <ProfitAndLoss d={q.data} />}
             {rep.key === 'cash-flow' && <CashFlow d={q.data} />}

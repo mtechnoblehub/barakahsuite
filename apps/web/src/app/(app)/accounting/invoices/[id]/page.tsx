@@ -20,6 +20,12 @@ import Link from 'next/link';
 import { ApprovalBanner } from '@/components/approval-banner';
 import { InlineApproveButton } from '@/components/approval-actions';
 import { ApprovalTrail } from '@/components/approval-trail';
+import {
+  AdjustmentModal,
+  DocumentAdjustments,
+  type NewAdjustment,
+  useAdjustments,
+} from '@/components/adjustments';
 import { Attachments } from '@/components/attachments';
 import { useRouter } from 'next/navigation';
 import { type FormEvent, use, useRef, useState, useCallback } from 'react';
@@ -47,6 +53,8 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
   const { can } = useSession();
   const q = useApi<Invoice>(`/accounting/invoices/${id}`);
   const act = useSubmit();
+  const adjustments = useAdjustments({ invoiceId: id });
+  const [adjusting, setAdjusting] = useState<NewAdjustment | null>(null);
   const [panel, setPanel] = useState<'none' | 'pay' | 'cancel' | 'share'>('none');
   const [shareUrl, setShareUrl] = useState('');
   const refresh = () => qc.invalidateQueries();
@@ -96,6 +104,10 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
       </Alert>
     );
   const inv = q.data;
+  const debitNote = inv.kind === 'debit_note';
+  const adjusted = adjustments.data?.adjustments ?? [];
+  const adjust = (kind: NewAdjustment['kind']) =>
+    setAdjusting({ kind, max: inv.outstanding, about: { invoiceId: inv.id } });
   const open = ['submitted', 'partially_paid', 'overdue'].includes(inv.status);
   const exportable = can('accounting:invoice:export') && inv.status !== 'draft';
   // An invoice drafted while approval is on: it is submitted, approved by someone else, and issued by that approval.
@@ -112,7 +124,13 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
   return (
     <>
       <PageHead
-        title={inv.number ? `Invoice ${inv.number}` : 'Draft invoice'}
+        title={
+          inv.number
+            ? `${debitNote ? 'Debit note' : 'Invoice'} ${inv.number}`
+            : debitNote
+              ? 'Draft debit note'
+              : 'Draft invoice'
+        }
         sub={inv.contact.name}
         actions={
           <>
@@ -172,7 +190,7 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
                   )
                 }
               >
-                Issue invoice
+                {debitNote ? 'Issue debit note' : 'Issue invoice'}
               </Button>
             )}
             {open && can('accounting:payment:create') && (
@@ -188,7 +206,18 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
                   Credit note
                 </Link>
               )}
-            {inv.status !== 'draft' && can('accounting:invoice:create') && (
+            {!debitNote &&
+              inv.status !== 'draft' &&
+              inv.status !== 'cancelled' &&
+              can('accounting:invoice:create') && (
+                <Link
+                  className={buttonClass('secondary')}
+                  href={`/accounting/debit-notes/new?invoiceId=${inv.id}`}
+                >
+                  Debit note
+                </Link>
+              )}
+            {!debitNote && inv.status !== 'draft' && can('accounting:invoice:create') && (
               <Button
                 variant="secondary"
                 loading={act.pending}
@@ -261,6 +290,9 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
         </Alert>
       )}
 
+      {adjusting && (
+        <AdjustmentModal key={adjusting.kind} of={adjusting} onClose={() => setAdjusting(null)} />
+      )}
       <Modal open={panel === 'pay'} onClose={() => setPanel('none')} title="Record a payment" wide>
         <PaymentPanel
           inv={inv}
@@ -341,6 +373,22 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
                 </Link>
               </dd>
             </>
+            {inv.relatedInvoice && (
+              <>
+                <dt>On invoice</dt>
+                <dd>
+                  <Link className="link" href={`/accounting/invoices/${inv.relatedInvoice.id}`}>
+                    {inv.relatedInvoice.number}
+                  </Link>
+                </dd>
+              </>
+            )}
+            {inv.kindReason && (
+              <>
+                <dt>Reason</dt>
+                <dd>{inv.kindReason}</dd>
+              </>
+            )}
             {inv.location && (
               <>
                 <dt>Location</dt>
@@ -493,12 +541,16 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
                 {inv.payments.map((p) => (
                   <li key={`${p.type}-${p.id}-${p.at}`}>
                     <span>
-                      <Link
-                        className="link"
-                        href={`/accounting/${p.type === 'receipt' ? 'receipts' : 'credit-notes'}/${p.id}`}
-                      >
-                        {p.type === 'receipt' ? 'Payment' : 'Credit note'}
-                      </Link>{' '}
+                      {p.type === 'adjustment' ? (
+                        (adjusted.find((a) => a.id === p.id)?.label ?? 'Adjustment')
+                      ) : (
+                        <Link
+                          className="link"
+                          href={`/accounting/${p.type === 'receipt' ? 'receipts' : 'credit-notes'}/${p.id}`}
+                        >
+                          {p.type === 'receipt' ? 'Payment' : 'Credit note'}
+                        </Link>
+                      )}{' '}
                       · {showDate(p.at)}
                     </span>
                     <Money kobo={p.amount} />
@@ -507,7 +559,10 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
               </ul>
             </Card>
           )}
-          {(exportable || (open && can('accounting:invoice:approve'))) && (
+          {(exportable ||
+            (open && can('accounting:invoice:approve')) ||
+            (open && can('accounting:payment:create')) ||
+            (!debitNote && inv.status !== 'draft' && can('accounting:invoice:create'))) && (
             <Card title="More">
               <div style={{ display: 'grid', gap: 8 }}>
                 {exportable && (
@@ -565,6 +620,24 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
                     Send via WhatsApp
                   </Button>
                 )}
+                {!debitNote && inv.status !== 'draft' && can('accounting:invoice:create') && (
+                  <Link
+                    className={buttonClass('secondary')}
+                    href={`/accounting/recurring-invoices?from=${inv.id}`}
+                  >
+                    Repeat this invoice
+                  </Link>
+                )}
+                {open && can('accounting:payment:create') && (
+                  <>
+                    <Button variant="secondary" onClick={() => adjust('retention_held')}>
+                      Hold retention
+                    </Button>
+                    <Button variant="secondary" onClick={() => adjust('bad_debt_write_off')}>
+                      Write off
+                    </Button>
+                  </>
+                )}
                 {open && can('accounting:invoice:approve') && (
                   <Button variant="danger" onClick={() => setPanel('cancel')}>
                     Cancel invoice
@@ -586,6 +659,7 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
           )}
         </div>
       </div>
+      <DocumentAdjustments rows={adjusted} />
     </>
   );
 }

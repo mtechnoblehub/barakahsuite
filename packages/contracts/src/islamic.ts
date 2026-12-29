@@ -357,6 +357,30 @@ export const decideDisbursementSchema = z
   })
   .strict();
 
+/** The deed that made it Waqf, and who the founder named to benefit from it. */
+const waqfDeed = {
+  deedReference: z.string().trim().max(120).optional(),
+  deedDate: isoDate.nullable().optional(),
+  beneficiaries: z
+    .array(
+      z
+        .object({
+          name: z.string().trim().min(2).max(160),
+          sharePercent: z.number().positive().max(100).optional(),
+        })
+        .strict(),
+    )
+    .max(50)
+    .refine(
+      (v) => v.reduce((t, b) => t + (b.sharePercent ?? 0), 0) <= 100.0001,
+      'The shares add up to more than 100%',
+    )
+    .optional(),
+};
+export const updateWaqfAssetSchema = z
+  .object({ purpose: z.string().trim().min(3).max(500).optional(), ...waqfDeed })
+  .strict()
+  .refine((v) => Object.keys(v).length > 0, 'Nothing to change');
 export const createWaqfAssetSchema = z
   .object({
     assetCode: z.string().trim().min(2).max(40),
@@ -368,6 +392,7 @@ export const createWaqfAssetSchema = z
     /** endowed by a donor (the usual case), bought with Waqf money, or built */
     acquisitionType: z.enum(['purchased', 'built', 'donated']).default('donated'),
     donorName: z.string().trim().max(200).optional(),
+    ...waqfDeed,
     /** the Waqf fund it belongs to: this is what puts it in the books */
     fundId: z.string().uuid().optional(),
   })

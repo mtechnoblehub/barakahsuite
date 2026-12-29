@@ -159,7 +159,11 @@ export const EXPORTS = {
       { title: 'Type', value: (r) => r.typeName },
       { title: 'Source', value: (r) => r.source },
       { title: 'Memo', value: (r) => r.memo },
-      { title: 'Reversal', value: (r) => (r.reversal ? 'Yes' : '') },
+      {
+        title: 'Status',
+        value: (r) => (r.reversal ? 'Reversal' : r.reversed ? 'Reversed' : 'Posted'),
+      },
+      { title: 'Posted by', value: (r) => r.by },
       { title: 'Total', value: (r) => naira(r.total) },
     ],
   },

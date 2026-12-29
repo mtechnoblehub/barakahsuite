@@ -20,6 +20,7 @@ import { sourceHref } from '@/components/report-views';
 import { ContactModal } from '@/components/contact-modal';
 import { apiFile, saveFile } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
+import { ADJUSTMENT_LABEL } from '@/lib/journal-ui';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import type { Contact, Statement } from '@/lib/types';
@@ -38,6 +39,7 @@ const TYPE: Record<string, string> = {
   credit_note: 'Credit note',
   quick_sale: 'Quick sale',
   customer_refund: 'Refund',
+  ...ADJUSTMENT_LABEL,
 };
 
 export default function CustomerPage({ params }: { params: Promise<{ id: string }> }) {

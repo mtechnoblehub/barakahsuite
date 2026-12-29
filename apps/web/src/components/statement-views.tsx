@@ -253,8 +253,11 @@ function FigureTable({
   total,
   start,
   end,
+  showType = false,
 }: {
   caption: string;
+  /** name the kind of each account, beside it */
+  showType?: boolean;
   first?: string;
   heads: string[];
   keys: string[];
@@ -310,6 +313,7 @@ function FigureTable({
                     ) : (
                       l.name
                     )}{' '}
+                    {showType && <span className="muted small">{TYPE_NAME[l.type]} </span>}
                     {l.restricted === true && <Badge tone="warning">Restricted</Badge>}
                   </td>
                   {keys.map((k) => (
@@ -327,6 +331,13 @@ function FigureTable({
   );
 }
 
+const TYPE_NAME: Record<string, string> = {
+  asset: 'Asset',
+  liability: 'Liability',
+  equity: 'Equity',
+  income: 'Income',
+  expense: 'Expense',
+};
 export function TrialBalance({ d }: { d: Json }) {
   return (
     <>
@@ -347,6 +358,7 @@ export function TrialBalance({ d }: { d: Json }) {
       )}
       <FigureTable
         caption="Trial balance"
+        showType
         heads={[
           'Opening debit',
           'Opening credit',

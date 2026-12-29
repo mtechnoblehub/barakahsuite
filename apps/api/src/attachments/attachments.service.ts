@@ -17,6 +17,8 @@ export interface Attachable {
   /** what may be uploaded: any document by default, or images only (PNG, JPEG, WebP up to 2 MB) */
   kind?: Extract<UploadKind, 'image' | 'attachment'>;
   maxFiles?: number;
+  /** a condition on the record under which its documents can be added to but no longer removed */
+  keptWhen?: string;
 
   guard?: (tx: Tx, a: { userId: string }, id: string, mode: 'read' | 'write') => Promise<boolean>;
 }
@@ -49,6 +51,18 @@ export const ATTACHABLE: Record<string, Attachable> = {
     table: 'expense_claims',
     read: 'accounting:expense:read',
     write: 'accounting:expense:create',
+  },
+  // the evidence behind a journal: kept once the journal is in the books
+  manual_journal: {
+    table: 'manual_journals',
+    read: 'accounting:journal:read',
+    write: 'accounting:journal:create',
+    keptWhen: 'entry_id IS NOT NULL',
+  },
+  waqf_asset: {
+    table: 'waqf_assets',
+    read: 'islamic:waqf:read',
+    write: 'islamic:waqf:create',
   },
   supplier_payment: {
     table: 'supplier_payments',
@@ -359,6 +373,15 @@ export class AttachmentsService {
     const a = actor();
     const deleted = await this.db.forTenant(a.tenantId, async (tx) => {
       await this.allowed(tx, r, id, 'write');
+      if (
+        r.keptWhen &&
+        (await tx.query(`SELECT 1 FROM ${r.table} WHERE id=$1 AND ${r.keptWhen}`, [id])).rowCount
+      )
+        throw fail(
+          'EVIDENCE_KEPT',
+          409,
+          'This is already in the books, so its documents are kept. You can still add another',
+        );
       const d = await tx.query(
         `DELETE FROM attachments
           WHERE id=$1 AND entity_type=$2 AND entity_id=$3 AND EXISTS (SELECT 1 FROM ${r.table} WHERE id=$3)

@@ -29,6 +29,18 @@ export async function nextNumber(
   return `${r.rows[0].prefix}${String(r.rows[0].n).padStart(5, '0')}`;
 }
 
+/** The department a document is for: the one given, none when cleared, or what it was when left out. */
+export async function resolveDepartment(
+  tx: Tx,
+  id: string | null | undefined,
+  was: string | null,
+): Promise<string | null> {
+  if (id === undefined || id === was) return was;
+  if (id && !(await tx.query(`SELECT 1 FROM departments WHERE id=$1 AND is_active`, [id])).rowCount)
+    throw fail('DEPARTMENT_NOT_FOUND', 422, 'Department not found');
+  return id;
+}
+
 export async function resolveBranch(tx: Tx, branchId?: string): Promise<string | null> {
   const ctx = currentContext();
   if (
@@ -347,6 +359,14 @@ export const LATER_MAPPINGS = {
   FINANCIER_PROFIT_EXPENSE: 6733,
   FINANCING_COST: 6734,
   TAKAFUL_EXPENSE: 6735,
+  CREDIT_LOSS_ALLOWANCE: 1772,
+  RETENTION_RECEIVABLE: 1773,
+  DISPUTE_RECEIVABLE: 1774,
+  RETENTION_PAYABLE: 2720,
+  RECEIVABLE_IMPAIRMENT: 6736,
+  BAD_DEBT_EXPENSE: 6737,
+  CHARGEBACK_LOSS: 6738,
+  CASH_VARIANCE: 6739,
 } satisfies Partial<Record<AccountMappingKey, number>>;
 export type LaterMapping = keyof typeof LATER_MAPPINGS;
 

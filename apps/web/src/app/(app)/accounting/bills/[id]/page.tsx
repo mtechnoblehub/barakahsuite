@@ -17,6 +17,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { ApprovalBanner } from '@/components/approval-banner';
 import { ApprovalTrail } from '@/components/approval-trail';
+import {
+  AdjustmentModal,
+  DocumentAdjustments,
+  type NewAdjustment,
+  useAdjustments,
+} from '@/components/adjustments';
 import { Attachments } from '@/components/attachments';
 import { useRouter } from 'next/navigation';
 import { use, useState } from 'react';
@@ -42,6 +48,8 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
   const { can } = useSession();
   const q = useApi<Bill>(`/accounting/bills/${id}`);
   const act = useSubmit();
+  const adjustments = useAdjustments({ billId: id });
+  const [adjusting, setAdjusting] = useState<NewAdjustment | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState('');
   if (q.isPending) return <Skeleton lines={6} />;
@@ -52,6 +60,8 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
       </Alert>
     );
   const b = q.data;
+  const adjusted = adjustments.data?.adjustments ?? [];
+  const posted = b.status !== 'draft' && b.status !== 'cancelled';
   // A bill drafted while approval is on: submitted with its documents, approved by someone else, and posted by that approval.
   const gated = b.status === 'draft' && Boolean(b.workflowId);
   const withAuthor = !gated || ['draft', 'changes_requested'].includes(b.approval ?? 'draft');
@@ -124,6 +134,14 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
                 Supplier credit note
               </Link>
             )}
+            {posted && can('accounting:bill:create') && (
+              <Link
+                className={buttonClass('secondary')}
+                href={`/accounting/supplier-credit-notes/new?billId=${b.id}&kind=debit_note`}
+              >
+                Debit note
+              </Link>
+            )}
             {owing && can('accounting:payment:create') && (
               <Link className={buttonClass('primary')} href={payHref}>
                 Pay this bill
@@ -137,6 +155,9 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
         <Alert tone="warning">
           This bill was cancelled{b.cancelReason ? `: ${b.cancelReason}` : ''}. It stays on record.
         </Alert>
+      )}
+      {adjusting && (
+        <AdjustmentModal key={adjusting.kind} of={adjusting} onClose={() => setAdjusting(null)} />
       )}
       <Modal open={cancelling} onClose={() => setCancelling(false)} title="Cancel this bill">
         <>
@@ -193,6 +214,12 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
               <dt>Due date</dt>
               <dd>{showDate(b.dueDate)}</dd>
             </>
+            {b.department && (
+              <>
+                <dt>Department</dt>
+                <dd>{b.department.name}</dd>
+              </>
+            )}
             {b.payableAccount && (
               <>
                 <dt>Owed through</dt>
@@ -315,6 +342,8 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
                     <span>
                       {p.type === 'payment' ? (
                         'Payment'
+                      ) : p.type === 'adjustment' ? (
+                        (adjusted.find((a) => a.id === p.id)?.label ?? 'Adjustment')
                       ) : (
                         <Link className="link" href={`/accounting/supplier-credit-notes/${p.id}`}>
                           Credit note
@@ -326,6 +355,34 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
                   </li>
                 ))}
               </ul>
+            </Card>
+          )}
+          {posted && (can('accounting:bill:create') || can('accounting:payment:create')) && (
+            <Card title="More">
+              <div style={{ display: 'grid', gap: 8 }}>
+                {can('accounting:bill:create') && (
+                  <Link
+                    className={buttonClass('secondary')}
+                    href={`/accounting/recurring-bills?from=${b.id}`}
+                  >
+                    Repeat this bill
+                  </Link>
+                )}
+                {owing && can('accounting:payment:create') && (
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      setAdjusting({
+                        kind: 'retention_held',
+                        max: b.outstanding,
+                        about: { billId: b.id },
+                      })
+                    }
+                  >
+                    Hold retention
+                  </Button>
+                )}
+              </div>
             </Card>
           )}
           {owing && can('accounting:bill:approve') && !cancelling && (
@@ -346,6 +403,7 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
           )}
         </div>
       </div>
+      <DocumentAdjustments rows={adjusted} />
     </>
   );
 }

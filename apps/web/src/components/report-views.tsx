@@ -3,6 +3,8 @@ import { Alert, Button, formatNaira, Icon, Money } from '@barakah/ui';
 import Link from 'next/link';
 import { Fragment, useState } from 'react';
 import { withFrom } from '@/components/back-link';
+import { LineDimensions } from '@/components/line-dimensions';
+import type { Dimensions } from '@/lib/journal-ui';
 import { showDate } from '@/lib/invoice-form';
 import { milliText } from '@/lib/quantity';
 
@@ -603,6 +605,7 @@ export function GeneralLedger({ d, from }: { d: Json; from: string }) {
           Only the first 5,000 entries are shown. Choose a shorter period, or one account.
         </Alert>
       )}
+      {d.filters?.length > 0 && <p className="muted small">Only {d.filters.join(', ')}.</p>}
       {accounts.length === 0 && <p className="muted">Nothing in this period.</p>}
       {accounts.map((a) => (
         <section key={a.id ?? a.code} aria-label={`${a.code} ${a.name}`} className="ledger-account">
@@ -650,6 +653,7 @@ export function GeneralLedger({ d, from }: { d: Json; from: string }) {
                       r.memo
                     );
                   })()}
+                  <LineDimensions d={r as unknown as Dimensions} />
                 </td>
                 <td className="num-col">{r.debit !== '0' ? <Money kobo={r.debit} /> : ''}</td>
                 <td className="num-col">{r.credit !== '0' ? <Money kobo={r.credit} /> : ''}</td>
@@ -659,7 +663,13 @@ export function GeneralLedger({ d, from }: { d: Json; from: string }) {
               </tr>
             ))}
             <tr className="report-total">
-              <td colSpan={6}>Closing balance</td>
+              <td colSpan={4}>Closing balance</td>
+              <td className="num-col">
+                <Money kobo={a.totalDebit} />
+              </td>
+              <td className="num-col">
+                <Money kobo={a.totalCredit} />
+              </td>
               <td className="num-col">
                 <Money kobo={a.closingBalance} />
               </td>

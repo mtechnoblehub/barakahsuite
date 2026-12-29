@@ -231,6 +231,8 @@ export function supplierCreditPostingLines(
   branchId?: string,
   /** the part the bill no longer needs: owed back by the supplier */
   held: bigint = 0n,
+  /** credited beyond what came off the stock (below zero: less than came off) */
+  variance: bigint = 0n,
 ): PostingLine[] {
   const byCode = new Map<string, bigint>();
   for (const p of parts) byCode.set(p.code, (byCode.get(p.code) ?? 0n) + p.net);
@@ -242,6 +244,8 @@ export function supplierCreditPostingLines(
     ...[...byCode.entries()]
       .filter(([, n]) => n > 0n)
       .map(([code, net]): PostingLine => ({ accountCode: code, credit: net, branchId })),
+    ...(variance > 0n ? [{ accountKey: 'PURCHASE_VARIANCE', credit: variance, branchId }] : []),
+    ...(variance < 0n ? [{ accountKey: 'PURCHASE_VARIANCE', debit: -variance, branchId }] : []),
     ...(vat > 0n ? [{ accountKey: 'VAT_INPUT', credit: vat, branchId }] : []),
   ];
 }

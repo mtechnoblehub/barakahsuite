@@ -11,7 +11,7 @@ import {
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { STATEMENT_NOTE_KEYS, statementNoteSchema } from '@barakah/contracts';
+import { JOURNAL_CURRENCIES, STATEMENT_NOTE_KEYS, statementNoteSchema } from '@barakah/contracts';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
@@ -22,9 +22,17 @@ import { StatementsService } from './statements.service.js';
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const format = z.enum(['json', 'xlsx', 'pdf']).optional();
 const id = z.string().uuid().optional();
-const narrow = { branchId: id, projectId: id, fundId: id };
+const narrow = {
+  branchId: id,
+  projectId: id,
+  fundId: id,
+  departmentId: id,
+  contactId: id,
+  currency: z.enum(JOURNAL_CURRENCIES).optional(),
+};
 const compare = z.enum(['previous_period', 'previous_year']).optional();
 const rangeQuery = z.object({ from: date.optional(), to: date.optional(), format }).strict();
+const ledgerQuery = rangeQuery.extend(narrow);
 
 const trialQuery = z
   .object({
@@ -203,7 +211,7 @@ export class ReportsController {
   @RequirePermission('reports:report:read')
   @RateLimit(EXPORT_LIMIT)
   async generalLedgerAll(
-    @Query(new ZodValidationPipe(rangeQuery)) q: z.infer<typeof rangeQuery>,
+    @Query(new ZodValidationPipe(ledgerQuery)) q: z.infer<typeof ledgerQuery>,
     @Res({ passthrough: true }) res: Response,
   ) {
     const a = actor();
@@ -216,7 +224,7 @@ export class ReportsController {
   @RateLimit(EXPORT_LIMIT)
   async generalLedger(
     @Param('accountId', uuid) accountId: string,
-    @Query(new ZodValidationPipe(rangeQuery)) q: z.infer<typeof rangeQuery>,
+    @Query(new ZodValidationPipe(ledgerQuery)) q: z.infer<typeof ledgerQuery>,
     @Res({ passthrough: true }) res: Response,
   ) {
     const a = actor();

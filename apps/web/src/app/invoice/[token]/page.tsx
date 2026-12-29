@@ -18,6 +18,7 @@ interface PublicInvoice {
     hasLogo: boolean;
   };
   number: string;
+  kind?: 'invoice' | 'debit_note';
   status: string;
   billTo: string;
   issueDate: string;
@@ -103,7 +104,9 @@ export default async function PublicInvoicePage({
 
       <section className={`public-hero${settled ? ' paid' : late ? ' late' : ''}`}>
         <div>
-          <h1>Invoice {inv.number}</h1>
+          <h1>
+            {inv.kind === 'debit_note' ? 'Debit note' : 'Invoice'} {inv.number}
+          </h1>
           <p className="sub">For {inv.billTo}</p>
           <div className="public-status">
             <StatusBadge status={inv.status} />

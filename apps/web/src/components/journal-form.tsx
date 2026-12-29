@@ -1,6 +1,21 @@
 'use client';
-import { JOURNAL_TYPES, type JournalType, MANUAL_JOURNAL_TYPES } from '@barakah/contracts';
-import { Alert, Button, Card, Modal, SelectField, TextField, useToast } from '@barakah/ui';
+import {
+  JOURNAL_CURRENCIES,
+  JOURNAL_TYPES,
+  type JournalType,
+  MANUAL_JOURNAL_TYPES,
+  toKobo,
+} from '@barakah/contracts';
+import {
+  Alert,
+  Button,
+  Card,
+  formatNaira,
+  Modal,
+  SelectField,
+  TextField,
+  useToast,
+} from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -8,16 +23,14 @@ import { type FormEvent, useState } from 'react';
 import { type JournalLine, JournalLines, readLines, startLines } from '@/components/journal-lines';
 import { api, ApiError } from '@/lib/api';
 import { lagosToday } from '@/lib/invoice-form';
+import type { JournalDoc } from '@/lib/journal-ui';
 import { useSession } from '@/lib/session';
 import { useSubmit } from '@/lib/use-submit';
 
-export interface JournalDraft {
-  id: string;
-  date: string;
-  memo: string;
-  type: JournalType;
-  lines: Array<{ accountId: string; debit: string; credit: string }>;
-}
+export type JournalDraft = Pick<
+  JournalDoc,
+  'id' | 'date' | 'memo' | 'type' | 'currency' | 'fxRate' | 'lines'
+>;
 
 export function JournalForm({ draft }: { draft?: JournalDraft }) {
   const { can } = useSession();
@@ -28,6 +41,11 @@ export function JournalForm({ draft }: { draft?: JournalDraft }) {
   const [memo, setMemo] = useState(draft?.memo ?? '');
   const [type, setType] = useState<JournalType>(draft?.type ?? 'J01');
   const [lines, setLines] = useState<JournalLine[]>(() => startLines(draft?.lines));
+  const [currency, setCurrency] = useState(draft?.currency ?? 'NGN');
+  const [rate, setRate] = useState(draft?.fxRate ?? '');
+  const foreign = currency !== 'NGN';
+  const rateText = rate.replace(/,/g, '').trim();
+  const rateOk = !foreign || (/^\d{1,9}(\.\d{1,8})?$/.test(rateText) && Number(rateText) > 0);
   const [tried, setTried] = useState(false);
   const [duplicate, setDuplicate] = useState<string | null>(null);
   const s = useSubmit();
@@ -35,7 +53,7 @@ export function JournalForm({ draft }: { draft?: JournalDraft }) {
     return <Alert tone="warning">You do not have permission to post journals.</Alert>;
 
   const read = readLines(lines);
-  const ok = memo.trim().length >= 3 && read.ok;
+  const ok = memo.trim().length >= 3 && read.ok && rateOk;
 
   const save = (allowDuplicate: boolean) =>
     s.run(async () => {
@@ -49,6 +67,7 @@ export function JournalForm({ draft }: { draft?: JournalDraft }) {
               memo: memo.trim(),
               type,
               lines: read.body,
+              ...(foreign ? { currency, fxRate: rateText } : {}),
               ...(allowDuplicate ? { allowDuplicate } : {}),
             },
           },
@@ -107,8 +126,41 @@ export function JournalForm({ draft }: { draft?: JournalDraft }) {
                 tried && memo.trim().length < 3 ? 'Say what this adjustment is for.' : undefined
               }
             />
+            <SelectField
+              label="Currency"
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              hint="Your books are kept in naira."
+            >
+              {JOURNAL_CURRENCIES.map((c) => (
+                <option key={c} value={c}>
+                  {c === 'NGN' ? 'Naira (NGN)' : c}
+                </option>
+              ))}
+            </SelectField>
+            {foreign && (
+              <TextField
+                label={`Naira for 1 ${currency}`}
+                inputMode="decimal"
+                value={rate}
+                onChange={(e) => setRate(e.target.value)}
+                required
+                hint={
+                  rateOk && read.debits > 0n
+                    ? `The journal comes to ${formatNaira(toKobo(read.debits, rateText))}.`
+                    : 'For example 1550.25.'
+                }
+                error={tried && !rateOk ? 'Enter the rate used, above zero.' : undefined}
+              />
+            )}
           </div>
-          <JournalLines lines={lines} onLines={setLines} tried={tried} type={type} />
+          <JournalLines
+            lines={lines}
+            onLines={setLines}
+            tried={tried}
+            type={type}
+            currency={currency}
+          />
           <div className="form-actions submit-first">
             <Button type="submit" loading={s.pending}>
               {draft ? 'Save changes' : 'Save draft'}

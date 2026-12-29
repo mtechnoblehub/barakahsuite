@@ -6,7 +6,7 @@ Results for the 40 acceptance tests in section 18 of the *Barakah Suite Accounti
 
 ## Results
 
-Evidence names a test file in `apps/api/test`. "P1" to "P7" stand for `accounting-framework-phase1.test.ts` to `accounting-framework-phase7.test.ts`.
+Evidence names a test file in `apps/api/test`. "P1" to "P9" stand for `accounting-framework-phase1.test.ts` to `accounting-framework-phase9.test.ts`.
 
 | ID | Area | Result | What was shown | Evidence |
 |---|---|---|---|---|
@@ -65,7 +65,7 @@ Evidence names a test file in `apps/api/test`. "P1" to "P7" stand for `accountin
 | Posting cut off halfway | Nothing is saved |
 | Personal spending | Recorded as drawings when the user chooses that account |
 | Using another business's entry | "Not found" |
-| Leaving out an exchange rate | The books are in naira only, so an invoice in another currency is refused |
+| Leaving out an exchange rate | A journal in another currency is refused without its rate. The books themselves are in naira |
 | Skipping approval | Refused |
 | Paying another customer's invoice | Refused |
 | Restoring from a backup | Restored books match the original |
@@ -73,12 +73,36 @@ Evidence names a test file in `apps/api/test`. "P1" to "P7" stand for `accountin
 | Treating a deposit as a sale | Recorded as owed to the customer |
 | One sale through POS and the marketplace | POS sales are recorded once. Marketplace sales are not posted to the books, so this pair could not be tested |
 
+## Fields and features added after the acceptance tests
+
+The 40 tests do not cover every field and feature the specification asks for. A second reading, field by field, found the gaps below. All are now built.
+
+| Area | Now in the app | Evidence |
+|---|---|---|
+| Journal and ledger lines | Customer or supplier, project, fund, branch and department on each line | P8 "what a journal line belongs to" |
+| Journals in another currency | The foreign amount and rate are kept, and the books take the naira value | P8 "a journal in another currency" |
+| Evidence | Documents on a journal, and a company setting that requires them before posting | P8 "evidence for a journal" |
+| An entry's page | Source document, posting date, status, period, and who made, approved and posted it | P8 |
+| Chart of accounts | Normal balance, currency, tax link, permitted fund, and start and end dates. The currency, fund and dates are checked when posting | P8 "what an account will take" |
+| Journal register and reports | Filters for person, state, amount, fund, department, currency, and customer or supplier | P8 "what a journal line belongs to", "departments" |
+| Tax rates | Start and end dates | P8 "tax rates, bank lines and Waqf" |
+| Bank reconciliation | Who is looking into an unmatched line, and how long it has waited | P8 "tax rates, bank lines and Waqf" |
+| Waqf | Deed reference and named beneficiaries | P8 "tax rates, bank lines and Waqf" |
+| Bad debts | Money set aside, debts written off and money recovered, with a second person approving everything except money recovered | P9 "bad debts" |
+| Retention | Held back on invoices and bills, and released later | P9 "retention" |
+| Card disputes | Money the bank takes back, then won, lost or owed again | P9 "card disputes" |
+| Debit notes | An extra charge to a customer, and a claim on a supplier | P9 "debit notes" |
+| Recurring invoices and bills | Made on their dates as drafts, or issued without review where an approver allows it | P9 "recurring invoices and bills" |
+| Landed costs | Freight and duty added to the cost of the goods they brought in | P9 "landed costs" |
+| Till counts | A float at opening, a count at closing, and a difference recorded only once agreed | P9 "the till" |
+
 ## Not built
 
 - A Cooperative module
 - AI accounting
 - Posting marketplace sales to the books
-- Books in more than one currency, and the foreign currency line in the cash flow
+- Books in more than one currency: balances held in a foreign currency, exchange gains and losses, and the foreign currency line in the cash flow
+- Working out sales commission. It can be recorded by journal
 - Combining several companies into one set of statements
 
 ## Approvals still needed
@@ -89,6 +113,8 @@ The specification asks each of these to approve its own controls before release.
 |---|---|
 | Finance | The 14 accounts added to the specification's list, including Waqf income and upkeep and 1713 "Murabaha goods awaiting sale" |
 | Finance | A difference between the order price and the bill price goes to cost of sales |
+| Finance | A card dispute that is lost goes to 6703 "Other operating expenses", and a bad debt recovered lowers 6504 "Receivable impairment" |
+| Finance | VAT already charged on a bad debt is not claimed back by the app |
 | Finance and Shariah | Whether each charity holds Zakah and Sadaqah for others or as its own fund |
 | Finance and Shariah | Murabaha and long Ijarah profit is counted in proportion to each payment |
 | Finance and Shariah | When a partner's capital is a debt and when it is a share in the business |

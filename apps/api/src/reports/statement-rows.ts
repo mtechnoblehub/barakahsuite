@@ -307,6 +307,9 @@ const CUSTOMER_SOURCES = new Set([
   'customer_refund',
   'payment_settlement',
   'virtual_account_payment',
+  'bad_debt_recovery',
+  'chargeback_opened',
+  'chargeback_won',
 ]);
 const SUPPLIER_SOURCES = new Set(['bill', 'supplier_payment', 'supplier_refund']);
 const CHARITY_SOURCES = new Set([

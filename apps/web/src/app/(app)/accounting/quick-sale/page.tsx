@@ -34,6 +34,7 @@ import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { BankSelect } from '@/components/bank-select';
 import { SalesPersonSelect } from '@/components/sales-person-select';
+import { TillCard } from '@/components/till-card';
 import { SaleReceipt } from '@/components/sale-receipt';
 import type { Contact, Item, QuickSaleResult, QuickSaleSummary } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
@@ -268,6 +269,7 @@ export default function QuickSalePage() {
   return (
     <>
       <PageHead title="Quick sale" sub="Add what was sold, take payment, give a receipt." />
+      <TillCard />
       {offline.waiting.length > 0 && (
         <Card title="Saved on this device">
           <ul className="list" aria-label="Sales saved on this device">

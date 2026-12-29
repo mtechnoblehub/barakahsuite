@@ -10,6 +10,7 @@ import { DbService, type Tx } from '../db/db.service.js';
 import { addLayer, costingMethod, issueFromLayers, takeLayers } from '../inventory/cost-layers.js';
 import { applyReceipt, divHalfUp } from '../inventory/inventory.logic.js';
 import { InventoryService } from '../inventory/inventory.service.js';
+import { spreadByWeight } from './sales.logic.js';
 import { fail, lagosDate } from './shared.js';
 import { syncInventoryItemToVendor } from '../vendor/vendor-inventory-sync.js';
 
@@ -22,6 +23,7 @@ export type StockKind =
   | 'cancellation'
   | 'receipt'
   | 'issue'
+  | 'landed_cost'
   | 'transfer_in'
   | 'transfer_out'
   | 'opening';
@@ -42,6 +44,30 @@ interface Movement {
   note?: string;
   /** for stock coming in: when this batch expires */
   expiryDate?: string | null;
+}
+
+/** Goods a landed cost is added to, and the stock record they came in on. */
+export interface LandedGoods {
+  itemId: string;
+  warehouseId: string;
+  quantityMilli: bigint;
+  sourceType: string;
+  sourceId: string;
+  /** the landed cost, or the supplier's credit, that changes what they cost */
+  id: string;
+  number: string;
+  date: string;
+  recordedAs?: 'landed_cost' | 'supplier_credit_note';
+}
+export interface BoughtGoods {
+  itemId: string;
+  name: string;
+  warehouseId: string;
+  quantityMilli: bigint;
+  value: bigint;
+  /** the stock record the goods came in on */
+  sourceType: string;
+  sourceId: string;
 }
 
 @Injectable()
@@ -274,6 +300,130 @@ export class StockService {
     return totalAbsValue;
   }
 
+  /** The open batches these goods came in as, with the stock record they sit in, both locked. */
+  private async batches(tx: Tx, tenantId: string, g: LandedGoods) {
+    const cur = await this.inventory.lockBalance(tx, tenantId, g.itemId, g.warehouseId);
+    const layers = (
+      await tx.query(
+        `SELECT id, unit_cost, qty_remaining_milli FROM stock_layers
+          WHERE item_id=$1 AND warehouse_id=$2 AND source_type=$3 AND source_id=$4 ORDER BY created_at, id FOR UPDATE`,
+        [g.itemId, g.warehouseId, g.sourceType, g.sourceId],
+      )
+    ).rows;
+    const left = layers.reduce((t, l) => t + BigInt(l.qty_remaining_milli), 0n);
+    return { cur, layers, left };
+  }
+
+  private async reprice(
+    tx: Tx,
+    a: { tenantId: string; userId: string },
+    g: LandedGoods,
+    by: bigint,
+    b: Awaited<ReturnType<StockService['batches']>>,
+  ) {
+    const value = b.cur.value + by;
+    await tx.query(
+      `UPDATE stock_balances SET value=$3, avg_cost=$4, updated_at=now() WHERE item_id=$1 AND warehouse_id=$2`,
+      [
+        g.itemId,
+        g.warehouseId,
+        value.toString(),
+        (b.cur.quantityMilli > 0n
+          ? divHalfUp(value * 1000n, b.cur.quantityMilli)
+          : b.cur.avgCost
+        ).toString(),
+      ],
+    );
+    if (b.left > 0n) {
+      const each = divHalfUp((by < 0n ? -by : by) * 1000n, b.left);
+      for (const l of b.layers) {
+        const cost = BigInt(l.unit_cost) + (by < 0n ? -each : each);
+        if (BigInt(l.qty_remaining_milli) > 0n)
+          await tx.query(`UPDATE stock_layers SET unit_cost=$2 WHERE id=$1`, [
+            l.id,
+            (cost < 0n ? 0n : cost).toString(),
+          ]);
+      }
+    }
+    await tx.query(
+      `INSERT INTO stock_movements
+         (id, tenant_id, item_id, warehouse_id, movement_date, quantity_milli, kind, unit_cost, value, balance_qty_milli, source_type, source_id, note, created_by, created_at)
+       VALUES ($1,$2,$3,$4,$5,0,'landed_cost',0,$6,$7,$11,$8,$9,$10,clock_timestamp())`,
+      [
+        randomUUID(),
+        a.tenantId,
+        g.itemId,
+        g.warehouseId,
+        g.date,
+        by.toString(),
+        b.cur.quantityMilli.toString(),
+        g.id,
+        g.number,
+        a.userId,
+        g.recordedAs ?? 'landed_cost',
+      ],
+    );
+  }
+
+  /** The part of a charge or credit that belongs to goods still in the store. */
+  private partLeft(
+    g: LandedGoods & { share: bigint },
+    b: Awaited<ReturnType<StockService['batches']>>,
+  ): bigint {
+    const onHand = b.cur.quantityMilli > 0n ? b.cur.quantityMilli : 0n;
+    // goods from before batches were kept: as many of them as the store could still hold
+    let left = b.layers.length ? b.left : onHand;
+    if (left > onHand) left = onHand;
+    if (left > g.quantityMilli) left = g.quantityMilli;
+    return (g.share * left) / g.quantityMilli;
+  }
+
+  /** Makes goods bought earlier cheaper, never below nothing. Returns what came off the stock. */
+  private async lowerCost(
+    tx: Tx,
+    a: { tenantId: string; userId: string },
+    g: LandedGoods & { share: bigint },
+  ): Promise<bigint> {
+    const b = await this.batches(tx, a.tenantId, g);
+    const part = this.partLeft(g, b);
+    const off = part > b.cur.value ? b.cur.value : part;
+    if (off <= 0n) return 0n;
+    await this.reprice(tx, a, g, -off, b);
+    return off;
+  }
+
+  /** Adds a charge to goods that came in earlier. Returns the part that belongs to goods still in the store. */
+  async addCost(
+    tx: Tx,
+    a: { tenantId: string; userId: string },
+    g: LandedGoods & { share: bigint },
+  ): Promise<bigint> {
+    const b = await this.batches(tx, a.tenantId, g);
+    const toStock = this.partLeft(g, b);
+    if (toStock > 0n) await this.reprice(tx, a, g, toStock, b);
+    return toStock;
+  }
+
+  /** Takes such a charge off again, while the goods have not moved since. */
+  async removeCost(
+    tx: Tx,
+    a: { tenantId: string; userId: string },
+    g: LandedGoods & { toStock: bigint },
+  ): Promise<void> {
+    const moved = await tx.query(
+      `SELECT 1 FROM stock_movements m WHERE m.item_id=$1 AND m.warehouse_id=$2 AND m.source_id <> $3
+          AND m.created_at > (SELECT MIN(created_at) FROM stock_movements WHERE source_type='landed_cost' AND source_id=$3)`,
+      [g.itemId, g.warehouseId, g.id],
+    );
+    if (moved.rowCount)
+      throw fail(
+        'GOODS_HAVE_MOVED',
+        409,
+        'Some of these goods have moved since, so the cost cannot be taken off again. Correct it with a stock adjustment',
+      );
+    await this.reprice(tx, a, g, -g.toStock, await this.batches(tx, a.tenantId, g));
+  }
+
   async reverseDocument(
     tx: Tx,
     tenantId: string,
@@ -443,29 +593,96 @@ export class StockService {
     return tracked + uncounted;
   }
 
-  async forPurchaseReturn(
-    tx: Tx,
-    tenantId: string,
-    userId: string,
-    creditNoteId: string,
-    lines: Array<{ itemId?: string; returned?: boolean; quantityMilli: string }>,
-    date: string,
-  ) {
-    await this.record(
-      tx,
-      tenantId,
-      userId,
-      lines
-        .filter((l) => l.itemId && l.returned)
-        .map((l) => ({
-          itemId: l.itemId!,
-          quantityMilli: -BigInt(l.quantityMilli),
-          kind: 'purchase_return' as const,
-          sourceType: 'supplier_credit_note',
-          sourceId: creditNoteId,
-          date,
-        })),
+  /** The goods these bills brought in: with the bill itself, or earlier on a goods receipt the bill covered. */
+  async broughtBy(tx: Tx, billIds: string[]): Promise<BoughtGoods[]> {
+    const r = await tx.query(
+      `SELECT m.item_id, i.name, m.warehouse_id, m.quantity_milli AS q, m.value, m.source_type, m.source_id
+         FROM stock_movements m JOIN items i ON i.id = m.item_id
+        WHERE m.source_type = 'bill' AND m.source_id = ANY($1::uuid[]) AND m.kind = 'purchase'
+        UNION ALL
+       SELECT g.item_id, i.name, m.warehouse_id, x.quantity_milli, x.value, 'goods_receipt', g.receipt_id
+         FROM bill_receipt_matches x JOIN goods_receipt_stock g ON g.id = x.receipt_stock_id JOIN items i ON i.id = g.item_id
+         JOIN LATERAL (SELECT warehouse_id FROM stock_movements s WHERE s.source_type = 'goods_receipt' AND s.source_id = g.receipt_id
+                          AND s.item_id = g.item_id AND s.quantity_milli > 0 ORDER BY s.created_at LIMIT 1) m ON true
+        WHERE x.bill_id = ANY($1::uuid[])
+        ORDER BY 1, 3, 7`,
+      [billIds],
     );
+    return r.rows.map((x) => ({
+      itemId: x.item_id,
+      name: x.name,
+      warehouseId: x.warehouse_id,
+      quantityMilli: BigInt(x.q),
+      value: BigInt(x.value),
+      sourceType: x.source_type,
+      sourceId: x.source_id,
+    }));
+  }
+
+  /**
+   * What each line of a supplier's credit takes off the value of the stock, in the lines' order. Goods sent back leave at
+   * what they are held at. Goods kept become cheaper, as far as they are still in the store.
+   */
+  async forSupplierCredit(
+    tx: Tx,
+    a: { tenantId: string; userId: string },
+    cn: {
+      id: string;
+      number: string;
+      date: string;
+      billId: string;
+      lines: Array<{ itemId?: string; returned?: boolean; quantityMilli: string; net: string }>;
+    },
+  ): Promise<Array<bigint | null>> {
+    const ids = cn.lines.flatMap((l) => (l.itemId ? [l.itemId] : []));
+    if (!ids.length) return cn.lines.map(() => null);
+    const tracked = new Set(
+      (
+        await tx.query(`SELECT id FROM items WHERE track_stock AND id = ANY($1::uuid[])`, [ids])
+      ).rows.map((x) => x.id as string),
+    );
+    const bought = await this.broughtBy(tx, [cn.billId]);
+    const off: Array<bigint | null> = [];
+    for (const l of cn.lines) {
+      if (!l.itemId || !tracked.has(l.itemId)) {
+        off.push(null);
+        continue;
+      }
+      if (l.returned) {
+        off.push(
+          await this.record(tx, a.tenantId, a.userId, [
+            {
+              itemId: l.itemId,
+              quantityMilli: -BigInt(l.quantityMilli),
+              kind: 'purchase_return',
+              sourceType: 'supplier_credit_note',
+              sourceId: cn.id,
+              date: cn.date,
+            },
+          ]),
+        );
+        continue;
+      }
+      const goods = bought.filter((g) => g.itemId === l.itemId);
+      const shares = goods.length
+        ? spreadByWeight(
+            BigInt(l.net),
+            goods.map((g) => g.quantityMilli),
+          )
+        : [];
+      let cheaper = 0n;
+      for (const [k, g] of goods.entries())
+        cheaper += await this.lowerCost(tx, a, {
+          ...g,
+          share: shares[k]!,
+          id: cn.id,
+          number: cn.number,
+          date: cn.date,
+          recordedAs: 'supplier_credit_note',
+        });
+      off.push(cheaper);
+    }
+    return off;
   }
 
   async adjust(

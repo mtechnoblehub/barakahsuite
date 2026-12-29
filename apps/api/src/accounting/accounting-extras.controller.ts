@@ -49,6 +49,7 @@ const createFiscalPeriodSchema = z
   })
   .strict();
 
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 const createTaxRateSchema = z
   .object({
     code: z.string().trim().min(2).max(30),
@@ -56,6 +57,8 @@ const createTaxRateSchema = z
     taxType: z.enum(['vat', 'wht', 'wht_vat', 'cit', 'edt', 'other']),
     rateBps: z.coerce.number().int().min(0).max(10000),
     isDefault: z.boolean().optional(),
+    effectiveFrom: day.nullable().optional(),
+    effectiveTo: day.nullable().optional(),
   })
   .strict();
 
@@ -65,6 +68,8 @@ const updateTaxRateSchema = z
     rateBps: z.coerce.number().int().min(0).max(10000).optional(),
     isDefault: z.boolean().optional(),
     isActive: z.boolean().optional(),
+    effectiveFrom: day.nullable().optional(),
+    effectiveTo: day.nullable().optional(),
   })
   .strict();
 

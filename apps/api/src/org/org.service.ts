@@ -1198,7 +1198,7 @@ export class OrgService {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const s = (
         await tx.query(
-          `SELECT negative_stock_policy, accounting_method, costing_method, require_two_factor,
+          `SELECT negative_stock_policy, accounting_method, costing_method, require_two_factor, journal_evidence_required,
                   session_idle_minutes, session_max_hours, allowed_sign_in FROM tenant_settings`,
         )
       ).rows[0];
@@ -1206,6 +1206,7 @@ export class OrgService {
         negativeStockPolicy: s.negative_stock_policy,
         accountingMethod: s.accounting_method,
         costingMethod: s.costing_method as 'weighted_average' | 'fifo' | 'lifo' | 'fefo',
+        journalEvidenceRequired: s.journal_evidence_required === true,
         requireTwoFactor: s.require_two_factor === true,
         sessionIdleMinutes: (s.session_idle_minutes as number | null) ?? null,
         sessionMaxHours: (s.session_max_hours as number | null) ?? null,
@@ -1278,6 +1279,7 @@ export class OrgService {
     negativeStockPolicy?: 'block' | 'warn' | 'allow';
     accountingMethod?: 'accrual' | 'cash';
     costingMethod?: 'weighted_average' | 'fifo' | 'lifo' | 'fefo';
+    journalEvidenceRequired?: boolean;
     requireTwoFactor?: boolean;
     sessionIdleMinutes?: number | null;
     sessionMaxHours?: number | null;
@@ -1334,6 +1336,26 @@ export class OrgService {
           summary: 'Negative stock policy changed',
           changes: { negativeStockPolicy: { from: before, to: input.negativeStockPolicy } },
         });
+      }
+      if (input.journalEvidenceRequired !== undefined) {
+        const changed = await tx.query(
+          `UPDATE tenant_settings SET journal_evidence_required=$1, updated_at=now() WHERE journal_evidence_required <> $1`,
+          [input.journalEvidenceRequired],
+        );
+        if (changed.rowCount)
+          await this.audit.record(tx, {
+            module: 'org',
+            action: 'setting_changed',
+            category: 'financial',
+            entityType: 'tenant_settings',
+            summary: `Evidence on manual journals ${input.journalEvidenceRequired ? 'required' : 'no longer required'}`,
+            changes: {
+              journalEvidenceRequired: {
+                from: !input.journalEvidenceRequired,
+                to: input.journalEvidenceRequired,
+              },
+            },
+          });
       }
       if (input.costingMethod) {
         const was = (await tx.query(`SELECT costing_method FROM tenant_settings FOR UPDATE`))

@@ -27,16 +27,12 @@ import {
   fiscalYearStart,
 } from './statements.logic.js';
 import type { TableColumn, TableDoc, TableRow } from './table-doc.js';
+import { filterNames, type Filters, NARROW, narrowed } from './narrow.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 const s = (v: bigint) => v.toString();
 const sum = (xs: bigint[]) => xs.reduce((a, b) => a + b, 0n);
 
-export interface Filters {
-  branchId?: string;
-  projectId?: string;
-  fundId?: string;
-}
 export type Compare = 'previous_period' | 'previous_year';
 export type TrialView = 'adjusted' | 'unadjusted' | 'post_closing';
 type Basis = 'accrual' | 'cash';
@@ -101,24 +97,7 @@ export class StatementsService {
     };
   }
 
-  /** Checks what the statement is narrowed to, and names it for the heading and the export. */
-  private async filters(tx: Tx, f: Filters): Promise<string[]> {
-    const out: string[] = [];
-    const scope = currentContext()?.branchScope;
-    if (f.branchId && scope && scope !== 'all' && !scope.includes(f.branchId))
-      throw fail('BRANCH_FORBIDDEN', 403, 'You do not work in that branch');
-    for (const [label, table, id] of [
-      ['Branch', 'branches', f.branchId],
-      ['Project', 'projects', f.projectId],
-      ['Fund', 'islamic_funds', f.fundId],
-    ] as const) {
-      if (!id) continue;
-      const r = (await tx.query(`SELECT name FROM ${table} WHERE id=$1`, [id])).rows[0];
-      if (!r) throw fail('FILTER_NOT_FOUND', 404, `${label} not found`);
-      out.push(`${label}: ${r.name}`);
-    }
-    return out;
-  }
+  private filters = filterNames;
 
   private range(q: { from?: string; to?: string }, fyStart: number): Span {
     const to = q.to ?? this.today();
@@ -148,13 +127,6 @@ export class StatementsService {
   // ------------------------------------------------------------ reading the ledger
 
   /** `$1` to `$3` narrow the lines; the caller's own parameters follow. */
-  private static readonly NARROW = `
-    ($1::uuid IS NULL OR COALESCE(jl.branch_id, je.branch_id) = $1)
-    AND ($2::uuid IS NULL OR jl.project_id = $2 OR (jl.project_id IS NULL AND EXISTS (
-          SELECT 1 FROM entry_projects ep WHERE ep.source_type = je.source_type AND ep.source_id = je.source_id AND ep.project_id = $2)))
-    AND ($3::uuid IS NULL OR jl.fund_id = $3)`;
-  private narrow = (f: Filters) => [f.branchId ?? null, f.projectId ?? null, f.fundId ?? null];
-
   /** Debits and credits of every account between two dates. `where` further limits the entries. */
   private async sums(
     tx: Tx,
@@ -166,9 +138,9 @@ export class StatementsService {
     const r = await tx.query(
       `SELECT jl.account_id AS id, SUM(jl.debit) AS d, SUM(jl.credit) AS c
          FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
-        WHERE ${StatementsService.NARROW} AND ($4::date IS NULL OR je.entry_date >= $4::date) AND je.entry_date <= $5::date
+        WHERE ${NARROW} AND ($7::date IS NULL OR je.entry_date >= $7::date) AND je.entry_date <= $8::date
           AND (${where}) GROUP BY jl.account_id`,
-      [...this.narrow(f), from, to],
+      [...narrowed(f), from, to],
     );
     return new Map(r.rows.map((x) => [x.id as string, { d: BigInt(x.d), c: BigInt(x.c) }]));
   }
@@ -1095,6 +1067,14 @@ export class StatementsService {
         branches: branches.filter((b) => scope === 'all' || scope.includes(b.id)),
         projects: await read(`SELECT id, name FROM projects ORDER BY name LIMIT 500`),
         funds: await read(`SELECT id, name FROM islamic_funds ORDER BY name LIMIT 500`),
+        departments: await read(`SELECT id, name FROM departments ORDER BY name`),
+        contacts: await read(`SELECT id, name FROM contacts ORDER BY name, id LIMIT 2000`),
+        // only worth offering once something has been recorded in one
+        currencies: (
+          await tx.query(
+            `SELECT DISTINCT currency FROM journal_lines WHERE currency IS NOT NULL ORDER BY currency`,
+          )
+        ).rows.map((x) => x.currency as string),
       };
     });
   }

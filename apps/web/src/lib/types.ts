@@ -30,6 +30,10 @@ export interface Invoice {
 
   receivableAccount?: { code: string; name: string } | null;
   number: string | null;
+  /** a debit note is an extra charge on `relatedInvoice` */
+  kind?: 'invoice' | 'debit_note';
+  kindReason?: string | null;
+  relatedInvoice?: { id: string; number: string } | null;
   status: string;
 
   workflowId?: string | null;
@@ -394,6 +398,7 @@ export interface BillRow {
   supplierRef: string | null;
   status: string;
   contact: { id: string; name: string };
+  department?: { id: string; name: string } | null;
   billDate: string;
   dueDate: string;
   total: string;
@@ -425,6 +430,9 @@ export interface Bill {
   supplierRef: string | null;
   status: string;
   contact: { id: string; name: string };
+  department?: { id: string; name: string } | null;
+  branchId?: string | null;
+  projectId?: string | null;
   billDate: string;
   dueDate: string;
   totals: {
@@ -478,6 +486,7 @@ export interface Requisition {
   requester: { id: string; name: string };
   employee?: { id: string; name: string } | null;
   payee: { id: string; name: string } | null;
+  department?: { id: string; name: string } | null;
   neededBy: string | null;
   workflowId: string;
   paidAt: string | null;
@@ -663,6 +672,10 @@ export interface StatementLine {
     at: string;
     booked: boolean;
   } | null;
+  /** days it has waited for a match; null once matched */
+  waiting: number | null;
+  /** who is finding out about it */
+  assigned: { userId: string; name: string; note: string | null; at: string } | null;
 }
 export interface LedgerLine {
   id: string;
@@ -705,6 +718,8 @@ export interface Reconciliation {
 
 export interface SupplierCreditNote {
   id: string;
+  /** a debit note is one the business raised itself */
+  kind?: 'credit_note' | 'debit_note';
   number: string | null;
   supplierRef: string | null;
   status: string;
@@ -795,6 +810,7 @@ export interface Expense {
   state: string;
   claimant: { id: string; name: string };
   category: { id: string; code: string; name: string };
+  department?: { id: string; name: string } | null;
   amount: string;
   date: string;
   description: string;
@@ -829,6 +845,13 @@ export interface ChartAccount {
   description: string | null;
   isControl: boolean;
   normalBalance: 'debit' | 'credit';
+  /** the only currency it takes; null for any */
+  currency: string | null;
+  taxRate: { id: string; name: string } | null;
+  /** the only fund whose money it may hold */
+  fund: { id: string; name: string } | null;
+  validFrom: string | null;
+  validTo: string | null;
   /** its number before the business moved to the standard chart */
   formerCode: string | null;
 

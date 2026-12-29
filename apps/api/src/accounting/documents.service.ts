@@ -177,6 +177,7 @@ export class DocumentsService {
     return this.db.forTenant(tenantId, async (tx) => {
       const co = await this.company(tx, inv.branchId);
       const { settings, base } = await this.look(tx);
+      const debitNote = inv.kind === 'debit_note';
       const discount = BigInt(inv.totals.discount);
       const settled = BigInt(inv.settled);
       const full = await this.party(tx, inv.contact.id);
@@ -200,13 +201,16 @@ export class DocumentsService {
       return {
         ...base,
         company: { name: co.name, lines: co.lines, logo: co.logo },
-        kind: 'INVOICE',
+        kind: debitNote ? 'DEBIT NOTE' : 'INVOICE',
         number: inv.number,
         status: inv.status,
         watermark:
           inv.status === 'draft' ? 'DRAFT' : inv.status === 'cancelled' ? 'CANCELLED' : undefined,
         meta: [
-          ['Invoice date', inv.issueDate],
+          [debitNote ? 'Date' : 'Invoice date', inv.issueDate],
+          ...(inv.relatedInvoice
+            ? ([['On invoice', inv.relatedInvoice.number]] as Array<[string, string]>)
+            : []),
           ['Due date', inv.dueDate],
           ['Currency', inv.currency],
           ...(inv.salesPerson
@@ -263,7 +267,9 @@ export class DocumentsService {
                 lines: [...payLines, `Please quote ${inv.number} as the payment reference.`],
               }
             : undefined,
-        notes: inv.notes,
+        notes: [debitNote && inv.kindReason ? `Reason: ${inv.kindReason}` : null, inv.notes]
+          .filter(Boolean)
+          .join('\n'),
         terms: settings.terms,
         signatures: settings.showSignatures
           ? [
@@ -273,9 +279,16 @@ export class DocumentsService {
           : undefined,
         qr:
           settings.showQrCode && issued
-            ? qrText(co.name, 'Invoice', inv.number, inv.issueDate, BigInt(inv.totals.total), {
-                'Balance due': BigInt(inv.outstanding),
-              })
+            ? qrText(
+                co.name,
+                debitNote ? 'Debit note' : 'Invoice',
+                inv.number,
+                inv.issueDate,
+                BigInt(inv.totals.total),
+                {
+                  'Balance due': BigInt(inv.outstanding),
+                },
+              )
             : null,
       };
     });
@@ -722,6 +735,7 @@ export class DocumentsService {
         hasLogo: Boolean(co.logo),
       },
       number: inv.number,
+      kind: inv.kind,
       status: inv.status,
       billTo: inv.contact.name,
       issueDate: inv.issueDate,

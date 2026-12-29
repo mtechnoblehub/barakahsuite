@@ -7,6 +7,7 @@ import type { z } from 'zod';
 import type {
   allocationsSchema,
   creditNoteSchema,
+  debitNoteSchema,
   invoiceSchema,
   receiptSchema,
   SettlementChannel,
@@ -339,6 +340,36 @@ export class SalesService implements OnModuleInit {
     return this.getIn(tx, id);
   }
 
+  /** An extra charge on top of an invoice already sent. It is billed, approved, paid and aged as an invoice is. */
+  async createDebitNote(a: Actor, i: z.infer<typeof debitNoteSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const on = (
+        await tx.query(
+          `SELECT contact_id, status, branch_id, project_id, vat_withheld, issue_date::text AS d FROM sales_invoices WHERE id=$1`,
+          [i.invoiceId],
+        )
+      ).rows[0];
+      if (!on) throw fail('INVOICE_NOT_FOUND', 404, 'Invoice not found');
+      if (on.status !== 'issued')
+        throw fail('INVOICE_NOT_ISSUED', 409, 'Only an issued invoice can have a debit note');
+      if (i.issueDate < on.d) throw fail('DATE_TOO_EARLY', 422, 'The date is before the invoice');
+      const draft = await this.createDraftIn(tx, a, {
+        contactId: on.contact_id,
+        issueDate: i.issueDate,
+        ...(i.dueDate ? { dueDate: i.dueDate } : {}),
+        ...(on.branch_id ? { branchId: on.branch_id } : {}),
+        projectId: on.project_id,
+        vatWithheld: on.vat_withheld,
+        lines: i.lines,
+      });
+      await tx.query(
+        `UPDATE sales_invoices SET kind='debit_note', related_invoice_id=$2, kind_reason=$3 WHERE id=$1`,
+        [draft.id, i.invoiceId, i.reason],
+      );
+      return this.getIn(tx, draft.id);
+    });
+  }
+
   private async checkRevenueAccounts(tx: Tx, lines: ReturnType<typeof buildLines>) {
     const ids = [...new Set(lines.map((l) => l.revenueAccountId).filter((x): x is string => !!x))];
     if (!ids.length) return;
@@ -597,9 +628,12 @@ export class SalesService implements OnModuleInit {
       ? ((await tx.query(`SELECT invoice_prefix FROM branches WHERE id=$1`, [inv.branch_id]))
           .rows[0]?.invoice_prefix as string | null | undefined)
       : null;
-    const number = own
-      ? await this.nextNumber(tx, a.tenantId, 'sales_invoice', `${own}-`, `prefix:${own}`)
-      : await this.nextNumber(tx, a.tenantId, 'sales_invoice', 'INV-');
+    const debitNote = inv.kind === 'debit_note';
+    const number = debitNote
+      ? await this.nextNumber(tx, a.tenantId, 'debit_note', 'DN-')
+      : own
+        ? await this.nextNumber(tx, a.tenantId, 'sales_invoice', `${own}-`, `prefix:${own}`)
+        : await this.nextNumber(tx, a.tenantId, 'sales_invoice', 'INV-');
     // Any non-tracked items that still carry a static cost_price add their line cost alongside weighted-average stock COGS.
     const untrackedCost = BigInt(
       (
@@ -619,7 +653,7 @@ export class SalesService implements OnModuleInit {
       sourceId: id,
       branchId: inv.branch_id ?? undefined,
       currency: inv.currency,
-      memo: `Invoice ${number} to ${c.name}`,
+      memo: `${debitNote ? 'Debit note' : 'Invoice'} ${number} to ${c.name}`,
       postedBy: a.userId,
       lines: invoiceLines(
         t,
@@ -640,7 +674,7 @@ export class SalesService implements OnModuleInit {
       category: 'financial',
       entityType: 'sales_invoice',
       entityId: id,
-      summary: `Invoice ${number} issued to ${c.name}`,
+      summary: `${debitNote ? 'Debit note' : 'Invoice'} ${number} issued to ${c.name}`,
       changes: {
         total: { from: null, to: t.total.toString() },
         number: { from: null, to: number },
@@ -706,12 +740,13 @@ export class SalesService implements OnModuleInit {
                 w.state AS wf_state, w.approvals AS wf_approvals, w.required_approvals AS wf_required,
                 sp.name AS sales_person_name, loc.label AS location_label, loc.address AS location_address,
                 loc.phone AS location_phone, loc.contact_person AS location_person,
-                b.code AS branch_code, b.name AS branch_name, p.code AS project_code, p.name AS project_name
+                b.code AS branch_code, b.name AS branch_name, rel.number AS related_number, p.code AS project_code, p.name AS project_name
            FROM sales_invoices i JOIN contacts c ON c.id = i.contact_id AND c.tenant_id = i.tenant_id
            LEFT JOIN workflow_instances w ON w.id = i.workflow_id AND w.tenant_id = i.tenant_id
            LEFT JOIN users sp ON sp.id = i.sales_person_id
            LEFT JOIN contact_locations loc ON loc.id = i.location_id
            LEFT JOIN branches b ON b.id = i.branch_id
+           LEFT JOIN sales_invoices rel ON rel.id = i.related_invoice_id
            LEFT JOIN projects p ON p.id = i.project_id
           WHERE i.id=$1`,
         [id],
@@ -804,6 +839,11 @@ export class SalesService implements OnModuleInit {
       outstanding: (i.status === 'issued' ? total - settled : 0n).toString(),
       notes: i.notes,
       cancelReason: i.cancel_reason,
+      kind: i.kind as 'invoice' | 'debit_note',
+      kindReason: (i.kind_reason as string | null) ?? null,
+      relatedInvoice: i.related_invoice_id
+        ? { id: i.related_invoice_id as string, number: i.related_number as string }
+        : null,
       entryId: i.entry_id,
       lines: lines.map((l) => ({
         lineNo: l.line_no,
@@ -1109,6 +1149,19 @@ export class SalesService implements OnModuleInit {
           'RECEIPT_REFUNDED',
           409,
           'Part of this receipt was refunded. Reverse the refund first',
+        );
+      if (
+        (
+          await tx.query(
+            `SELECT 1 FROM document_adjustments WHERE receipt_id=$1 AND status IN ('posted','requested')`,
+            [id],
+          )
+        ).rowCount
+      )
+        throw fail(
+          'RECEIPT_DISPUTED',
+          409,
+          'This payment has a dispute. Reverse the dispute first',
         );
       const undo = (entryId: string) =>
         this.posting.reverse(tx, a.tenantId, entryId, {

@@ -18,6 +18,7 @@ import { api, newIdempotencyKey } from '@/lib/api';
 import { useSendOrKeep } from '@/lib/offline';
 import { lagosToday } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
+import { DepartmentSelect } from '@/components/department-select';
 import { useSession } from '@/lib/session';
 import type { Expense } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
@@ -38,6 +39,7 @@ export function ExpenseForm({ expense }: { expense?: Expense }) {
   }>('/projects', { limit: 200 }, { enabled: showProjects });
   const [categoryId, setCategoryId] = useState(expense?.category.id ?? '');
   const [projectId, setProjectId] = useState('');
+  const [departmentId, setDepartmentId] = useState(expense?.department?.id ?? '');
   const [amount, setAmount] = useState(
     expense ? formatNaira(expense.amount, { symbol: false }) : '',
   );
@@ -78,6 +80,7 @@ export function ExpenseForm({ expense }: { expense?: Expense }) {
         ...(methodId ? { paymentMethodId: methodId } : {}),
         ...(bankId && method !== 'cash' && paidBy === 'company' ? { bankAccountId: bankId } : {}),
         ...(projectId ? { projectId } : {}),
+        ...(departmentId || expense?.department ? { departmentId: departmentId || null } : {}),
       };
       if (expense) {
         const saved = await api<Expense>(`/accounting/expenses/${expense.id}`, {
@@ -189,6 +192,7 @@ export function ExpenseForm({ expense }: { expense?: Expense }) {
                 ))}
             </SelectField>
           )}
+          <DepartmentSelect value={departmentId} onChange={setDepartmentId} />
         </div>
         <TextField
           label="What was it for?"

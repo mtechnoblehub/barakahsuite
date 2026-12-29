@@ -25,6 +25,12 @@ import { useSession } from '@/lib/session';
 import type { InvoiceRow, Receipt } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
 import { whatsappUrl } from '@/lib/whatsapp';
+import {
+  AdjustmentModal,
+  DocumentAdjustments,
+  type NewAdjustment,
+  useAdjustments,
+} from '@/components/adjustments';
 import { CreditRefund } from '@/components/credit-refund';
 import { ReceiptPrintButton } from '@/components/receipt-print';
 
@@ -34,6 +40,8 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
   const qc = useQueryClient();
   const { can } = useSession();
   const q = useApi<Receipt>(`/accounting/receipts/${id}`);
+  const adjustments = useAdjustments({ receiptId: id });
+  const [disputing, setDisputing] = useState<NewAdjustment | null>(null);
   const isReversed = q.data?.status === 'reversed';
   const hasLeft = q.data ? !isReversed && q.data.unallocated !== '0' : false;
   const open = useApi<{ invoices: InvoiceRow[] }>(
@@ -54,6 +62,10 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
       </Alert>
     );
   const r = q.data;
+  // the bank can only take back card and online money that it has already paid out
+  const card = r.settlement
+    ? r.settlement.channel !== 'virtual_account' && Boolean(r.settlement.number)
+    : ['card', 'pos'].includes(r.method);
   const owing = (open.data?.invoices ?? []).filter((i) =>
     ['submitted', 'partially_paid', 'overdue'].includes(i.status),
   );
@@ -131,6 +143,20 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
                   </>
                 )}
               </>
+            )}
+            {!isReversed && card && can('accounting:payment:create') && (
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  setDisputing({
+                    kind: 'chargeback_opened',
+                    max: r.amount,
+                    about: { receiptId: r.id },
+                  })
+                }
+              >
+                Record a dispute
+              </Button>
             )}
             {!isReversed && can('accounting:payment:approve') && (
               <Button
@@ -287,6 +313,8 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
           )}
         </Card>
       )}
+      <DocumentAdjustments rows={adjustments.data?.adjustments ?? []} />
+      {disputing && <AdjustmentModal of={disputing} onClose={() => setDisputing(null)} />}
       {!isReversed && (
         <CreditRefund
           sourceType="receipt"

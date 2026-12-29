@@ -102,6 +102,14 @@ export const importStatementSchema = z
 
 export const matchSchema = z.object({ journalLineId: z.string().uuid() }).strict();
 
+/** Who is finding out about a line the books do not explain; null hands it back. */
+export const assignLineSchema = z
+  .object({
+    userId: z.string().uuid().nullable(),
+    note: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
 export const bookLineSchema = z
   .object({ accountId: z.string().uuid(), memo: text(200).optional() })
   .strict();

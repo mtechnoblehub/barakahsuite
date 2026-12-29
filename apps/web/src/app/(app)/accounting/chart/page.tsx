@@ -18,6 +18,7 @@ import { ChartAccountForm } from '@/components/chart-account-form';
 import { ChartImport } from '@/components/chart-import';
 import { ChartMove } from '@/components/chart-move';
 import { api, apiFile, saveFile } from '@/lib/api';
+import { showDate } from '@/lib/invoice-form';
 import { messageFor } from '@/lib/messages';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -32,11 +33,28 @@ const SECTIONS: Array<[ChartAccount['type'], string]> = [
   ['expense', 'Expenses'],
 ];
 
+/** What an account will take, in words. */
+const rulesOf = (a: ChartAccount) =>
+  [
+    a.currency && `Only ${a.currency}`,
+    a.fund && `Only for ${a.fund.name}`,
+    a.taxRate && `Tax: ${a.taxRate.name}`,
+    a.validFrom && `From ${showDate(a.validFrom)}`,
+    a.validTo && `Until ${showDate(a.validTo)}`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
 export default function ChartPage() {
   const { can } = useSession();
   const toast = useToast();
   const qc = useQueryClient();
-  const q = useApi<{ version: string; accounts: ChartAccount[] }>('/accounting/chart');
+  const q = useApi<{
+    version: string;
+    accounts: ChartAccount[];
+    taxRates: Array<{ id: string; name: string }>;
+    funds: Array<{ id: string; name: string }>;
+  }>('/accounting/chart');
   const [show, setShow] = useState<'active' | 'all'>('active');
   const [form, setForm] = useState<{ account?: ChartAccount; parentId?: string } | null>(null);
   const [importing, setImporting] = useState(false);
@@ -137,6 +155,7 @@ export default function ChartPage() {
                   <tr>
                     <th>Code</th>
                     <th>Name</th>
+                    <th>Normal balance</th>
                     <th className="num-col">Balance</th>
                     <th />
                   </tr>
@@ -156,8 +175,10 @@ export default function ChartPage() {
                           {a.isControl && <Badge tone="neutral">Control</Badge>}
                           {a.formerCode && <span className="muted small"> Was {a.formerCode}</span>}
                           {a.description && <div className="muted small">{a.description}</div>}
+                          {rulesOf(a) && <div className="muted small">{rulesOf(a)}</div>}
                         </div>
                       </td>
+                      <td>{a.isGroup ? '' : a.normalBalance === 'debit' ? 'Debit' : 'Credit'}</td>
                       <td className="num-col">
                         <Money kobo={a.isGroup ? a.total : a.balance} />
                       </td>
@@ -201,7 +222,7 @@ export default function ChartPage() {
                   ))}
                   {sec.items.length === 0 && (
                     <tr>
-                      <td colSpan={4} className="muted">
+                      <td colSpan={5} className="muted">
                         Nothing here yet.
                       </td>
                     </tr>
@@ -219,6 +240,8 @@ export default function ChartPage() {
           onClose={() => setForm(null)}
           accounts={q.data?.accounts ?? []}
           account={form.account}
+          taxRates={q.data?.taxRates ?? []}
+          funds={q.data?.funds ?? []}
           parentId={form.parentId}
         />
       )}

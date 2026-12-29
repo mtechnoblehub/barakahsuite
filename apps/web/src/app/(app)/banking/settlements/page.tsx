@@ -20,6 +20,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
+import { AdjustmentsTable, useAdjustments } from '@/components/adjustments';
 import { BankSelect } from '@/components/bank-select';
 import { ReasonModal } from '@/components/credit-refund';
 import { api } from '@/lib/api';
@@ -62,6 +63,7 @@ export default function SettlementsPage() {
   const q = useApi<Overview>('/accounting/settlements', undefined, {
     enabled: can('accounting:payment:read'),
   });
+  const disputes = useAdjustments({ group: 'chargeback' });
   const [pickedChannel, setChannel] = useState<SettlementChannel | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState(false);
@@ -299,6 +301,14 @@ export default function SettlementsPage() {
               </tbody>
             </table>
           </div>
+        </Card>
+      )}
+      {(disputes.data?.adjustments.length ?? 0) > 0 && (
+        <Card title="Disputed payments">
+          <p className="muted small">
+            Payments the bank took back after a customer complained. To add one, open its receipt.
+          </p>
+          <AdjustmentsTable rows={disputes.data!.adjustments} caption="Disputed payments" />
         </Card>
       )}
       <Modal open={open} onClose={() => setOpen(false)} title="Record a payout">

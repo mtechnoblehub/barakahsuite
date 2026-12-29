@@ -378,7 +378,17 @@ function LineRow({
               {l.matched.entryNo ? ` · entry ${l.matched.entryNo}` : ''}
             </Badge>
           ) : (
-            <span className="muted">Not yet</span>
+            <>
+              <span className="muted">
+                {l.waiting ? `Waiting ${l.waiting} ${l.waiting === 1 ? 'day' : 'days'}` : 'Not yet'}
+              </span>
+              {l.assigned && (
+                <div className="small">
+                  With {l.assigned.name}
+                  {l.assigned.note ? `: ${l.assigned.note}` : ''}
+                </div>
+              )}
+            </>
           )}
         </td>
         <td>
@@ -468,6 +478,7 @@ function LineRow({
                   </Button>
                 </div>
               )}
+              {open && !booking && canWrite && <AssignLine l={l} onDone={onDone} />}
               {booking && (
                 <div className="form-grid">
                   <SelectField
@@ -509,6 +520,53 @@ function LineRow({
         </tr>
       )}
     </>
+  );
+}
+
+/** Gives a line nobody can explain yet to someone, with a note. */
+function AssignLine({ l, onDone }: { l: StatementLine; onDone: (msg: string) => Promise<void> }) {
+  const s = useSubmit();
+  const people = useApi<{ people: Array<{ id: string; name: string }> }>(
+    '/accounting/statement-line-people',
+  );
+  const [who, setWho] = useState(l.assigned?.userId ?? '');
+  const [note, setNote] = useState(l.assigned?.note ?? '');
+  return (
+    <div className="form-grid">
+      <SelectField label="Who is finding out?" value={who} onChange={(e) => setWho(e.target.value)}>
+        <option value="">Nobody yet</option>
+        {people.data?.people.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </SelectField>
+      <TextField
+        label="Note"
+        value={note}
+        maxLength={300}
+        onChange={(e) => setNote(e.target.value)}
+        hint="For example: asked the bank on Monday."
+      />
+      <div style={{ alignSelf: 'end' }}>
+        <Button
+          small
+          variant="secondary"
+          loading={s.pending}
+          onClick={() =>
+            void s.run(async () => {
+              await api(`/accounting/statement-lines/${l.id}/assign`, {
+                method: 'POST',
+                body: { userId: who || null, ...(note.trim() ? { note: note.trim() } : {}) },
+              });
+              await onDone(who ? 'Saved who is finding out' : 'Nobody is on this line now');
+            })
+          }
+        >
+          Save
+        </Button>
+      </div>
+    </div>
   );
 }
 

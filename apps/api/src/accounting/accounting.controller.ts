@@ -31,7 +31,7 @@ import {
   updateItemSchema,
   JOURNAL_TYPE_CODES,
 } from '@barakah/contracts';
-import { RequireModule, RequirePermission } from '../access/require.decorators.js';
+import { RequireModule, RequirePermission, TenantMember } from '../access/require.decorators.js';
 import { DomainError } from '../common/domain-error.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
@@ -69,6 +69,17 @@ const journalQuery = z
     from: date.optional(),
     to: date.optional(),
     type: z.enum(JOURNAL_TYPE_CODES).optional(),
+    userId: z.string().uuid().optional(),
+    status: z.enum(['posted', 'reversed', 'reversal']).optional(),
+    min: z
+      .string()
+      .regex(/^\d{1,15}$/)
+      .optional(),
+    max: z
+      .string()
+      .regex(/^\d{1,15}$/)
+      .optional(),
+    fundId: z.string().uuid().optional(),
     ...page,
   })
   .strict();
@@ -148,6 +159,17 @@ export class AccountingController {
   @RequirePermission('accounting:journal:read')
   listJournals(@Query(new ZodValidationPipe(journalQuery)) q: z.infer<typeof journalQuery>) {
     return this.journals.list(actor().tenantId, q);
+  }
+  @Get('journal-options')
+  @RequirePermission('accounting:journal:read')
+  journalOptions() {
+    return this.journals.options(actor().tenantId);
+  }
+  /** names only, for the forms that say which department a cost belongs to */
+  @Get('departments')
+  @TenantMember()
+  departments() {
+    return this.journals.departments(actor().tenantId);
   }
   @Get('journal-entries/:id')
   @RequirePermission('accounting:journal:read')

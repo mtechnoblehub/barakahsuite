@@ -178,6 +178,12 @@ export default function ExpensePage({ params }: { params: Promise<{ id: string }
               <dt>What it was for</dt>
               <dd>{e.description}</dd>
             </>
+            {e.department && (
+              <>
+                <dt>Department</dt>
+                <dd>{e.department.name}</dd>
+              </>
+            )}
             {e.merchant && (
               <>
                 <dt>Paid to</dt>

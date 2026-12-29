@@ -130,12 +130,10 @@ export function InvoiceForm({
       tax_type: string;
       rate_bps: number;
       is_active: boolean;
+      effective_from: string | null;
+      effective_to: string | null;
     }>;
   }>('/accounting/tax-rates');
-  const whtRates = useMemo(
-    () => (taxRatesQ.data?.taxRates ?? []).filter((r) => r.tax_type === 'wht' && r.is_active),
-    [taxRatesQ.data],
-  );
   // the price list, offered as suggestions on the description; typing something else is always fine
   const catalogue = useApi<{ items: Item[] }>(
     '/accounting/items',
@@ -176,6 +174,18 @@ export function InvoiceForm({
     setProjectId(autoProject);
   }, [contactId, autoProject, prjQ.data, projectTouched]);
   const [issueDate, setIssueDate] = useState(invoice?.issueDate ?? lagosToday());
+  // the rates in force on the invoice's own date
+  const whtRates = useMemo(
+    () =>
+      (taxRatesQ.data?.taxRates ?? []).filter(
+        (r) =>
+          r.tax_type === 'wht' &&
+          r.is_active &&
+          (!r.effective_from || r.effective_from <= issueDate) &&
+          (!r.effective_to || r.effective_to >= issueDate),
+      ),
+    [taxRatesQ.data, issueDate],
+  );
   const [dueDate, setDueDate] = useState(invoice?.dueDate ?? '');
   const [notes, setNotes] = useState(invoice?.notes ?? '');
   // Which income account the invoice earns into: Product sales, Service income... Blank is the company's default Sales account.

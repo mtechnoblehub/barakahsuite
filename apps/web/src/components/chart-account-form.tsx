@@ -1,5 +1,5 @@
 'use client';
-import { ACCOUNT_CLASSES, type AccountClass } from '@barakah/contracts';
+import { ACCOUNT_CLASSES, type AccountClass, JOURNAL_CURRENCIES } from '@barakah/contracts';
 import { Button, Modal, SelectField, TextField, useToast } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
@@ -23,12 +23,16 @@ export function ChartAccountForm({
   accounts,
   account,
   parentId: presetParent,
+  taxRates,
+  funds,
 }: {
   open: boolean;
   onClose: () => void;
   accounts: ChartAccount[];
   account?: ChartAccount;
   parentId?: string;
+  taxRates: Array<{ id: string; name: string }>;
+  funds: Array<{ id: string; name: string }>;
 }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -42,6 +46,25 @@ export function ChartAccountForm({
   const [ownClass, setClass] = useState(account?.accountClass ?? 'general');
   const [term, setTerm] = useState<string>(account?.term ?? '');
   const [description, setDescription] = useState(account?.description ?? '');
+  const was = {
+    currency: account?.currency ?? '',
+    taxRateId: account?.taxRate?.id ?? '',
+    fundId: account?.fund?.id ?? '',
+    validFrom: account?.validFrom ?? '',
+    validTo: account?.validTo ?? '',
+  };
+  const [rules, setRules] = useState(was);
+  const rule = (k: keyof typeof was) => ({
+    value: rules[k],
+    onChange: (e: { target: { value: string } }) =>
+      setRules((r) => ({ ...r, [k]: e.target.value })),
+  });
+  // only what was changed is sent, so an account the system posts to can still be renamed
+  const changedRules = Object.fromEntries(
+    (Object.keys(was) as Array<keyof typeof was>)
+      .filter((k) => !group && rules[k] !== was[k])
+      .map((k) => [k, rules[k] || null]),
+  );
   const [tried, setTried] = useState(false);
   const s = useSubmit();
   const editing = Boolean(account);
@@ -70,6 +93,7 @@ export function ChartAccountForm({
             ...(codeLocked ? {} : { code: code.trim() }),
             name: name.trim(),
             description: description.trim(),
+            ...changedRules,
             ...(!classLocked && classChanged ? { accountClass } : {}),
             ...(hasTerm && term !== (account!.term ?? '') ? { term: term || null } : {}),
             ...((account!.isSystem && !account!.isGroup) || parentId === (account!.parentId ?? '')
@@ -86,6 +110,7 @@ export function ChartAccountForm({
             type,
             ...(parentId ? { parentId } : {}),
             isGroup: group,
+            ...changedRules,
             ...(description.trim() ? { description: description.trim() } : {}),
             ...(!group && accountClass ? { accountClass } : {}),
             ...(hasTerm && term ? { term } : {}),
@@ -198,6 +223,49 @@ export function ChartAccountForm({
             hint="Optional."
           />
         </div>
+        {!group && (
+          <details className="stack" open={Object.values(was).some(Boolean) || undefined}>
+            <summary>What it will take (optional)</summary>
+            <div className="form-grid">
+              <SelectField
+                label="Currency"
+                {...rule('currency')}
+                hint="Entries in any other currency are refused."
+              >
+                <option value="">Any currency</option>
+                {JOURNAL_CURRENCIES.map((c) => (
+                  <option key={c} value={c}>
+                    Only {c}
+                  </option>
+                ))}
+              </SelectField>
+              {funds.length > 0 && (
+                <SelectField
+                  label="Fund"
+                  {...rule('fundId')}
+                  hint="Money of any other fund is refused."
+                >
+                  <option value="">Any fund, or none</option>
+                  {funds.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      Only {f.name}
+                    </option>
+                  ))}
+                </SelectField>
+              )}
+              <SelectField label="Tax rate" {...rule('taxRateId')} hint="The tax it goes with.">
+                <option value="">None</option>
+                {taxRates.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </SelectField>
+              <TextField label="First day in use" type="date" {...rule('validFrom')} />
+              <TextField label="Last day in use" type="date" {...rule('validTo')} />
+            </div>
+          </details>
+        )}
         <div className="modal-actions">
           <Button allowReadOnly type="button" variant="ghost" onClick={onClose}>
             Cancel

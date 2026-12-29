@@ -24,7 +24,10 @@ import { useSubmit } from '@/lib/use-submit';
 
 function NewSupplierCreditNote() {
   const { can } = useSession();
-  const billId = useSearchParams().get('billId') ?? '';
+  const params = useSearchParams();
+  const billId = params.get('billId') ?? '';
+  // a debit note is the same claim, raised by the business before the supplier agrees
+  const debit = params.get('kind') === 'debit_note';
   const router = useRouter();
   const toast = useToast();
   const qc = useQueryClient();
@@ -74,6 +77,7 @@ function NewSupplierCreditNote() {
         method: 'POST',
         body: {
           billId,
+          ...(debit ? { kind: 'debit_note' } : {}),
           issueDate: date,
           reason: reason.trim(),
           ...(ref.trim() ? { supplierRef: ref.trim() } : {}),
@@ -90,15 +94,19 @@ function NewSupplierCreditNote() {
         },
       });
       await qc.invalidateQueries();
-      toast('Supplier credit note saved as a draft');
+      toast(`${debit ? 'Debit note' : 'Supplier credit note'} saved as a draft`);
       router.push(`/accounting/supplier-credit-notes/${cn.id}`);
     });
   };
   return (
     <>
       <PageHead
-        title="Supplier credit note"
-        sub={`Against bill ${b.number ?? 'draft'} from ${b.contact.name}. Choose how much of each item the supplier is crediting you.`}
+        title={debit ? 'Debit note to a supplier' : 'Supplier credit note'}
+        sub={
+          debit
+            ? `You are claiming money back from ${b.contact.name} on bill ${b.number ?? 'draft'}. Choose how much of each item.`
+            : `Against bill ${b.number ?? 'draft'} from ${b.contact.name}. Choose how much of each item the supplier is crediting you.`
+        }
       />
       <Card>
         <form onSubmit={submit} noValidate>
@@ -169,10 +177,10 @@ function NewSupplierCreditNote() {
               required
             />
             <TextField
-              label="Supplier’s credit note number"
+              label={debit ? 'Supplier’s reference' : 'Supplier’s credit note number'}
               value={ref}
               onChange={(e) => setRef(e.target.value)}
-              hint="Optional: the number on their document."
+              hint={debit ? 'Optional.' : 'Optional: the number on their document.'}
             />
           </div>
           <TextAreaField
@@ -183,7 +191,9 @@ function NewSupplierCreditNote() {
             maxLength={500}
             error={
               tried && reason.trim().length < 1
-                ? 'Say why the supplier is crediting you.'
+                ? debit
+                  ? 'Say why you are claiming this.'
+                  : 'Say why the supplier is crediting you.'
                 : undefined
             }
           />
@@ -192,7 +202,7 @@ function NewSupplierCreditNote() {
           )}
           <div className="form-actions submit-first">
             <Button type="submit" loading={s.pending}>
-              Save credit note
+              {debit ? 'Save debit note' : 'Save credit note'}
             </Button>
             <Link className="btn btn-ghost" href={`/accounting/bills/${b.id}`}>
               Cancel

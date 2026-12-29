@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { journalSchema } from './journal.js';
+import { journalFields } from './journal.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 
@@ -40,9 +40,9 @@ export type TemplateFrequency = (typeof TEMPLATE_FREQUENCIES)[number];
 export const journalTemplateSchema = z
   .object({
     name: z.string().trim().min(2).max(120),
-    memo: journalSchema.shape.memo,
-    type: journalSchema.shape.type,
-    lines: journalSchema.shape.lines,
+    memo: journalFields.memo,
+    type: journalFields.type,
+    lines: journalFields.lines,
     /** left out: a template used by hand */
     frequency: z.enum(TEMPLATE_FREQUENCIES).optional(),
     firstDate: date.optional(),

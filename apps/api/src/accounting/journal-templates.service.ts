@@ -294,7 +294,7 @@ export class JournalTemplatesService {
           await step('submit');
           if ((await step('approve')).state !== 'approved')
             throw fail('NEEDS_ANOTHER_APPROVAL', 409, 'It needs one more approval');
-          await this.journals.postIn(tx, { tenantId, userId: t.auto_post_by }, j.id);
+          await this.journals.postIn(tx, { tenantId, userId: t.auto_post_by }, j.id, true);
           await tx.query('RELEASE SAVEPOINT auto_post');
           posted++;
         } catch (e) {

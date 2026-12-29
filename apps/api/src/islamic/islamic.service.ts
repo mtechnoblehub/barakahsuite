@@ -10,6 +10,7 @@ import {
   type createIslamicFundSchema,
   type createQardHasanLoanSchema,
   type createWaqfAssetSchema,
+  type updateWaqfAssetSchema,
   type createZakahAssessmentSchema,
   type decideDisbursementSchema,
   type recordDonationSchema,
@@ -1780,6 +1781,8 @@ export class IslamicService {
           `SELECT w.id, w.asset_code, w.name, w.asset_type, w.capital_value_kobo::text,
                   w.purpose, w.acquired_date::text, w.status, w.acquisition_type, w.donor_name,
                   w.fund_id, f.name AS fund_name, f.treatment, w.book_value_kobo::text,
+                  w.deed_reference, w.deed_date::text, w.beneficiaries,
+                  (SELECT count(*)::int FROM attachments t WHERE t.entity_type='waqf_asset' AND t.entity_id = w.id) AS documents,
                   COALESCE((SELECT SUM(t.amount_kobo) FROM waqf_transactions t WHERE t.waqf_asset_id = w.id AND t.txn_type = 'income'), 0)::text AS total_income_kobo,
                   COALESCE((SELECT SUM(t.amount_kobo) FROM waqf_transactions t WHERE t.waqf_asset_id = w.id AND t.txn_type = 'expense'), 0)::text AS total_expense_kobo,
                   COALESCE((SELECT SUM(t.amount_kobo) FROM waqf_transactions t WHERE t.waqf_asset_id = w.id AND t.txn_type = 'distribution'), 0)::text AS total_distributed_kobo
@@ -1808,8 +1811,8 @@ export class IslamicService {
       const id = randomUUID();
       await tx.query(
         `INSERT INTO waqf_assets (id, tenant_id, asset_code, name, asset_type, capital_value_kobo, purpose, acquired_date,
-                                  acquisition_type, donor_name)
-         VALUES ($1, $2, $3, $4, $5, $6::bigint, $7, $8::date, $9, $10)`,
+                                  acquisition_type, donor_name, deed_reference, deed_date, beneficiaries)
+         VALUES ($1, $2, $3, $4, $5, $6::bigint, $7, $8::date, $9, $10, $11, $12::date, $13::jsonb)`,
         [
           id,
           tenantId,
@@ -1821,6 +1824,9 @@ export class IslamicService {
           input.acquiredDate,
           input.acquisitionType,
           input.acquisitionType === 'donated' ? input.donorName?.trim() || null : null,
+          input.deedReference || null,
+          input.deedDate ?? null,
+          JSON.stringify(input.beneficiaries ?? []),
         ],
       );
       const entryId = input.fundId
@@ -1830,6 +1836,44 @@ export class IslamicService {
           })
         : null;
       return { id, entryId };
+    });
+  }
+
+  /** The deed, the beneficiaries and the purpose. What it is worth changes only through the books. */
+  async updateWaqfAsset(tenantId: string, id: string, i: z.infer<typeof updateWaqfAssetSchema>) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const cur = (
+        await tx.query(
+          `SELECT name, purpose, deed_reference, deed_date::text, beneficiaries FROM waqf_assets WHERE id=$1 FOR UPDATE`,
+          [id],
+        )
+      ).rows[0];
+      if (!cur) throw fail('WAQF_ASSET_NOT_FOUND', 404, 'Waqf asset not found');
+      const next = {
+        purpose: i.purpose ?? cur.purpose,
+        deedReference: i.deedReference === undefined ? cur.deed_reference : i.deedReference || null,
+        deedDate: i.deedDate === undefined ? cur.deed_date : i.deedDate,
+        beneficiaries: i.beneficiaries ?? cur.beneficiaries,
+      };
+      await tx.query(
+        `UPDATE waqf_assets SET purpose=$2, deed_reference=$3, deed_date=$4::date, beneficiaries=$5::jsonb WHERE id=$1`,
+        [id, next.purpose, next.deedReference, next.deedDate, JSON.stringify(next.beneficiaries)],
+      );
+      await this.audit.record(tx, {
+        module: 'islamic',
+        action: 'waqf_asset_edited',
+        category: 'financial',
+        entityType: 'waqf_asset',
+        entityId: id,
+        summary: `Waqf asset ${cur.name}: deed or beneficiaries changed`,
+        changes: {
+          purpose: { from: cur.purpose, to: next.purpose },
+          deedReference: { from: cur.deed_reference, to: next.deedReference },
+          deedDate: { from: cur.deed_date, to: next.deedDate },
+          beneficiaries: { from: cur.beneficiaries, to: next.beneficiaries },
+        },
+      });
+      return { id };
     });
   }
 

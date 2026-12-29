@@ -14,6 +14,7 @@ import {
   RowActions,
   SelectField,
   Skeleton,
+  TextAreaField,
   TextField,
   useToast,
 } from '@barakah/ui';
@@ -23,10 +24,28 @@ import { useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
 import { lagosToday as today } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
+import { Attachments } from '@/components/attachments';
 import { useSession } from '@/lib/session';
 import { ExportRows, nairaCell } from '@/components/list-export';
 import { Actions, formStyle } from '@/components/foundation/forms';
 import type { FundsData } from '@/lib/foundation';
+
+interface Named {
+  name: string;
+  sharePercent?: number;
+}
+/** One beneficiary on a line, with a share if the deed gives one: "Orphans home, 60%". */
+const readBeneficiaries = (text: string): Named[] =>
+  text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const m = /^(.*?)[,\s]+(\d+(?:\.\d+)?)\s*%$/.exec(l);
+      return m ? { name: m[1]!.trim(), sharePercent: Number(m[2]) } : { name: l };
+    });
+const beneficiaryText = (b: Named) =>
+  b.sharePercent === undefined ? b.name : `${b.name}, ${b.sharePercent}%`;
 
 interface WaqfData {
   assets: Array<{
@@ -39,6 +58,10 @@ interface WaqfData {
     acquired_date: string;
     acquisition_type?: 'purchased' | 'built' | 'donated';
     donor_name?: string | null;
+    deed_reference: string | null;
+    deed_date: string | null;
+    beneficiaries: Named[];
+    documents: number;
     fund_id: string | null;
     fund_name: string | null;
     book_value_kobo: string | null;
@@ -69,6 +92,16 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
   const [acqDate, setAcqDate] = useState(today());
   const [acquisition, setAcquisition] = useState<'purchased' | 'built' | 'donated'>('donated');
   const [donorName, setDonorName] = useState('');
+
+  const [deedRef, setDeedRef] = useState('');
+  const [deedDate, setDeedDate] = useState('');
+  const [named, setNamed] = useState('');
+  const [deed, setDeed] = useState<WaqfData['assets'][number] | null>(null);
+  const deedBody = {
+    deedReference: deedRef.trim(),
+    deedDate: deedDate || null,
+    beneficiaries: readBeneficiaries(named),
+  };
 
   const [txnTarget, setTxnTarget] = useState<WaqfData['assets'][number] | null>(null);
   const [txnType, setTxnType] = useState<WaqfTxnType>('income');
@@ -117,6 +150,7 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
           acquisitionType: acquisition,
           donorName: acquisition === 'donated' ? donorName.trim() || undefined : undefined,
           fundId: fundId || undefined,
+          ...deedBody,
         },
       });
       await refresh();
@@ -168,6 +202,53 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
     }
   };
 
+  const openDeed = (a: WaqfData['assets'][number] | null) => {
+    setDeedRef(a?.deed_reference ?? '');
+    setDeedDate(a?.deed_date ?? '');
+    setNamed((a?.beneficiaries ?? []).map(beneficiaryText).join('\n'));
+    if (a) setDeed(a);
+    else setAssetOpen(true);
+  };
+  const saveDeed = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!deed) return;
+    setBusy(true);
+    try {
+      await api(`/islamic/waqf/assets/${deed.id}`, { method: 'PATCH', body: deedBody });
+      await refresh();
+      toast('Deed and beneficiaries saved', 'success');
+      setDeed(null);
+    } catch (err) {
+      toast((err as Error).message, 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const deedFields = (
+    <>
+      <div className="form-row">
+        <TextField
+          label="Deed reference (optional)"
+          value={deedRef}
+          maxLength={120}
+          onChange={(e) => setDeedRef(e.target.value)}
+        />
+        <TextField
+          label="Deed date"
+          type="date"
+          value={deedDate}
+          onChange={(e) => setDeedDate(e.target.value)}
+        />
+      </div>
+      <TextAreaField
+        label="Named beneficiaries (optional)"
+        value={named}
+        onChange={(e) => setNamed(e.target.value)}
+        hint="One on each line. Add a share if the deed gives one: Orphans home, 60%"
+      />
+    </>
+  );
+
   const intoBooks = async (e: FormEvent) => {
     e.preventDefault();
     if (!booking) return;
@@ -200,6 +281,12 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
           { title: 'Type', value: (r) => r.asset_type },
           { title: 'How it came', value: (r) => r.acquisition_type ?? 'donated' },
           { title: 'Donor', value: (r) => r.donor_name ?? '' },
+          { title: 'Deed reference', value: (r) => r.deed_reference ?? '' },
+          { title: 'Deed date', value: (r) => r.deed_date ?? '' },
+          {
+            title: 'Beneficiaries',
+            value: (r) => r.beneficiaries.map(beneficiaryText).join('; '),
+          },
           { title: 'Fund', value: (r) => r.fund_name ?? '' },
           {
             title: 'Value in the books',
@@ -214,9 +301,7 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
           { title: 'Available to distribute', value: (r) => nairaCell(r.distributableIncomeKobo) },
         ]}
       />
-      {can('islamic:waqf:create') && (
-        <Button onClick={() => setAssetOpen(true)}>Add Waqf Asset</Button>
-      )}
+      {can('islamic:waqf:create') && <Button onClick={() => openDeed(null)}>Add Waqf Asset</Button>}
     </div>
   );
 
@@ -289,6 +374,22 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
                               : `Donated${a.donor_name ? ` by ${a.donor_name}` : ''}`}
                           {a.fund_name ? `, ${a.fund_name}` : ''}
                         </div>
+                        {(a.deed_reference || a.documents > 0) && (
+                          <div className="small muted">
+                            {[
+                              a.deed_reference && `Deed ${a.deed_reference}`,
+                              a.documents > 0 &&
+                                `${a.documents} ${a.documents === 1 ? 'document' : 'documents'}`,
+                            ]
+                              .filter(Boolean)
+                              .join(', ')}
+                          </div>
+                        )}
+                        {a.beneficiaries.length > 0 && (
+                          <div className="small muted">
+                            For {a.beneficiaries.map(beneficiaryText).join('; ')}
+                          </div>
+                        )}
                         {!a.fund_id && <Badge tone="warning">Not in your books</Badge>}
                       </td>
                       <td className="num num-col">
@@ -314,6 +415,11 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
                                 setTxnType('income');
                                 setTxnTarget(a);
                               },
+                            },
+                            {
+                              label: 'Deed and beneficiaries',
+                              hidden: !can('islamic:waqf:create'),
+                              onSelect: () => openDeed(a),
                             },
                             {
                               label: 'Bring into the books',
@@ -416,6 +522,7 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
             value={purpose}
             onChange={(e) => setPurpose(e.target.value)}
           />
+          {deedFields}
           <div className="actions" style={{ justifyContent: 'flex-end' }}>
             <Button type="button" variant="secondary" onClick={() => setAssetOpen(false)}>
               Cancel
@@ -425,6 +532,20 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        open={Boolean(deed)}
+        onClose={() => setDeed(null)}
+        title={`Deed of ${deed?.name ?? ''}`}
+      >
+        <form onSubmit={saveDeed} style={formStyle}>
+          {deedFields}
+          <Actions onCancel={() => setDeed(null)} busy={busy} label="Save" />
+        </form>
+        {deed && (
+          <Attachments type="waqf_asset" id={deed.id} canAdd title="The deed and its documents" />
+        )}
       </Modal>
 
       <Modal

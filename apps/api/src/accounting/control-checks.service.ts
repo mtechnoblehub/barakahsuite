@@ -192,6 +192,47 @@ export class ControlChecksService {
         'Virtual account payments not matched',
         '/banking',
       );
+      const ADJ = (plus: string, minus: string) =>
+        `SELECT SUM(CASE WHEN kind = ANY('{${plus}}') THEN amount WHEN kind = ANY('{${minus}}') THEN -amount ELSE 0 END) AS v
+           FROM document_adjustments WHERE status = 'posted'`;
+      add(
+        'bad_debt_allowance',
+        'Set aside for customers who may not pay',
+        -(await this.books(tx, ['CREDIT_LOSS_ALLOWANCE'])),
+        (await one(ADJ('bad_debt_allowance', 'bad_debt_release'))) -
+          (await one(
+            `SELECT SUM(from_allowance) AS v FROM document_adjustments WHERE status = 'posted'`,
+          )),
+        'Bad debt records',
+        '/accounting/bad-debts',
+      );
+      for (const [key, label, side, posting] of [
+        [
+          'retention_receivable',
+          'Retention customers are holding',
+          'invoice_id',
+          'RETENTION_RECEIVABLE',
+        ],
+        ['retention_payable', 'Retention held from suppliers', 'bill_id', 'RETENTION_PAYABLE'],
+      ] as const) {
+        const net = await this.books(tx, [posting]);
+        add(
+          key,
+          label,
+          side === 'bill_id' ? -net : net,
+          await one(`${ADJ('retention_held', 'retention_released')} AND ${side} IS NOT NULL`),
+          'Retention records',
+          '/accounting/retention',
+        );
+      }
+      add(
+        'disputes',
+        'Card payments in dispute',
+        await this.books(tx, ['DISPUTE_RECEIVABLE']),
+        await one(ADJ('chargeback_opened', 'chargeback_won,chargeback_lost,chargeback_returned')),
+        'Card disputes',
+        '/banking/settlements',
+      );
       // ------------------------------------------------ funds, Zakah, Waqf and Qard Hasan
       const FUND_LEDGER = (own: string, keys: string) =>
         `SELECT COALESCE(SUM(jl.credit - jl.debit), 0) AS v FROM journal_lines jl

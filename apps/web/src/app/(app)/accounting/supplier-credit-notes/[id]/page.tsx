@@ -42,10 +42,12 @@ export default function SupplierCreditNotePage({ params }: { params: Promise<{ i
     );
   const c = q.data;
   const draft = c.status === 'draft';
+  const debit = c.kind === 'debit_note';
+  const noun = debit ? 'debit note' : 'credit note';
   return (
     <>
       <PageHead
-        title={c.number ? `Supplier credit note ${c.number}` : 'Draft supplier credit note'}
+        title={c.number ? `Supplier ${noun} ${c.number}` : `Draft supplier ${noun}`}
         sub={c.contact.name}
         actions={
           <>
@@ -60,11 +62,11 @@ export default function SupplierCreditNotePage({ params }: { params: Promise<{ i
                       body: {},
                     });
                     await qc.invalidateQueries();
-                    toast('Credit note recorded');
+                    toast(`${debit ? 'Debit note' : 'Credit note'} recorded`);
                   })
                 }
               >
-                Record credit note
+                Record {noun}
               </Button>
             )}
             <Link className={buttonClass('ghost')} href={`/accounting/bills/${c.bill.id}`}>
@@ -182,7 +184,7 @@ export default function SupplierCreditNotePage({ params }: { params: Promise<{ i
           )}
           {draft && can('accounting:bill:edit') && (
             <DeleteDraft
-              noun="supplier credit note"
+              noun={`supplier ${noun}`}
               onDelete={async () => {
                 await api(`/accounting/supplier-credit-notes/${c.id}`, { method: 'DELETE' });
                 await qc.invalidateQueries();

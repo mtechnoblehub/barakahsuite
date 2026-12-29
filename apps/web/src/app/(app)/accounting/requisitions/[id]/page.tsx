@@ -27,6 +27,7 @@ import { api } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { METHOD_LABEL } from '@/lib/methods';
 import { useApi } from '@/lib/queries';
+import { DepartmentSelect } from '@/components/department-select';
 import { useSession } from '@/lib/session';
 import type { Account, Contact, Requisition } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
@@ -53,6 +54,7 @@ function EditRequisition({
   const [payee, setPayee] = useState(r.payee?.id ?? '');
   const [neededBy, setNeededBy] = useState(r.neededBy ?? '');
   const [purpose, setPurpose] = useState(r.purpose ?? '');
+  const [departmentId, setDepartmentId] = useState(r.department?.id ?? '');
   const s = useSubmit();
   const kobo = parseNairaToKobo(amount);
   const ok = title.trim().length >= 3 && kobo !== null && kobo > 0n;
@@ -73,6 +75,7 @@ function EditRequisition({
                   ...(purpose.trim() ? { purpose: purpose.trim() } : {}),
                   ...(payee ? { payeeContactId: payee } : {}),
                   ...(neededBy ? { neededBy } : {}),
+                  ...(departmentId || r.department ? { departmentId: departmentId || null } : {}),
                 },
               });
               await qc.invalidateQueries();
@@ -113,6 +116,7 @@ function EditRequisition({
               value={neededBy}
               onChange={(e) => setNeededBy(e.target.value)}
             />
+            <DepartmentSelect value={departmentId} onChange={setDepartmentId} />
           </div>
           <TextAreaField
             label="Details"
@@ -205,6 +209,12 @@ export default function RequisitionPage({ params }: { params: Promise<{ id: stri
           <div>
             <span className="muted small">Pay to</span>
             <strong>{r.payee.name}</strong>
+          </div>
+        )}
+        {r.department && (
+          <div>
+            <span className="muted small">Department</span>
+            <strong>{r.department.name}</strong>
           </div>
         )}
         {r.neededBy && (

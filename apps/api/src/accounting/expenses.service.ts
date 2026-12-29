@@ -18,6 +18,7 @@ import {
   lagosDate,
   nextNumber,
   resolveBranch,
+  resolveDepartment,
 } from './shared.js';
 import { type Method, requisitionLines } from './sales.logic.js';
 
@@ -29,6 +30,7 @@ export interface ExpenseActor {
 }
 
 const SELECT = `SELECT e.*, e.expense_date::text AS d, a.code AS cat_code, a.name AS cat_name, u.name AS claimant_name,
+    (SELECT d.name FROM departments d WHERE d.id = e.department_id) AS department_name,
     w.state, w.approvals AS wf_approvals, w.required_approvals AS wf_required
   FROM expense_claims e JOIN accounts a ON a.id = e.category_id AND a.tenant_id = e.tenant_id
   JOIN users u ON u.id = e.claimant_id JOIN workflow_instances w ON w.id = e.workflow_id`;
@@ -50,6 +52,9 @@ const view = (e: any) => ({
   paymentMethodId: (e.payment_method_id as string | null) ?? null,
   bankAccountId: (e.bank_account_id as string | null) ?? null,
   branchId: (e.branch_id as string | null) ?? null,
+  department: e.department_id
+    ? { id: e.department_id as string, name: e.department_name as string }
+    : null,
   workflowId: e.workflow_id as string,
   entryId: (e.entry_id as string | null) ?? null,
   approvalsGiven: e.wf_approvals ? (e.wf_approvals as unknown[]).length : 0,
@@ -113,6 +118,7 @@ export class ExpensesService implements OnModuleInit {
       i = { ...i, method: pm.kind };
       await this.check(tx, i);
       const branchId = await resolveBranch(tx, i.branchId);
+      const departmentId = await resolveDepartment(tx, i.departmentId, null);
       const id = randomUUID();
       const w = await this.wf.create(tx, a, {
         docType: 'expense',
@@ -122,8 +128,8 @@ export class ExpensesService implements OnModuleInit {
         branchId,
       });
       await tx.query(
-        `INSERT INTO expense_claims (id, tenant_id, claimant_id, category_id, amount, expense_date, description, merchant, paid_by, method, bank_account_id, branch_id, project_id, workflow_id, payment_method_id, method_name, idempotency_key)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+        `INSERT INTO expense_claims (id, tenant_id, claimant_id, category_id, amount, expense_date, description, merchant, paid_by, method, bank_account_id, branch_id, project_id, workflow_id, payment_method_id, method_name, idempotency_key, department_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
         [
           id,
           a.tenantId,
@@ -142,6 +148,7 @@ export class ExpensesService implements OnModuleInit {
           pm.id,
           pm.name,
           idempotencyKey ?? null,
+          departmentId,
         ],
       );
       await this.audit.record(tx, {
@@ -169,8 +176,9 @@ export class ExpensesService implements OnModuleInit {
       i = { ...i, method: pm.kind };
       await this.check(tx, i);
       const branchId = await resolveBranch(tx, i.branchId ?? cur.branch_id ?? undefined);
+      const departmentId = await resolveDepartment(tx, i.departmentId, cur.department_id);
       await tx.query(
-        `UPDATE expense_claims SET category_id=$2, amount=$3, expense_date=$4, description=$5, merchant=$6, paid_by=$7, method=$8, bank_account_id=$9, branch_id=$10, updated_at=$11, payment_method_id=$12, method_name=$13 WHERE id=$1`,
+        `UPDATE expense_claims SET category_id=$2, amount=$3, expense_date=$4, description=$5, merchant=$6, paid_by=$7, method=$8, bank_account_id=$9, branch_id=$10, updated_at=$11, payment_method_id=$12, method_name=$13, department_id=$14 WHERE id=$1`,
         [
           id,
           i.categoryId,
@@ -185,6 +193,7 @@ export class ExpensesService implements OnModuleInit {
           this.clock.now().toISOString(),
           pm.id,
           pm.name,
+          departmentId,
         ],
       );
       await tx.query(`UPDATE workflow_instances SET title=$2, amount=$3 WHERE id=$1`, [

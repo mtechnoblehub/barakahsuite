@@ -1,4 +1,33 @@
-import type { JournalType } from '@barakah/contracts';
+import { ADJUSTMENT_KINDS, ADJUSTMENTS, type JournalType } from '@barakah/contracts';
+
+/** What a ledger line belongs to, by name. */
+export interface Dimensions {
+  contact: string | null;
+  project: string | null;
+  department: string | null;
+  fund: string | null;
+  branch: string | null;
+}
+/** The same on a line being written, by id. */
+export interface DimensionIds {
+  contactId?: string | null;
+  projectId?: string | null;
+  fundId?: string | null;
+  branchId?: string | null;
+  departmentId?: string | null;
+}
+export interface Named {
+  id: string;
+  name: string;
+}
+export interface JournalOptions {
+  contacts: Named[];
+  projects: Named[];
+  funds: Named[];
+  branches: Named[];
+  departments: Named[];
+  people: Named[];
+}
 
 export interface JournalRow {
   id: string;
@@ -9,8 +38,14 @@ export interface JournalRow {
   typeName: string;
   memo: string | null;
   reversal: boolean;
+  reversed: boolean;
+  by: string | null;
   total: string;
 }
+/** Bad debts, retention and card disputes, by the name each has as a ledger source. */
+export const ADJUSTMENT_LABEL: Record<string, string> = Object.fromEntries(
+  ADJUSTMENT_KINDS.map((k) => [k, ADJUSTMENTS[k].label]),
+);
 export const SOURCE_LABEL: Record<string, string> = {
   manual_journal: 'Manual journal',
   sales_invoice: 'Invoice',
@@ -23,6 +58,10 @@ export const SOURCE_LABEL: Record<string, string> = {
   bank_opening_balance: 'Opening balance',
   bank_statement_line: 'Bank statement',
   year_end_close: 'Year-end closing',
+  ...ADJUSTMENT_LABEL,
+  landed_cost: 'Landed cost',
+  till_float: 'Till float',
+  till_difference: 'Till difference',
 };
 export const sourceLabel = (s: string) => SOURCE_LABEL[s] ?? s.replace(/_/g, ' ');
 
@@ -34,17 +73,28 @@ export interface JournalDoc {
   type: JournalType;
   typeName: string;
   state: string;
+  currency: string;
+  /** naira for one unit, when it was written in another currency */
+  fxRate: string | null;
+  /** how many documents are attached */
+  evidence: number;
+  evidenceRequired: boolean;
   workflowId: string;
   createdBy: { id: string; name: string };
   entryId: string | null;
   reverses: { id: string; number: number; memo: string | null } | null;
   total: string;
-  lines: Array<{
-    accountId: string;
-    code: string;
-    account: string;
-    debit: string;
-    credit: string;
-    memo: string | null;
-  }>;
+  lines: Array<
+    Dimensions &
+      DimensionIds & {
+        accountId: string;
+        code: string;
+        account: string;
+        debit: string;
+        credit: string;
+        memo: string | null;
+        /** the amount in the journal's own currency */
+        foreign: string | null;
+      }
+  >;
 }

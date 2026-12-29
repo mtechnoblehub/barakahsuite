@@ -1,6 +1,16 @@
 'use client';
 import type { JournalType } from '@barakah/contracts';
-import { Alert, Button, formatNaira, Icon, parseNairaToKobo } from '@barakah/ui';
+import {
+  Alert,
+  Button,
+  formatNaira,
+  Icon,
+  parseNairaToKobo,
+  SelectField,
+  TextField,
+} from '@barakah/ui';
+import { Fragment, useState } from 'react';
+import type { DimensionIds, JournalOptions } from '@/lib/journal-ui';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import type { Account } from '@/lib/types';
@@ -10,9 +20,23 @@ export interface JournalLine {
   accountId: string;
   debit: string;
   credit: string;
-  /** kept from a line that came with one; it is not edited here */
   memo?: string;
+  contactId?: string;
+  projectId?: string;
+  fundId?: string;
+  branchId?: string;
+  departmentId?: string;
 }
+const DIMENSIONS = [
+  ['contactId', 'contacts', 'Customer or supplier'],
+  ['projectId', 'projects', 'Project'],
+  ['fundId', 'funds', 'Fund'],
+  ['departmentId', 'departments', 'Department'],
+  ['branchId', 'branches', 'Branch'],
+] as const;
+type Belongs = Partial<Record<(typeof DIMENSIONS)[number][0], string>>;
+const belongs = (l: DimensionIds): Belongs =>
+  Object.fromEntries(DIMENSIONS.flatMap(([k]) => (l[k] ? [[k, l[k]]] : [])));
 const blank = (): JournalLine => ({
   key: crypto.randomUUID(),
   accountId: '',
@@ -24,15 +48,24 @@ const naira = (kobo: string | undefined) =>
 
 /** The lines to start editing from: those saved, or two empty ones. */
 export const startLines = (
-  saved?: Array<{ accountId: string; debit?: string; credit?: string; memo?: string | null }>,
+  saved?: Array<
+    DimensionIds & {
+      accountId: string;
+      debit?: string;
+      credit?: string;
+      memo?: string | null;
+      foreign?: string | null;
+    }
+  >,
 ): JournalLine[] =>
   saved
     ? saved.map((l) => ({
         key: crypto.randomUUID(),
         accountId: l.accountId,
-        debit: naira(l.debit),
-        credit: naira(l.credit),
+        debit: l.foreign && naira(l.debit) ? naira(l.foreign) : naira(l.debit),
+        credit: l.foreign && naira(l.credit) ? naira(l.foreign) : naira(l.credit),
         ...(l.memo ? { memo: l.memo } : {}),
+        ...belongs(l),
       }))
     : [blank(), blank()];
 
@@ -58,7 +91,8 @@ export function readLines(lines: JournalLine[]) {
     body: parsed.map((x) => ({
       accountId: x.l.accountId,
       ...((x.d ?? 0n) > 0n ? { debit: String(x.d) } : { credit: String(x.c ?? 0n) }),
-      ...(x.l.memo ? { memo: x.l.memo } : {}),
+      ...(x.l.memo?.trim() ? { memo: x.l.memo.trim() } : {}),
+      ...belongs(x.l),
     })),
   };
 }
@@ -68,11 +102,14 @@ export function JournalLines({
   onLines,
   tried,
   type,
+  currency = 'NGN',
 }: {
   lines: JournalLine[];
   onLines: (lines: JournalLine[]) => void;
   tried: boolean;
   type: JournalType;
+  /** what the amounts are typed in */
+  currency?: string;
 }) {
   const { can } = useSession();
   const accounts = useApi<{ accounts: Array<Account & { subtype?: string | null }> }>(
@@ -80,6 +117,13 @@ export function JournalLines({
     { active: 'true' },
     { enabled: can('accounting:account:read') },
   );
+  const options = useApi<JournalOptions>('/accounting/journal-options', undefined, {
+    enabled: can('accounting:journal:read'),
+  });
+  const [open, setOpen] = useState<string | null>(null);
+  const money = (n: bigint) =>
+    currency === 'NGN' ? formatNaira(n) : `${currency} ${formatNaira(n, { symbol: false })}`;
+  const sign = currency === 'NGN' ? '₦' : currency;
   const { parsed, debits, credits, balanced } = readLines(lines);
   const patch = (k: string, p: Partial<JournalLine>) =>
     onLines(lines.map((l) => (l.key === k ? { ...l, ...p } : l)));
@@ -91,75 +135,127 @@ export function JournalLines({
           <thead>
             <tr>
               <th>Account</th>
-              <th>Debit (₦)</th>
-              <th>Credit (₦)</th>
+              <th>Debit ({sign})</th>
+              <th>Credit ({sign})</th>
               <th>
-                <span className="visually-hidden">Remove</span>
+                <span className="visually-hidden">Details and remove</span>
               </th>
             </tr>
           </thead>
           <tbody>
             {parsed.map((x, i) => (
-              <tr key={x.l.key}>
-                <td style={{ minInlineSize: 240 }}>
-                  <select
-                    className="select"
-                    aria-label={`Account, line ${i + 1}`}
-                    value={x.l.accountId}
-                    onChange={(e) => patch(x.l.key, { accountId: e.target.value })}
-                    aria-invalid={(tried && !x.l.accountId) || undefined}
-                  >
-                    <option value="">Choose…</option>
-                    {accounts.data?.accounts
-                      .filter(
-                        (a) =>
-                          a.subtype !== 'header' &&
-                          (!a.isControl || type === 'J02' || a.id === x.l.accountId),
-                      )
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.code} {a.name}
-                        </option>
-                      ))}
-                  </select>
-                  {tried && !x.ok && (
-                    <small role="alert" style={{ color: 'var(--danger-text)' }}>
-                      Choose an account and fill in either debit or credit.
-                    </small>
-                  )}
-                </td>
-                {(['debit', 'credit'] as const).map((k) => (
-                  <td key={k}>
-                    <input
-                      className="input"
-                      inputMode="decimal"
-                      aria-label={`${k === 'debit' ? 'Debit' : 'Credit'}, line ${i + 1}`}
-                      value={x.l[k]}
-                      onChange={(e) => patch(x.l.key, { [k]: e.target.value })}
-                      style={{ inlineSize: 140 }}
-                    />
+              <Fragment key={x.l.key}>
+                <tr>
+                  <td style={{ minInlineSize: 240 }}>
+                    <select
+                      className="select"
+                      aria-label={`Account, line ${i + 1}`}
+                      value={x.l.accountId}
+                      onChange={(e) => patch(x.l.key, { accountId: e.target.value })}
+                      aria-invalid={(tried && !x.l.accountId) || undefined}
+                    >
+                      <option value="">Choose…</option>
+                      {accounts.data?.accounts
+                        .filter(
+                          (a) =>
+                            a.subtype !== 'header' &&
+                            (!a.isControl || type === 'J02' || a.id === x.l.accountId),
+                        )
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.code} {a.name}
+                          </option>
+                        ))}
+                    </select>
+                    {tried && !x.ok && (
+                      <small role="alert" style={{ color: 'var(--danger-text)' }}>
+                        Choose an account and fill in either debit or credit.
+                      </small>
+                    )}
                   </td>
-                ))}
-                <td>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    small
-                    aria-label={`Remove line ${i + 1}`}
-                    disabled={lines.length <= 2}
-                    onClick={() => onLines(lines.filter((y) => y.key !== x.l.key))}
-                  >
-                    <Icon name="trash-2" size="sm" />
-                  </Button>
-                </td>
-              </tr>
+                  {(['debit', 'credit'] as const).map((k) => (
+                    <td key={k}>
+                      <input
+                        className="input"
+                        inputMode="decimal"
+                        aria-label={`${k === 'debit' ? 'Debit' : 'Credit'}, line ${i + 1}`}
+                        value={x.l[k]}
+                        onChange={(e) => patch(x.l.key, { [k]: e.target.value })}
+                        style={{ inlineSize: 140 }}
+                      />
+                    </td>
+                  ))}
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      small
+                      aria-expanded={open === x.l.key}
+                      aria-label={`Details, line ${i + 1}`}
+                      onClick={() => setOpen(open === x.l.key ? null : x.l.key)}
+                    >
+                      Details
+                      {Object.keys(belongs(x.l)).length + (x.l.memo ? 1 : 0) > 0
+                        ? ` (${Object.keys(belongs(x.l)).length + (x.l.memo ? 1 : 0)})`
+                        : ''}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      small
+                      aria-label={`Remove line ${i + 1}`}
+                      disabled={lines.length <= 2}
+                      onClick={() => onLines(lines.filter((y) => y.key !== x.l.key))}
+                    >
+                      <Icon name="trash-2" size="sm" />
+                    </Button>
+                  </td>
+                </tr>
+                {open === x.l.key && (
+                  <tr>
+                    <td colSpan={4}>
+                      <div
+                        className="form-grid"
+                        role="group"
+                        aria-label={`Line ${i + 1} belongs to`}
+                      >
+                        <TextField
+                          label="Note"
+                          value={x.l.memo ?? ''}
+                          maxLength={200}
+                          onChange={(e) => patch(x.l.key, { memo: e.target.value })}
+                        />
+                        {DIMENSIONS.map(([field, list, label]) =>
+                          options.data && options.data[list].length > 0 ? (
+                            <SelectField
+                              key={field}
+                              label={label}
+                              value={x.l[field] ?? ''}
+                              onChange={(e) =>
+                                patch(x.l.key, { [field]: e.target.value || undefined })
+                              }
+                            >
+                              <option value="">None</option>
+                              {options.data[list].map((o) => (
+                                <option key={o.id} value={o.id}>
+                                  {o.name}
+                                </option>
+                              ))}
+                            </SelectField>
+                          ) : null,
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
           <tfoot>
             <tr>
               <th>Total</th>
-              <th className="num-col">{formatNaira(debits)}</th>
-              <th className="num-col">{formatNaira(credits)}</th>
+              <th className="num-col">{money(debits)}</th>
+              <th className="num-col">{money(credits)}</th>
               <th />
             </tr>
           </tfoot>
@@ -171,7 +267,7 @@ export function JournalLines({
       {tried && !balanced && (
         <Alert tone="warning">
           Debits and credits must be equal. They differ by{' '}
-          {formatNaira(debits > credits ? debits - credits : credits - debits)}.
+          {money(debits > credits ? debits - credits : credits - debits)}.
         </Alert>
       )}
     </>

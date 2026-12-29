@@ -43,7 +43,7 @@ export class PostingEngine {
     if (existing) return toPosted(existing, true);
 
     const period = await this.periodFor(tx, tenantId, req.entryDate);
-    const accounts = await this.resolveAccounts(tx, tenantId, lines);
+    const accounts = await this.resolveAccounts(tx, tenantId, lines, req.entryDate);
 
     await tx.query('SAVEPOINT posting');
     const entryNo = await this.nextEntryNo(tx, tenantId);
@@ -109,7 +109,7 @@ export class PostingEngine {
       throw fail('ALREADY_REVERSED', 409, 'This entry has already been reversed');
 
     const origLines = await tx.query(
-      `SELECT account_id, debit, credit, contact_id, project_id, fund_id, branch_id, memo, cash_flow FROM journal_lines WHERE tenant_id=$1 AND entry_id=$2 ORDER BY line_no`,
+      `SELECT account_id, debit, credit, contact_id, project_id, fund_id, branch_id, department_id, currency, fx_amount, fx_rate, memo, cash_flow FROM journal_lines WHERE tenant_id=$1 AND entry_id=$2 ORDER BY line_no`,
       [tenantId, entryId],
     );
     const mirrored = mirrorLines(
@@ -200,15 +200,16 @@ export class PostingEngine {
     tx: Tx,
     tenantId: string,
     lines: ReturnType<typeof validatePosting>,
+    date: string,
   ): Promise<Map<string, string>> {
     const keys = [...new Set(lines.map((l) => l.accountKey).filter((x): x is string => !!x))];
     const codes = [...new Set(lines.map((l) => l.accountCode).filter((x): x is string => !!x))];
     const out = new Map<string, string>();
 
     const rows = await tx.query(
-      `SELECT 'code:' || a.code AS ref, a.id, a.is_active, a.flags FROM accounts a WHERE a.tenant_id=$1 AND a.code = ANY($2)
+      `SELECT 'code:' || a.code AS ref, a.id, a.is_active, a.flags, a.currency, a.fund_id, a.valid_from::text, a.valid_to::text FROM accounts a WHERE a.tenant_id=$1 AND a.code = ANY($2)
        UNION ALL
-       SELECT 'key:' || m.key, a.id, a.is_active, a.flags FROM account_mappings m JOIN accounts a ON a.tenant_id=m.tenant_id AND a.id=m.account_id
+       SELECT 'key:' || m.key, a.id, a.is_active, a.flags, a.currency, a.fund_id, a.valid_from::text, a.valid_to::text FROM account_mappings m JOIN accounts a ON a.tenant_id=m.tenant_id AND a.id=m.account_id
         WHERE m.tenant_id=$1 AND m.key = ANY($3)`,
       [tenantId, codes, keys],
     );
@@ -226,6 +227,23 @@ export class PostingEngine {
           422,
           `Account ${String(r.ref).slice(r.ref.indexOf(':') + 1)} is inactive`,
         );
+      if ((r.valid_from && date < r.valid_from) || (r.valid_to && date > r.valid_to))
+        throw fail(
+          'ACCOUNT_NOT_IN_USE',
+          422,
+          `Account ${label} is only used ${[r.valid_from && `from ${r.valid_from}`, r.valid_to && `until ${r.valid_to}`].filter(Boolean).join(' ')}`,
+        );
+      for (const l of lines) {
+        if ((l.accountKey ? 'key:' + l.accountKey : 'code:' + l.accountCode) !== r.ref) continue;
+        if (r.currency && (l.fx?.currency ?? 'NGN') !== r.currency)
+          throw fail('ACCOUNT_CURRENCY', 422, `Account ${label} only takes ${r.currency}`);
+        if (r.fund_id && l.fundId !== r.fund_id)
+          throw fail(
+            'ACCOUNT_FUND',
+            422,
+            `Account ${label} is kept for one fund, so choose that fund on the line`,
+          );
+      }
       out.set(r.ref, r.id);
     }
     for (const c of codes)
@@ -254,6 +272,10 @@ export class PostingEngine {
       project_id: l.projectId ?? null,
       fund_id: l.fundId ?? null,
       branch_id: l.branchId ?? null,
+      department_id: l.departmentId ?? null,
+      currency: l.fx?.currency ?? null,
+      fx_amount: l.fx?.amount.toString() ?? null,
+      fx_rate: l.fx?.rate ?? null,
       memo: l.memo ?? null,
       cash_flow: l.cashFlow ?? null,
     }));
@@ -274,6 +296,10 @@ export class PostingEngine {
       project_id?: string | null;
       fund_id?: string | null;
       branch_id?: string | null;
+      department_id?: string | null;
+      currency?: string | null;
+      fx_amount?: string | null;
+      fx_rate?: string | null;
       memo?: string | null;
       cash_flow?: string | null;
     }>,
@@ -281,8 +307,8 @@ export class PostingEngine {
     let n = 0;
     for (const l of lines) {
       await tx.query(
-        `INSERT INTO journal_lines (id, tenant_id, entry_id, line_no, account_id, debit, credit, contact_id, project_id, fund_id, branch_id, memo, cash_flow)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        `INSERT INTO journal_lines (id, tenant_id, entry_id, line_no, account_id, debit, credit, contact_id, project_id, fund_id, branch_id, memo, cash_flow, department_id, currency, fx_amount, fx_rate)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
         [
           randomUUID(),
           tenantId,
@@ -297,6 +323,10 @@ export class PostingEngine {
           l.branch_id ?? null,
           l.memo ?? null,
           l.cash_flow ?? null,
+          l.department_id ?? null,
+          l.currency ?? null,
+          l.fx_amount ?? null,
+          l.fx_rate ?? null,
         ],
       );
     }

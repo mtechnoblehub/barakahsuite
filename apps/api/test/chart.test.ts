@@ -228,7 +228,7 @@ describe('chart of accounts', () => {
     const c = await company();
     const csv = (await http.get('/accounting/chart/export').set(bearer(c.token)).expect(200))
       .text as string;
-    expect(csv.split('\r\n')[0]).toBe('Code,Name,Type,Parent code,Group,Active');
+    expect(csv.split('\r\n')[0]).toBe('Code,Name,Type,Parent code,Group,Active,Normal balance');
     expect(csv).toContain('1101,Cash in hand,asset,1100,no,yes');
 
     const file = [

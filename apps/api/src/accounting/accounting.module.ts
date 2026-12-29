@@ -44,6 +44,11 @@ import { MoneyController } from './money.controller.js';
 import { RefundsService } from './refunds.service.js';
 import { SettlementsService } from './settlements.service.js';
 import { TaxPaymentsService } from './tax-payments.service.js';
+import { AdjustmentsController } from './adjustments.controller.js';
+import { AdjustmentsService } from './adjustments.service.js';
+import { LandedCostsService } from './landed-costs.service.js';
+import { RecurringDocumentsService } from './recurring-documents.service.js';
+import { TillService } from './till.service.js';
 
 import { PaymentMethodsController } from './payment-methods.controller.js';
 import { PaymentMethodsService } from './payment-methods.service.js';
@@ -68,6 +73,7 @@ import { CurrenciesService } from './currencies.service.js';
     PublicInvoicePaymentsController,
     AccountingExtrasController,
     MoneyController,
+    AdjustmentsController,
     CloseController,
   ],
   providers: [
@@ -93,6 +99,10 @@ import { CurrenciesService } from './currencies.service.js';
     RefundsService,
     SettlementsService,
     TaxPaymentsService,
+    AdjustmentsService,
+    LandedCostsService,
+    RecurringDocumentsService,
+    TillService,
     ControlChecksService,
     EntryReviewService,
     PeriodsService,

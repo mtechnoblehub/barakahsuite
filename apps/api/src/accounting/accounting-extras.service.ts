@@ -400,7 +400,7 @@ export class AccountingExtrasService {
   async listTaxRates(tenantId: string) {
     return this.db.forTenant(tenantId, async (tx) => {
       let { rows } = await tx.query(
-        `SELECT id, code, name, tax_type, rate_bps, is_default, is_active, created_at::text
+        `SELECT id, code, name, tax_type, rate_bps, is_default, is_active, effective_from::text, effective_to::text, created_at::text
            FROM tax_rates
           ORDER BY is_default DESC, code ASC`,
       );
@@ -423,7 +423,7 @@ export class AccountingExtrasService {
         }
         rows = (
           await tx.query(
-            `SELECT id, code, name, tax_type, rate_bps, is_default, is_active, created_at::text
+            `SELECT id, code, name, tax_type, rate_bps, is_default, is_active, effective_from::text, effective_to::text, created_at::text
                FROM tax_rates
               ORDER BY is_default DESC, code ASC`,
           )
@@ -431,6 +431,11 @@ export class AccountingExtrasService {
       }
       return { taxRates: rows };
     });
+  }
+
+  private checkRateDates(from?: string | null, to?: string | null) {
+    if (from && to && to < from)
+      throw fail('INVALID_RANGE', 422, 'The last day is before the first day');
   }
 
   async createTaxRate(
@@ -441,8 +446,11 @@ export class AccountingExtrasService {
       taxType: 'vat' | 'wht' | 'wht_vat' | 'cit' | 'edt' | 'other';
       rateBps: number;
       isDefault?: boolean;
+      effectiveFrom?: string | null;
+      effectiveTo?: string | null;
     },
   ) {
+    this.checkRateDates(input.effectiveFrom, input.effectiveTo);
     try {
       return await this.db.forTenant(tenantId, async (tx) => {
         if (input.isDefault) {
@@ -452,9 +460,9 @@ export class AccountingExtrasService {
         }
         const id = randomUUID();
         const { rows } = await tx.query(
-          `INSERT INTO tax_rates (id, tenant_id, code, name, tax_type, rate_bps, is_default)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
-           RETURNING id, code, name, tax_type, rate_bps, is_default, is_active, created_at::text`,
+          `INSERT INTO tax_rates (id, tenant_id, code, name, tax_type, rate_bps, is_default, effective_from, effective_to)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           RETURNING id, code, name, tax_type, rate_bps, is_default, is_active, effective_from::text, effective_to::text, created_at::text`,
           [
             id,
             tenantId,
@@ -463,6 +471,8 @@ export class AccountingExtrasService {
             input.taxType,
             input.rateBps,
             input.isDefault ?? false,
+            input.effectiveFrom ?? null,
+            input.effectiveTo ?? null,
           ],
         );
         await this.audit.record(tx, {
@@ -486,14 +496,25 @@ export class AccountingExtrasService {
   async updateTaxRate(
     tenantId: string,
     id: string,
-    input: { name?: string; rateBps?: number; isDefault?: boolean; isActive?: boolean },
+    input: {
+      name?: string;
+      rateBps?: number;
+      isDefault?: boolean;
+      isActive?: boolean;
+      effectiveFrom?: string | null;
+      effectiveTo?: string | null;
+    },
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const { rows: existing } = await tx.query(
-        `SELECT id, code, tax_type FROM tax_rates WHERE id = $1`,
+        `SELECT id, code, tax_type, effective_from::text, effective_to::text FROM tax_rates WHERE id = $1`,
         [id],
       );
       if (!existing.length) throw fail('TAX_RATE_NOT_FOUND', 404, 'Tax rate not found');
+      const from =
+        input.effectiveFrom === undefined ? existing[0].effective_from : input.effectiveFrom;
+      const to = input.effectiveTo === undefined ? existing[0].effective_to : input.effectiveTo;
+      this.checkRateDates(from, to);
       if (input.isDefault) {
         await tx.query(`UPDATE tax_rates SET is_default = false WHERE tax_type = $1 AND id <> $2`, [
           existing[0].tax_type,
@@ -506,15 +527,19 @@ export class AccountingExtrasService {
                 rate_bps = COALESCE($3, rate_bps),
                 is_default = COALESCE($4, is_default),
                 is_active = COALESCE($5, is_active),
+                effective_from = $6::date,
+                effective_to = $7::date,
                 updated_at = now()
           WHERE id = $1
-          RETURNING id, code, name, tax_type, rate_bps, is_default, is_active`,
+          RETURNING id, code, name, tax_type, rate_bps, is_default, is_active, effective_from::text, effective_to::text`,
         [
           id,
           input.name ?? null,
           input.rateBps ?? null,
           input.isDefault ?? null,
           input.isActive ?? null,
+          from,
+          to,
         ],
       );
       await this.audit.record(tx, {

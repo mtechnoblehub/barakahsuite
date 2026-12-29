@@ -21,6 +21,7 @@ const KIND: Record<string, string> = {
   sale: 'Sold (invoice)',
   sale_return: 'Customer return',
   purchase_return: 'Returned to supplier',
+  landed_cost: 'Cost changed',
   adjustment: 'Adjustment',
   cancellation: 'Document cancelled',
 };

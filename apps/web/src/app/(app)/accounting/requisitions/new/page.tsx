@@ -17,6 +17,7 @@ import { type FormEvent, useRef, useState } from 'react';
 import { MAX_ATTACHMENT_BYTES, toBase64 } from '@/components/attachments';
 import { api, newIdempotencyKey } from '@/lib/api';
 import { useApi } from '@/lib/queries';
+import { DepartmentSelect } from '@/components/department-select';
 import { useSession } from '@/lib/session';
 import type { Contact, Requisition } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
@@ -48,6 +49,7 @@ export default function NewRequisitionPage() {
   const [amount, setAmount] = useState('');
   const [payee, setPayee] = useState('');
   const [neededBy, setNeededBy] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
   const [tried, setTried] = useState(false);
   const key = useRef(newIdempotencyKey());
   const s = useSubmit();
@@ -74,6 +76,7 @@ export default function NewRequisitionPage() {
           ...(employee && employee !== me ? { requestedForId: employee } : {}),
           ...(payee ? { payeeContactId: payee } : {}),
           ...(neededBy ? { neededBy } : {}),
+          ...(departmentId ? { departmentId } : {}),
         },
       });
       // The requisition exists now; its documents go on to it one by one. A failure here must not lose the requisition.
@@ -166,6 +169,7 @@ export default function NewRequisitionPage() {
               value={neededBy}
               onChange={(e) => setNeededBy(e.target.value)}
             />
+            <DepartmentSelect value={departmentId} onChange={setDepartmentId} />
           </div>
           <TextAreaField
             label="Details"

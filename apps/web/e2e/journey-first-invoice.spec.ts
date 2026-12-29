@@ -39,7 +39,7 @@ test.describe('journey 1: from sign-up to a paid, shared invoice', () => {
     await page.getByRole('button', { name: 'Close' }).click();
 
     // the invoice: totals appear as typed, from the same arithmetic the ledger uses
-    await page.getByRole('link', { name: 'Invoices' }).click();
+    await page.getByRole('link', { name: 'Invoices', exact: true }).click();
     await page.getByRole('link', { name: 'New invoice' }).click();
     await page.getByLabel('Customer').selectOption({ label: 'Kano Grain Co.' });
     await page.getByLabel('Description, line 1').fill('Consulting');

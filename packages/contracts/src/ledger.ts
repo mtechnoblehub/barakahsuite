@@ -223,6 +223,14 @@ export const ACCOUNT_MAPPING_KEYS = {
   FINANCIER_PROFIT_EXPENSE: m('Profit given to financiers whose capital is owed back', 'expense'),
   FINANCING_COST: m('Other cost of financing', 'expense'),
   TAKAFUL_EXPENSE: m('Takaful contributions', 'expense'),
+  CREDIT_LOSS_ALLOWANCE: m('Set aside for customers who may not pay', 'asset', true),
+  RETENTION_RECEIVABLE: m('Retention customers are holding', 'asset', true),
+  DISPUTE_RECEIVABLE: m('Card payments in dispute', 'asset', true),
+  RETENTION_PAYABLE: m('Retention held from suppliers', 'liability', true),
+  RECEIVABLE_IMPAIRMENT: m('Cost of customers who may not pay', 'expense'),
+  BAD_DEBT_EXPENSE: m('Bad debts written off, not set aside before', 'expense'),
+  CHARGEBACK_LOSS: m('Card disputes lost', 'expense'),
+  CASH_VARIANCE: m('Cash short or over at the till', 'expense'),
 } satisfies Record<string, MappingDef>;
 export type AccountMappingKey = keyof typeof ACCOUNT_MAPPING_KEYS;
 

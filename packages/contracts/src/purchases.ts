@@ -16,6 +16,7 @@ export const billSchema = z
     supplierRef: text(100).min(1).optional(),
     branchId: z.string().uuid().optional(),
     projectId: z.string().uuid().nullable().optional(),
+    departmentId: z.string().uuid().nullable().optional(),
     notes: text(1000).optional(),
     lines: z.array(billLineSchema).min(1).max(200),
   })
@@ -62,6 +63,8 @@ export const supplierCreditNoteSchema = z
     issueDate: date,
     reason: text(500).min(1),
     supplierRef: text(100).min(1).optional(),
+    /** a debit note is the one we send the supplier; both lower what we owe */
+    kind: z.enum(['credit_note', 'debit_note']).optional(),
 
     lines: z
       .array(billLineSchema.extend({ returned: z.boolean().optional() }).strict())
@@ -79,6 +82,7 @@ export const requisitionSchema = z
     neededBy: date.optional(),
     branchId: z.string().uuid().optional(),
     projectId: z.string().uuid().nullable().optional(),
+    departmentId: z.string().uuid().nullable().optional(),
 
     requestedForId: z.string().uuid().optional(),
   })

@@ -51,7 +51,16 @@ interface Row {
   is_contra: boolean;
   former_code: string | null;
   term: 'current' | 'non_current' | null;
+  currency: string | null;
+  tax_rate_id: string | null;
+  fund_id: string | null;
+  valid_from: string | null;
+  valid_to: string | null;
 }
+type Rules = Pick<
+  z.infer<typeof accountSchema>,
+  'currency' | 'taxRateId' | 'fundId' | 'validFrom' | 'validTo'
+>;
 
 @Injectable()
 export class ChartService {
@@ -63,7 +72,7 @@ export class ChartService {
   private async all(tx: Tx): Promise<Row[]> {
     return (
       await tx.query(
-        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code, term FROM accounts ORDER BY code`,
+        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code, term, currency, tax_rate_id, fund_id, valid_from::text, valid_to::text FROM accounts ORDER BY code`,
       )
     ).rows as Row[];
   }
@@ -83,6 +92,15 @@ export class ChartService {
           (r) => r.account_id as string,
         ),
       );
+      const named = async (sql: string) =>
+        new Map(
+          (await tx.query(sql)).rows.map((x) => [
+            x.id as string,
+            { id: x.id as string, name: x.name as string },
+          ]),
+        );
+      const rates = await named(`SELECT id, name FROM tax_rates`);
+      const funds = await named(`SELECT id, name FROM islamic_funds`);
       const kids = new Map<string, Row[]>();
       for (const r of rows)
         if (r.parent_id) kids.set(r.parent_id, [...(kids.get(r.parent_id) ?? []), r]);
@@ -95,6 +113,9 @@ export class ChartService {
       const version = (await tx.query(`SELECT chart_version FROM tenant_settings`)).rows[0]
         ?.chart_version as string | undefined;
       return {
+        // to choose from when setting an account's rules
+        taxRates: [...rates.values()],
+        funds: [...funds.values()],
         version: version ?? 'classic',
         accounts: rows.map((r) => ({
           id: r.id,
@@ -111,6 +132,11 @@ export class ChartService {
           normalBalance: debitNormal(r.type) !== r.is_contra ? 'debit' : 'credit',
           formerCode: r.former_code,
           term: r.term,
+          currency: r.currency,
+          taxRate: r.tax_rate_id ? (rates.get(r.tax_rate_id) ?? null) : null,
+          fund: r.fund_id ? (funds.get(r.fund_id) ?? null) : null,
+          validFrom: r.valid_from,
+          validTo: r.valid_to,
 
           hasPostings: sums.has(r.id),
 
@@ -154,7 +180,7 @@ export class ChartService {
   private async load(tx: Tx, id: string): Promise<Row> {
     const r = (
       await tx.query(
-        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code, term FROM accounts WHERE id=$1 FOR UPDATE`,
+        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code, term, currency, tax_rate_id, fund_id, valid_from::text, valid_to::text FROM accounts WHERE id=$1 FOR UPDATE`,
         [id],
       )
     ).rows[0];
@@ -202,6 +228,60 @@ export class ChartService {
     }
   }
 
+  /** The account's rules after a change, checked against each other and against what it already holds. */
+  private async rules(tx: Tx, i: Rules, cur: Row | null, group: boolean) {
+    const pick = <T>(next: T | undefined, was: T) => (next === undefined ? was : next);
+    const r = {
+      currency: pick(i.currency, (cur?.currency ?? null) as Rules['currency']) ?? null,
+      tax: pick(i.taxRateId, cur?.tax_rate_id ?? null) ?? null,
+      fund: pick(i.fundId, cur?.fund_id ?? null) ?? null,
+      from: pick(i.validFrom, cur?.valid_from ?? null) ?? null,
+      to: pick(i.validTo, cur?.valid_to ?? null) ?? null,
+    };
+    if (group && (r.currency || r.tax || r.fund || r.from || r.to))
+      throw fail('GROUP_HAS_NO_RULES', 422, 'Nothing is posted to a group, so it takes no rules');
+    if (r.from && r.to && r.to < r.from)
+      throw fail('INVALID_RANGE', 422, 'The last day is before the first day');
+    if (r.tax && !(await tx.query(`SELECT 1 FROM tax_rates WHERE id=$1`, [r.tax])).rowCount)
+      throw fail('TAX_RATE_NOT_FOUND', 404, 'Tax rate not found');
+    if (r.fund && !(await tx.query(`SELECT 1 FROM islamic_funds WHERE id=$1`, [r.fund])).rowCount)
+      throw fail('FUND_NOT_FOUND', 404, 'Fund not found');
+    if (!cur) return r;
+    const tighter =
+      (r.currency && r.currency !== cur.currency) ||
+      (r.fund && r.fund !== cur.fund_id) ||
+      (r.from && r.from !== cur.valid_from) ||
+      (r.to && r.to !== cur.valid_to);
+    if (!tighter) return r;
+    if (
+      cur.is_system ||
+      (
+        await tx.query(
+          `SELECT 1 FROM account_mappings WHERE account_id=$1 UNION ALL SELECT 1 FROM bank_accounts WHERE ledger_account_id=$1`,
+          [cur.id],
+        )
+      ).rowCount
+    )
+      throw fail(
+        'SYSTEM_ACCOUNT',
+        409,
+        'The system posts to this account by itself, so it cannot be limited to a currency, a fund or dates',
+      );
+    const broken = await tx.query(
+      `SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+        WHERE l.account_id=$1 AND (($2::text IS NOT NULL AND COALESCE(l.currency,'NGN') <> $2)
+           OR ($3::uuid IS NOT NULL AND l.fund_id IS DISTINCT FROM $3) OR e.entry_date < $4::date OR e.entry_date > $5::date) LIMIT 1`,
+      [cur.id, r.currency, r.fund, r.from, r.to],
+    );
+    if (broken.rowCount)
+      throw fail(
+        'RULE_ALREADY_BROKEN',
+        409,
+        'Something already posted to this account does not fit that rule. Use a new account instead',
+      );
+    return r;
+  }
+
   async create(a: { tenantId: string; userId: string }, i: z.infer<typeof accountSchema>) {
     return this.db.forTenant(a.tenantId, async (tx) => this.createIn(tx, a, i));
   }
@@ -215,9 +295,10 @@ export class ChartService {
       throw fail('CODE_TAKEN', 409, `Account code ${i.code} is already used`);
     await this.checkParent(tx, i.type, i.parentId);
     this.checkClass(i.type, i.accountClass);
+    const rules = await this.rules(tx, i, null, i.isGroup ?? false);
     const id = randomUUID();
     await tx.query(
-      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, flags, description, is_contra, term) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, flags, description, is_contra, term, currency, tax_rate_id, fund_id, valid_from, valid_to) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
       [
         id,
         a.tenantId,
@@ -230,6 +311,11 @@ export class ChartService {
         i.description ?? null,
         !i.isGroup && CONTRA.has(i.accountClass),
         this.checkTerm(i.type, i.term),
+        rules.currency,
+        rules.tax,
+        rules.fund,
+        rules.from,
+        rules.to,
       ],
     );
     await this.audit.record(tx, {
@@ -281,8 +367,10 @@ export class ChartService {
           );
         this.checkClass(cur.type, i.accountClass);
       }
+      const rules = await this.rules(tx, i, cur, Boolean(cur.flags?.header));
       await tx.query(
-        `UPDATE accounts SET code=$2, name=$3, parent_id=$4, subtype=$5, description=$6, is_contra=$7, term=$8, updated_at=now() WHERE id=$1`,
+        `UPDATE accounts SET code=$2, name=$3, parent_id=$4, subtype=$5, description=$6, is_contra=$7, term=$8,
+                currency=$9, tax_rate_id=$10, fund_id=$11, valid_from=$12, valid_to=$13, updated_at=now() WHERE id=$1`,
         [
           id,
           i.code ?? cur.code,
@@ -292,6 +380,11 @@ export class ChartService {
           i.description === undefined ? cur.description : i.description || null,
           i.accountClass === undefined ? cur.is_contra : CONTRA.has(i.accountClass),
           i.term === undefined ? cur.term : this.checkTerm(cur.type, i.term),
+          rules.currency,
+          rules.tax,
+          rules.fund,
+          rules.from,
+          rules.to,
         ],
       );
       await this.audit.record(tx, {
@@ -310,6 +403,17 @@ export class ChartService {
           ...(i.term !== undefined && i.term !== cur.term
             ? { term: { from: cur.term, to: i.term } }
             : {}),
+          ...(rules.currency !== cur.currency
+            ? { currency: { from: cur.currency, to: rules.currency } }
+            : {}),
+          ...(rules.fund !== cur.fund_id ? { fund: { from: cur.fund_id, to: rules.fund } } : {}),
+          ...(rules.tax !== cur.tax_rate_id
+            ? { taxRate: { from: cur.tax_rate_id, to: rules.tax } }
+            : {}),
+          ...(rules.from !== cur.valid_from
+            ? { validFrom: { from: cur.valid_from, to: rules.from } }
+            : {}),
+          ...(rules.to !== cur.valid_to ? { validTo: { from: cur.valid_to, to: rules.to } } : {}),
         },
       });
     });
@@ -444,6 +548,12 @@ export class ChartService {
           `${cur.code} already holds postings for "${def.label}", so it cannot be changed`,
         );
       const next = await this.load(tx, accountId);
+      if (next.currency || next.fund_id || next.valid_from || next.valid_to)
+        throw fail(
+          'ACCOUNT_LIMITED',
+          422,
+          'That account is limited to a currency, a fund or dates. Clear its rules first',
+        );
       if (next.flags?.header || !next.is_active)
         throw fail('ACCOUNT_NOT_POSTABLE', 422, 'Choose an active account that can be posted to');
       if (!def.types.includes(next.type))
@@ -513,7 +623,7 @@ export class ChartService {
       const rows = await this.all(tx);
       const code = new Map(rows.map((r) => [r.id, r.code]));
       return (
-        csvRow(['Code', 'Name', 'Type', 'Parent code', 'Group', 'Active']) +
+        csvRow(['Code', 'Name', 'Type', 'Parent code', 'Group', 'Active', 'Normal balance']) +
         rows
           .map((r) =>
             csvRow([
@@ -523,6 +633,7 @@ export class ChartService {
               r.parent_id ? code.get(r.parent_id) : '',
               r.flags?.header ? 'yes' : 'no',
               r.is_active ? 'yes' : 'no',
+              debitNormal(r.type) !== r.is_contra ? 'debit' : 'credit',
             ]),
           )
           .join('')

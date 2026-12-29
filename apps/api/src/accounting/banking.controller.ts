@@ -17,6 +17,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import {
   bankAccountSchema,
+  assignLineSchema,
   bookLineSchema,
   bookQuerySchema,
   importStatementSchema,
@@ -192,6 +193,21 @@ export class BankingController {
   @RequirePermission('accounting:bank_reconciliation:create')
   unmatch(@Param('lineId', uuid) lineId: string) {
     return this.banking.unmatch(actor(), lineId);
+  }
+  @Post('statement-lines/:lineId/assign')
+  @HttpCode(200)
+  @RequirePermission('accounting:bank_reconciliation:create')
+  assign(
+    @Param('lineId', uuid) lineId: string,
+    @Body(new ZodValidationPipe(assignLineSchema)) b: z.infer<typeof assignLineSchema>,
+  ) {
+    return this.banking.assign(actor(), lineId, b);
+  }
+  /** the people who can look into an unmatched line */
+  @Get('statement-line-people')
+  @RequirePermission('accounting:bank_reconciliation:read')
+  linePeople() {
+    return this.banking.linePeople(actor());
   }
   @Post('statement-lines/:lineId/book')
   @HttpCode(200)

@@ -587,15 +587,16 @@ export class ContactsService {
         : 0n;
       const r = await tx.query(
         `SELECT je.entry_date::text AS date, je.entry_no, je.source_type, je.source_id, je.memo, je.reversal_of_id IS NOT NULL AS is_reversal, GREATEST(SUM(jl.debit - jl.credit), 0) AS debit, GREATEST(SUM(jl.credit - jl.debit), 0) AS credit,
-                COALESCE(si.number, rc.number, cn.number, rf.number) AS document
+                COALESCE(si.number, rc.number, cn.number, rf.number, da.number) AS document
            FROM journal_lines jl
            JOIN journal_entries je ON je.id = jl.entry_id
            LEFT JOIN sales_invoices si ON je.source_type = 'sales_invoice' AND si.id = je.source_id
            LEFT JOIN receipts rc ON je.source_type = 'receipt' AND rc.id = je.source_id
            LEFT JOIN credit_notes cn ON je.source_type = 'credit_note' AND cn.id = je.source_id
            LEFT JOIN refunds rf ON je.source_type = 'customer_refund' AND rf.id = je.source_id
+           LEFT JOIN document_adjustments da ON da.id = je.source_id
           WHERE jl.account_id IN ${accountsOf(CUSTOMER_KEYS)} AND jl.contact_id = $1 AND ($2::date IS NULL OR je.entry_date >= $2::date) AND ($3::date IS NULL OR je.entry_date <= $3::date)
-          GROUP BY je.id, je.entry_date, je.entry_no, je.source_type, je.source_id, je.memo, je.reversal_of_id, si.number, rc.number, cn.number, rf.number
+          GROUP BY je.id, je.entry_date, je.entry_no, je.source_type, je.source_id, je.memo, je.reversal_of_id, si.number, rc.number, cn.number, rf.number, da.number
          HAVING SUM(jl.debit - jl.credit) <> 0
           ORDER BY je.entry_date, je.entry_no`,
         [id, from ?? null, to ?? null],
@@ -641,15 +642,16 @@ export class ContactsService {
       const r = await tx.query(
         `SELECT je.entry_date::text AS date, je.entry_no, je.source_type, je.source_id, je.memo,
                 je.reversal_of_id IS NOT NULL AS is_reversal, GREATEST(SUM(jl.debit - jl.credit), 0) AS debit, GREATEST(SUM(jl.credit - jl.debit), 0) AS credit,
-                COALESCE(b.number, b.supplier_ref, sp.number, scn.number, rf.number) AS document
+                COALESCE(b.number, b.supplier_ref, sp.number, scn.number, rf.number, da.number) AS document
            FROM journal_lines jl
            JOIN journal_entries je ON je.id = jl.entry_id
            LEFT JOIN bills b ON je.source_type = 'bill' AND b.id = je.source_id
            LEFT JOIN supplier_payments sp ON je.source_type IN ('supplier_payment','payment') AND sp.id = je.source_id
            LEFT JOIN supplier_credit_notes scn ON je.source_type = 'supplier_credit_note' AND scn.id = je.source_id
            LEFT JOIN refunds rf ON je.source_type = 'supplier_refund' AND rf.id = je.source_id
+           LEFT JOIN document_adjustments da ON da.id = je.source_id
           WHERE jl.account_id IN ${accountsOf(SUPPLIER_KEYS)} AND jl.contact_id = $1 AND ($2::date IS NULL OR je.entry_date >= $2::date) AND ($3::date IS NULL OR je.entry_date <= $3::date)
-          GROUP BY je.id, je.entry_date, je.entry_no, je.source_type, je.source_id, je.memo, je.reversal_of_id, b.number, b.supplier_ref, sp.number, scn.number, rf.number
+          GROUP BY je.id, je.entry_date, je.entry_no, je.source_type, je.source_id, je.memo, je.reversal_of_id, b.number, b.supplier_ref, sp.number, scn.number, rf.number, da.number
          HAVING SUM(jl.debit - jl.credit) <> 0
           ORDER BY je.entry_date, je.entry_no`,
         [id, from ?? null, to ?? null],
