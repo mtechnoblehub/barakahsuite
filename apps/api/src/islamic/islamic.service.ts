@@ -16,13 +16,15 @@ import {
   type recordPurificationEntrySchema,
   type recordQardHasanRepaymentSchema,
   type recordWaqfTransactionSchema,
+  type FundTreatment,
   type recordZakahPaymentSchema,
+  type reverseZakahPaymentSchema,
   type updateZakahSettingsSchema,
   type IslamicFundType,
   type JournalType,
 } from '@barakah/contracts';
 import PDFDocument from 'pdfkit';
-import { ensureQardStaffReceivable } from '../accounting/shared.js';
+import { ensureMapped, ensureQardStaffReceivable } from '../accounting/shared.js';
 import { AuditService } from '../audit/audit.service.js';
 import { safeEqual } from '../auth/crypto.js';
 import { DomainError } from '../common/domain-error.js';
@@ -30,6 +32,17 @@ import { type Env, ENV } from '../config/env.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { spendableFor } from './foundation-logic.js';
+import {
+  changeFund,
+  FUND_JOURNAL,
+  fundKey,
+  fundMoney,
+  fundPosition,
+  lockFund,
+  ownMoney,
+  waqfIncomeLeft,
+} from './fund-accounts.js';
+import { qardLent, setQardAllowance } from './qard-accounts.js';
 import { loadFundAvailability } from './fund-availability.js';
 import {
   calculateZakah,
@@ -211,15 +224,6 @@ ${section(
   return Buffer.from(html, 'utf8');
 }
 
-const FUND_JOURNAL: Record<IslamicFundType, JournalType> = {
-  zakah: 'J32',
-  waqf: 'J33',
-  sadaqah: 'J34',
-  grant: 'J35',
-  qard_hasan: 'J31',
-  general_donation: 'J41',
-};
-
 @Injectable()
 export class IslamicService {
   constructor(
@@ -378,7 +382,7 @@ export class IslamicService {
         disbursed: string;
         returned: string;
       }>(
-        `SELECT COALESCE(SUM(principal_kobo - repaid_kobo) FILTER (WHERE status = 'active'), 0)::text AS outstanding,
+        `SELECT COALESCE(SUM(principal_kobo - repaid_kobo - waived_kobo) FILTER (WHERE status = 'active'), 0)::text AS outstanding,
                 COUNT(*) FILTER (WHERE status = 'active')::int AS active_count,
                 COALESCE(SUM(principal_kobo), 0)::text AS disbursed,
                 COALESCE(SUM(repaid_kobo), 0)::text AS returned
@@ -553,11 +557,11 @@ export class IslamicService {
       const assessmentsQ = await tx.query(
         `SELECT id, assessment_no, mode, assessment_date::text, hijri_date, hijri_year,
                 nisab_standard, nisab_kobo::text, zakatable_base_kobo::text, rate_bps,
-                zakah_due_kobo::text, paid_kobo::text, status, override_reason, created_at::text
+                zakah_due_kobo::text, paid_kobo::text, status, override_reason, payer, adjustments, created_at::text
            FROM zakah_assessments ORDER BY assessment_date DESC, created_at DESC`,
       );
       const paymentsQ = await tx.query(
-        `SELECT id, assessment_id, amount_kobo::text, paid_date::text, method, recipient_name, notes
+        `SELECT id, assessment_id, amount_kobo::text, paid_date::text, method, recipient_name, notes, reversed_at::text, reverse_reason
            FROM zakah_payments ORDER BY paid_date DESC, created_at DESC`,
       );
       return {
@@ -664,7 +668,10 @@ export class IslamicService {
                      FROM journal_lines jl
                      JOIN journal_entries je ON je.id = jl.entry_id
                      JOIN accounts a ON a.id = jl.account_id
-                    WHERE jl.tenant_id = $1 AND je.entry_date <= $2::date) x
+                    WHERE jl.tenant_id = $1 AND je.entry_date <= $2::date
+                      -- money given for a charity fund, or held to be purified, is not the business's own wealth
+                      AND jl.fund_id IS NULL
+                      AND NOT (a.type = 'asset' AND je.source_type IN ('islamic_donation', 'islamic_disbursement', 'purification_inflow', 'purification_disbursement'))) x
             WHERE bucket IS NOT NULL
             GROUP BY bucket`,
           [tenantId, input.assessmentDate],
@@ -678,7 +685,12 @@ export class IslamicService {
           liabKobo = pos(-(net.get('liability') ?? 0n));
       }
 
-      const totalAssets = cashKobo + recvKobo + invKobo + investKobo;
+      for (const a of input.adjustments ?? [])
+        if (a.effect === 'deduct') liabKobo += BigInt(a.amountKobo);
+      const added = (input.adjustments ?? [])
+        .filter((a) => a.effect === 'add')
+        .reduce((t, a) => t + BigInt(a.amountKobo), 0n);
+      const totalAssets = cashKobo + recvKobo + invKobo + investKobo + added;
       const calc = calculateZakah({
         zakatableAssetsKobo: totalAssets,
         deductibleLiabilitiesKobo: liabKobo,
@@ -695,10 +707,10 @@ export class IslamicService {
            id, tenant_id, assessment_no, mode, assessment_date, hijri_date, hijri_year,
            nisab_standard, nisab_kobo, cash_and_bank_kobo, receivables_kobo, inventory_kobo,
            short_term_investments_kobo, deductible_liabilities_kobo, zakatable_base_kobo,
-           rate_bps, zakah_due_kobo, override_reason, status, created_by
+           rate_bps, zakah_due_kobo, override_reason, status, created_by, payer, adjustments
          ) VALUES (
            $1, $2, $3, $4, $5::date, $6, $7, $8, $9::bigint, $10::bigint, $11::bigint,
-           $12::bigint, $13::bigint, $14::bigint, $15::bigint, $16, $17::bigint, $18, 'draft', $19
+           $12::bigint, $13::bigint, $14::bigint, $15::bigint, $16, $17::bigint, $18, 'draft', $19, $20, $21::jsonb
          )`,
         [
           id,
@@ -720,6 +732,8 @@ export class IslamicService {
           calc.zakahDueKobo.toString(),
           input.overrideReason ?? null,
           userId,
+          input.payer,
+          JSON.stringify(input.adjustments ?? []),
         ],
       );
 
@@ -751,8 +765,9 @@ export class IslamicService {
         assessment_date: string;
         zakah_due_kobo: string;
         status: string;
+        payer: string;
       }>(
-        `SELECT id, assessment_no, assessment_date::text, zakah_due_kobo::text, status
+        `SELECT id, assessment_no, assessment_date::text, zakah_due_kobo::text, status, payer
            FROM zakah_assessments WHERE id = $1 FOR UPDATE`,
         [assessmentId],
       );
@@ -770,7 +785,8 @@ export class IslamicService {
       const due = BigInt(a.zakah_due_kobo);
       let entryId: string | null = null;
 
-      if (accrual && due > 0n) {
+      // the owner's own Zakah is never the business's expense or debt
+      if (accrual && due > 0n && a.payer === 'business') {
         entryId = await this.postEntry(tx, tenantId, {
           entryDate: a.assessment_date,
           sourceType: 'zakah_accrual',
@@ -803,77 +819,169 @@ export class IslamicService {
     assessmentId: string,
     input: z.infer<typeof recordZakahPaymentSchema>,
   ) {
-    return this.db.forTenant(tenantId, async (tx) => {
-      const q = await tx.query<{
+    return this.db.forTenant(tenantId, (tx) =>
+      this.payZakah(tx, tenantId, userId, assessmentId, input),
+    );
+  }
+
+  /** Pays an assessment inside the caller's transaction. */
+  async payZakah(
+    tx: Tx,
+    tenantId: string,
+    userId: string,
+    assessmentId: string,
+    input: z.infer<typeof recordZakahPaymentSchema>,
+  ) {
+    const a = (
+      await tx.query<{
         id: string;
         assessment_no: string;
         zakah_due_kobo: string;
         paid_kobo: string;
         status: string;
         accrual_entry_id: string | null;
+        payer: string;
       }>(
-        `SELECT id, assessment_no, zakah_due_kobo::text, paid_kobo::text, status, accrual_entry_id
+        `SELECT id, assessment_no, zakah_due_kobo::text, paid_kobo::text, status, accrual_entry_id, payer
            FROM zakah_assessments WHERE id = $1 FOR UPDATE`,
         [assessmentId],
+      )
+    ).rows[0];
+    if (!a) throw fail('NOT_FOUND', 404, 'Zakah assessment not found.');
+    if (a.status === 'draft' || a.status === 'paid')
+      throw fail('INVALID_STATE', 409, `Cannot record payment for a ${a.status} assessment.`);
+    const due = BigInt(a.zakah_due_kobo);
+    const paid = BigInt(a.paid_kobo);
+    const amt = BigInt(input.amountKobo);
+    if (paid + amt > due)
+      throw fail('VALIDATION_ERROR', 400, 'Payment exceeds remaining Zakah due.');
+
+    const payId = randomUUID();
+    if (a.payer === 'owner') await ensureMapped(tx, tenantId, ['OWNER_DRAWINGS']);
+    const debitKey =
+      a.payer === 'owner'
+        ? 'OWNER_DRAWINGS'
+        : a.accrual_entry_id
+          ? 'ZAKAH_PAYABLE'
+          : 'ZAKAH_DISTRIBUTION';
+    const from =
+      input.method === 'in_kind'
+        ? { accountCode: await this.givenFrom(tx, input.givenFromAccountId) }
+        : await ownMoney(tx, input.method, input.bankAccountId);
+    const entryId = await this.postEntry(tx, tenantId, {
+      entryDate: input.paidDate,
+      sourceType: 'zakah_payment',
+      sourceId: payId,
+      currency: 'NGN',
+      memo: `Zakah payment to ${input.recipientName} (${a.assessment_no})`,
+      postedBy: userId,
+      lines: [
+        { accountKey: debitKey, debit: amt },
+        { ...from, credit: amt },
+      ],
+    });
+    await tx.query(
+      `INSERT INTO zakah_payments (
+         id, tenant_id, assessment_id, amount_kobo, paid_date, method, recipient_name, beneficiary_id, notes, entry_id, created_by
+       ) VALUES ($1, $2, $3, $4::bigint, $5::date, $6, $7, $8, $9, $10, $11)`,
+      [
+        payId,
+        tenantId,
+        assessmentId,
+        amt.toString(),
+        input.paidDate,
+        input.method,
+        input.recipientName,
+        input.beneficiaryId ?? null,
+        input.notes ?? null,
+        entryId,
+        userId,
+      ],
+    );
+    const status = await this.setZakahPaid(tx, assessmentId, paid + amt, due);
+    return { id: payId, status, entryId };
+  }
+
+  private async setZakahPaid(tx: Tx, id: string, paid: bigint, due: bigint) {
+    const status = paid >= due ? 'paid' : paid > 0n ? 'partly_paid' : 'approved';
+    await tx.query(
+      `UPDATE zakah_assessments SET paid_kobo = $2::bigint, status = $3, updated_at = now() WHERE id = $1`,
+      [id, paid.toString(), status],
+    );
+    return status;
+  }
+
+  /** What was given away in kind has to leave the account that held it. */
+  private async givenFrom(tx: Tx, accountId?: string): Promise<string> {
+    if (!accountId)
+      throw fail(
+        'GIVEN_FROM_REQUIRED',
+        422,
+        'Choose the account that held what was given. For goods from your stock, take them out of stock first and choose the account they were moved to.',
       );
-      const a = q.rows[0];
-      if (!a) throw fail('NOT_FOUND', 404, 'Zakah assessment not found.');
-      if (a.status === 'draft' || a.status === 'paid') {
-        throw fail('INVALID_STATE', 409, `Cannot record payment for a ${a.status} assessment.`);
-      }
+    const x = (
+      await tx.query(
+        `SELECT code, type, is_control FROM accounts WHERE id = $1 AND is_active AND subtype IS DISTINCT FROM 'header'`,
+        [accountId],
+      )
+    ).rows[0];
+    if (!x) throw fail('ACCOUNT_NOT_FOUND', 422, 'Account not found');
+    if (x.is_control || (x.type !== 'asset' && x.type !== 'expense'))
+      throw fail(
+        'INVALID_GIVEN_FROM',
+        422,
+        'Choose an asset or expense account that is not kept by a register such as stock',
+      );
+    return x.code as string;
+  }
 
-      const due = BigInt(a.zakah_due_kobo);
-      const paid = BigInt(a.paid_kobo);
-      const amt = BigInt(input.amountKobo);
-      if (paid + amt > due) {
-        throw fail('VALIDATION_ERROR', 400, 'Payment exceeds remaining Zakah due.');
-      }
-
-      const payId = randomUUID();
-      const debitKey = a.accrual_entry_id ? 'ZAKAH_PAYABLE' : 'ZAKAH_DISTRIBUTION';
-      const entryId =
-        input.method === 'in_kind'
-          ? null
-          : await this.postEntry(tx, tenantId, {
-              entryDate: input.paidDate,
-              sourceType: 'zakah_payment',
-              sourceId: payId,
-              currency: 'NGN',
-              memo: `Zakah payment to ${input.recipientName} (${a.assessment_no})`,
+  /** Takes back a payment recorded by mistake or returned. The assessment is owed again. */
+  async reverseZakahPayment(
+    tenantId: string,
+    userId: string,
+    paymentId: string,
+    input: z.infer<typeof reverseZakahPaymentSchema>,
+  ) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const p = (
+        await tx.query(
+          `SELECT p.id, p.amount_kobo::text AS amount, p.entry_id, p.reversed_at, a.id AS assessment_id, a.paid_kobo::text AS paid, a.zakah_due_kobo::text AS due
+             FROM zakah_payments p JOIN zakah_assessments a ON a.id = p.assessment_id
+            WHERE p.id = $1 FOR UPDATE OF a`,
+          [paymentId],
+        )
+      ).rows[0];
+      if (!p) throw fail('NOT_FOUND', 404, 'Zakah payment not found.');
+      if (p.reversed_at)
+        throw fail('ALREADY_REVERSED', 409, 'This payment has already been reversed.');
+      const rev = p.entry_id
+        ? (
+            await this.posting.reverse(tx, tenantId, p.entry_id, {
+              entryDate: input.date,
+              memo: `Zakah payment reversed: ${input.reason}`,
               postedBy: userId,
-              lines: [
-                { accountKey: debitKey, debit: amt },
-                { accountKey: this.cashOrBankKey(input.method), credit: amt },
-              ],
-            });
-
+            })
+          ).id
+        : null;
       await tx.query(
-        `INSERT INTO zakah_payments (
-           id, tenant_id, assessment_id, amount_kobo, paid_date, method, recipient_name, beneficiary_id, notes, entry_id, created_by
-         ) VALUES ($1, $2, $3, $4::bigint, $5::date, $6, $7, $8, $9, $10, $11)`,
-        [
-          payId,
-          tenantId,
-          assessmentId,
-          amt.toString(),
-          input.paidDate,
-          input.method,
-          input.recipientName,
-          input.beneficiaryId ?? null,
-          input.notes ?? null,
-          entryId,
-          userId,
-        ],
+        `UPDATE zakah_payments SET reversal_entry_id = $2, reversed_at = now(), reverse_reason = $3 WHERE id = $1`,
+        [paymentId, rev, input.reason],
       );
-
-      const newPaid = paid + amt;
-      const nextStatus = newPaid >= due ? 'paid' : 'partly_paid';
-      await tx.query(
-        `UPDATE zakah_assessments SET paid_kobo = $2::bigint, status = $3, updated_at = now() WHERE id = $1`,
-        [assessmentId, newPaid.toString(), nextStatus],
+      const status = await this.setZakahPaid(
+        tx,
+        p.assessment_id,
+        BigInt(p.paid) - BigInt(p.amount),
+        BigInt(p.due),
       );
-
-      return { id: payId, status: nextStatus, entryId };
+      await this.audit.record(tx, {
+        module: 'islamic',
+        action: 'zakah.payment_reversed',
+        category: 'financial',
+        entityType: 'zakah_payment',
+        entityId: paymentId,
+        summary: input.reason,
+      });
+      return { status, entryId: rev };
     });
   }
 
@@ -1010,10 +1118,14 @@ export class IslamicService {
     return this.db.forTenant(tenantId, async (tx) => {
       const funds = (
         await tx.query(
-          `SELECT id, code, name, fund_type, purpose, restricted, opening_balance_kobo::text, current_balance_kobo::text, currency
-             FROM islamic_funds ORDER BY name ASC`,
+          `SELECT f.id, f.code, f.name, f.fund_type, f.purpose, f.restricted, f.opening_balance_kobo::text, f.current_balance_kobo::text, f.currency,
+                  f.treatment, f.posting, f.administrator, f.owner_name, f.bank_account_id, b.name AS bank_name
+             FROM islamic_funds f LEFT JOIN bank_accounts b ON b.id = f.bank_account_id ORDER BY f.name ASC`,
         )
       ).rows;
+      const defaultTreatment =
+        (await tx.query(`SELECT fund_treatment FROM tenant_settings`)).rows[0]?.fund_treatment ??
+        null;
       const donors = (
         await tx.query(
           `SELECT id, donor_type,
@@ -1052,7 +1164,7 @@ export class IslamicService {
           [canSeeAnonymousDonors],
         )
       ).rows;
-      return { funds, donors, campaigns, donations };
+      return { funds, donors, campaigns, donations, defaultTreatment };
     });
   }
 
@@ -1063,12 +1175,20 @@ export class IslamicService {
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const id = randomUUID();
+      const usual = (await tx.query(`SELECT fund_treatment FROM tenant_settings`)).rows[0]
+        ?.fund_treatment as FundTreatment | null | undefined;
+      const treatment = input.treatment ?? usual ?? 'own';
+      if (input.bankAccountId) await ownMoney(tx, 'bank_transfer', input.bankAccountId);
+      const opening = BigInt(input.openingBalanceKobo);
+      const today =
+        input.openingDate ?? new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' });
       try {
         await tx.query(
           `INSERT INTO islamic_funds (
              id, tenant_id, code, name, fund_type, purpose, restricted,
-             opening_balance_kobo, current_balance_kobo, account_id, created_by
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::bigint, $8::bigint, $9, $10)`,
+             opening_balance_kobo, current_balance_kobo, account_id, created_by,
+             treatment, posting, bank_account_id, administrator, owner_name, opening_date
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::bigint, $8::bigint, $9, $10, $11, 'dedicated', $12, $13, $14, $15::date)`,
           [
             id,
             tenantId,
@@ -1080,6 +1200,11 @@ export class IslamicService {
             input.openingBalanceKobo,
             input.accountId ?? null,
             userId,
+            treatment,
+            input.bankAccountId ?? null,
+            input.administrator || null,
+            input.ownerName || null,
+            opening > 0n ? today : null,
           ],
         );
       } catch (e) {
@@ -1088,7 +1213,44 @@ export class IslamicService {
         }
         throw e;
       }
-      return { id };
+      const fund = await lockFund(tx, tenantId, id);
+      let entryId: string | null = null;
+      if (opening > 0n) {
+        const money = fundMoney(fund);
+        entryId = await this.postEntry(tx, tenantId, {
+          entryDate: today,
+          sourceType: 'fund_opening',
+          sourceId: id,
+          journalType: 'J02',
+          currency: 'NGN',
+          memo: `Opening balance of ${fund.name}`,
+          postedBy: userId,
+          lines: [
+            { ...money, debit: opening, fundId: id },
+            { accountKey: fundKey(fund), credit: opening, fundId: id },
+            // money already counted in the bank was counted as the owner's; both are put right
+            ...(input.openingInBooks
+              ? ([
+                  { accountKey: 'OWNER_CAPITAL', debit: opening },
+                  { accountKey: 'BANK_DEFAULT', credit: opening },
+                ] as const)
+              : []),
+          ],
+        });
+        await tx.query(`UPDATE islamic_funds SET opening_entry_id = $2 WHERE id = $1`, [
+          id,
+          entryId,
+        ]);
+      }
+      await this.audit.record(tx, {
+        module: 'islamic',
+        action: 'fund.created',
+        category: 'financial',
+        entityType: 'islamic_fund',
+        entityId: id,
+        changes: { treatment: { to: treatment }, openingBalanceKobo: { to: opening.toString() } },
+      });
+      return { id, treatment, entryId };
     });
   }
 
@@ -1140,12 +1302,7 @@ export class IslamicService {
     input: z.infer<typeof recordDonationSchema>,
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
-      const fQ = await tx.query<{ id: string; name: string; fund_type: IslamicFundType }>(
-        `SELECT id, name, fund_type FROM islamic_funds WHERE id = $1 FOR UPDATE`,
-        [input.fundId],
-      );
-      const fund = fQ.rows[0];
-      if (!fund) throw fail('NOT_FOUND', 404, 'Fund not found.');
+      const fund = await lockFund(tx, tenantId, input.fundId);
 
       const id = randomUUID();
       const receiptNo = refNo('DON');
@@ -1162,9 +1319,20 @@ export class IslamicService {
       const method =
         kind === 'cash' ? 'cash' : kind === 'items' || kind === 'other' ? 'in_kind' : input.method!;
 
-      // only money that arrived is posted to the books; items and other help are counted, not priced
+      // Items may be counted without a price, and then the books have nothing to record. A value given to them is
+      // held as donated goods until they are given out.
+      const dedicated = fund.posting === 'dedicated';
+      if (method === 'in_kind' && amt > 0n && dedicated) {
+        if (fund.fund_type === 'waqf' && fund.treatment === 'own')
+          throw fail(
+            'REGISTER_WAQF_ASSET',
+            422,
+            'Add property or goods given as Waqf to the Waqf register, so the asset itself is kept.',
+          );
+        await ensureMapped(tx, tenantId, ['IN_KIND_ASSETS']);
+      }
       const entryId =
-        method === 'in_kind' || amt === 0n
+        amt === 0n || (method === 'in_kind' && !dedicated)
           ? null
           : await this.postEntry(tx, tenantId, {
               entryDate: input.donationDate,
@@ -1175,8 +1343,14 @@ export class IslamicService {
               memo: `Donation ${receiptNo} to ${fund.name}`,
               postedBy: userId,
               lines: [
-                { accountKey: this.cashOrBankKey(method), debit: amt },
-                { accountKey: 'FUND_RESTRICTED_NET', credit: amt, fundId: fund.id },
+                {
+                  ...(method === 'in_kind'
+                    ? { accountKey: 'IN_KIND_ASSETS' as const }
+                    : fundMoney(fund, method)),
+                  debit: amt,
+                  fundId: fund.id,
+                },
+                { accountKey: fundKey(fund), credit: amt, fundId: fund.id },
               ],
             });
 
@@ -1316,11 +1490,15 @@ export class IslamicService {
         opening_balance_kobo: string;
         total_in_kobo: string;
         total_out_kobo: string;
+        other_in_kobo: string;
+        other_out_kobo: string;
         current_balance_kobo: string;
       }>(
         `SELECT f.id, f.code, f.name, f.fund_type, f.restricted, f.opening_balance_kobo::text,
                 COALESCE((SELECT SUM(d.amount_kobo) FROM islamic_donations d WHERE d.fund_id = f.id), 0)::text AS total_in_kobo,
                 COALESCE((SELECT SUM(b.amount_kobo) FROM islamic_disbursements b WHERE b.fund_id = f.id AND b.status = 'paid'), 0)::text AS total_out_kobo,
+                COALESCE((SELECT SUM(e.amount_kobo) FROM islamic_fund_entries e WHERE e.fund_id = f.id AND e.amount_kobo > 0), 0)::text AS other_in_kobo,
+                COALESCE((SELECT -SUM(e.amount_kobo) FROM islamic_fund_entries e WHERE e.fund_id = f.id AND e.amount_kobo < 0), 0)::text AS other_out_kobo,
                 f.current_balance_kobo::text
            FROM islamic_funds f
           ORDER BY f.restricted DESC, f.name ASC`,
@@ -1329,8 +1507,8 @@ export class IslamicService {
         funds: rows.map((r) => {
           const mv = computeFundMovement({
             openingBalanceKobo: BigInt(r.opening_balance_kobo),
-            totalInKobo: BigInt(r.total_in_kobo),
-            totalOutKobo: BigInt(r.total_out_kobo),
+            totalInKobo: BigInt(r.total_in_kobo) + BigInt(r.other_in_kobo),
+            totalOutKobo: BigInt(r.total_out_kobo) + BigInt(r.other_out_kobo),
           });
           return {
             id: r.id,
@@ -1402,12 +1580,7 @@ export class IslamicService {
     input: z.infer<typeof createDisbursementSchema>,
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
-      const fQ = await tx.query<{ current_balance_kobo: string; name: string; fund_type: string }>(
-        `SELECT current_balance_kobo::text, name, fund_type FROM islamic_funds WHERE id = $1`,
-        [input.fundId],
-      );
-      const fund = fQ.rows[0];
-      if (!fund) throw fail('NOT_FOUND', 404, 'Fund not found.');
+      const fund = await lockFund(tx, tenantId, input.fundId);
       const bQ = await tx.query<{ category: string; status: string }>(
         `SELECT category, status FROM islamic_beneficiaries WHERE id = $1`,
         [input.beneficiaryId],
@@ -1422,8 +1595,9 @@ export class IslamicService {
         );
       }
       // A cash Waqf fund's balance is the endowment itself; only its returns may be distributed, and those go
-      // through the Waqf asset register, which caps distributions at net income.
-      if (fund.fund_type === 'waqf') {
+      // through the Waqf asset register, which caps distributions at net income. Waqf money held for someone else is
+      // there to be passed on.
+      if (fund.fund_type === 'waqf' && fund.treatment === 'own') {
         throw fail(
           'WAQF_CAPITAL_PROTECTED',
           409,
@@ -1452,9 +1626,25 @@ export class IslamicService {
           `Requested disbursement exceeds available balance in ${fund.name}.`,
         );
       }
+      const inKind = input.method === 'in_kind' && fund.posting === 'dedicated';
+      if (inKind) {
+        const goods = (await fundPosition(tx, fund.id)).inKind;
+        if (BigInt(input.amountKobo) > goods)
+          throw fail(
+            'INSUFFICIENT_FUND_BALANCE',
+            409,
+            `${fund.name} holds donated goods worth ${formatKoboLabel(goods)}.`,
+          );
+      }
       // money allocated to programmes is reserved for them
       const avail = await loadFundAvailability(tx, input.fundId);
-      if (BigInt(input.amountKobo) > spendableFor(avail, input.projectId)) {
+      if (!inKind && BigInt(input.amountKobo) > avail.balanceKobo)
+        throw fail(
+          'INSUFFICIENT_FUND_BALANCE',
+          409,
+          `${fund.name} has ${formatKoboLabel(avail.balanceKobo)} in money. The rest is lent out or in donated goods.`,
+        );
+      if (!inKind && BigInt(input.amountKobo) > spendableFor(avail, input.projectId)) {
         throw fail(
           'INSUFFICIENT_FUND_BALANCE',
           409,
@@ -1534,30 +1724,37 @@ export class IslamicService {
       if (d.status !== 'approved') {
         throw fail('INVALID_STATE', 409, 'Only approved disbursements can be paid.');
       }
-      const fQ = await tx.query<{ current_balance_kobo: string; fund_type: IslamicFundType }>(
-        `SELECT current_balance_kobo::text, fund_type FROM islamic_funds WHERE id = $1 FOR UPDATE`,
-        [d.fund_id],
-      );
-      const avail = BigInt(fQ.rows[0]?.current_balance_kobo ?? '0');
+      const fund = await lockFund(tx, tenantId, d.fund_id);
+      const has = await fundPosition(tx, fund.id);
+      const dedicated = fund.posting === 'dedicated';
+      const goods = d.method === 'in_kind';
+      const avail = goods ? (dedicated ? has.inKind : has.balance) : has.cash;
       const amt = BigInt(d.amount_kobo);
       if (amt > avail) {
         throw fail('INSUFFICIENT_FUND_BALANCE', 409, 'Disbursement exceeds current fund balance.');
       }
 
+      if (goods && dedicated) await ensureMapped(tx, tenantId, ['IN_KIND_ASSETS']);
       const entryId =
-        d.method === 'in_kind'
+        goods && !dedicated
           ? null
           : await this.postEntry(tx, tenantId, {
               entryDate: d.disbursement_date,
               sourceType: 'islamic_disbursement',
-              journalType: fQ.rows[0] && FUND_JOURNAL[fQ.rows[0].fund_type],
+              journalType: FUND_JOURNAL[fund.fund_type],
               sourceId: d.id,
               currency: 'NGN',
               memo: `Fund disbursement ${d.disbursement_no}`,
               postedBy: userId,
               lines: [
-                { accountKey: 'FUND_RESTRICTED_NET', debit: amt, fundId: d.fund_id },
-                { accountKey: this.cashOrBankKey(d.method), credit: amt },
+                { accountKey: fundKey(fund), debit: amt, fundId: fund.id },
+                {
+                  ...(goods
+                    ? { accountKey: 'IN_KIND_ASSETS' as const }
+                    : fundMoney(fund, d.method)),
+                  credit: amt,
+                  fundId: fund.id,
+                },
               ],
             });
 
@@ -1582,10 +1779,11 @@ export class IslamicService {
         await tx.query(
           `SELECT w.id, w.asset_code, w.name, w.asset_type, w.capital_value_kobo::text,
                   w.purpose, w.acquired_date::text, w.status, w.acquisition_type, w.donor_name,
+                  w.fund_id, f.name AS fund_name, f.treatment, w.book_value_kobo::text,
                   COALESCE((SELECT SUM(t.amount_kobo) FROM waqf_transactions t WHERE t.waqf_asset_id = w.id AND t.txn_type = 'income'), 0)::text AS total_income_kobo,
                   COALESCE((SELECT SUM(t.amount_kobo) FROM waqf_transactions t WHERE t.waqf_asset_id = w.id AND t.txn_type = 'expense'), 0)::text AS total_expense_kobo,
                   COALESCE((SELECT SUM(t.amount_kobo) FROM waqf_transactions t WHERE t.waqf_asset_id = w.id AND t.txn_type = 'distribution'), 0)::text AS total_distributed_kobo
-             FROM waqf_assets w ORDER BY w.created_at DESC`,
+             FROM waqf_assets w LEFT JOIN islamic_funds f ON f.id = w.fund_id ORDER BY w.created_at DESC`,
         )
       ).rows;
       return {
@@ -1601,7 +1799,11 @@ export class IslamicService {
     });
   }
 
-  async createWaqfAsset(tenantId: string, input: z.infer<typeof createWaqfAssetSchema>) {
+  async createWaqfAsset(
+    tenantId: string,
+    userId: string,
+    input: z.infer<typeof createWaqfAssetSchema>,
+  ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const id = randomUUID();
       await tx.query(
@@ -1621,8 +1823,105 @@ export class IslamicService {
           input.acquisitionType === 'donated' ? input.donorName?.trim() || null : null,
         ],
       );
-      return { id };
+      const entryId = input.fundId
+        ? await this.waqfAssetIntoBooks(tx, tenantId, userId, id, {
+            fundId: input.fundId,
+            date: input.acquiredDate,
+          })
+        : null;
+      return { id, entryId };
     });
+  }
+
+  /**
+   * Puts a Waqf asset in the books of its fund. What was given adds to the capital; what was bought or built with
+   * Waqf money only changes its form. An asset held for someone else is not the organisation's, so only its income
+   * and payments are recorded.
+   */
+  async waqfAssetIntoBooks(
+    tx: Tx,
+    tenantId: string,
+    userId: string,
+    assetId: string,
+    to: { fundId: string; date: string; bringingIn?: boolean },
+  ): Promise<string | null> {
+    const w = (
+      await tx.query(
+        `SELECT id, name, asset_type, capital_value_kobo::text AS value, acquisition_type, fund_id FROM waqf_assets WHERE id = $1 FOR UPDATE`,
+        [assetId],
+      )
+    ).rows[0];
+    if (!w) throw fail('NOT_FOUND', 404, 'Waqf asset not found.');
+    if (w.fund_id) throw fail('ALREADY_IN_BOOKS', 409, 'This asset is already in the books.');
+    const fund = await lockFund(tx, tenantId, to.fundId);
+    if (fund.fund_type !== 'waqf')
+      throw fail('NOT_A_WAQF_FUND', 422, 'A Waqf asset belongs to a Waqf fund.');
+    if (fund.posting !== 'dedicated')
+      throw fail(
+        'FUND_NOT_SET_UP',
+        409,
+        `Set up the accounts of ${fund.name} first, on the fund accounts page.`,
+      );
+    const value = BigInt(w.value);
+    const cash = w.asset_type === 'cash_waqf';
+    const given = w.acquisition_type === 'donated' || to.bringingIn === true;
+    let entryId: string | null = null;
+    const free = (await fundPosition(tx, fund.id)).cash;
+    // cash Waqf is recorded when it is received; here it is only named, or it would be counted twice
+    if (cash && value > free)
+      throw fail(
+        'RECORD_WAQF_RECEIVED_FIRST',
+        409,
+        `${fund.name} has ${formatKoboLabel(free)} in money. Record the cash as Waqf received first.`,
+      );
+    if (fund.treatment === 'own' && !cash) {
+      if (!given && value > free)
+        throw fail(
+          'INSUFFICIENT_FUND_BALANCE',
+          409,
+          `${fund.name} has ${formatKoboLabel(free)} of its capital in money.`,
+        );
+      const asset = await this.waqfAssetKey(tx, tenantId, w.asset_type);
+      entryId = await this.postEntry(tx, tenantId, {
+        entryDate: to.date,
+        sourceType: 'waqf_asset',
+        sourceId: assetId,
+        journalType: 'J33',
+        currency: 'NGN',
+        memo: `Waqf asset ${w.name}`,
+        postedBy: userId,
+        lines: [
+          { accountKey: asset, debit: value, fundId: fund.id },
+          {
+            ...(given ? { accountKey: fundKey(fund) } : fundMoney(fund)),
+            credit: value,
+            fundId: fund.id,
+          },
+        ],
+      });
+      if (given)
+        await changeFund(tx, tenantId, {
+          fundId: fund.id,
+          kind: 'waqf_asset',
+          amount: value,
+          date: to.date,
+          description: w.name,
+          sourceId: assetId,
+          entryId,
+          userId,
+        });
+    }
+    await tx.query(
+      `UPDATE waqf_assets SET fund_id = $2, entry_id = $3, book_value_kobo = $4::bigint WHERE id = $1`,
+      [assetId, fund.id, entryId, (entryId ? value : 0n).toString()],
+    );
+    return entryId;
+  }
+
+  private async waqfAssetKey(tx: Tx, tenantId: string, type: string) {
+    const key = type === 'investment' ? 'WAQF_INVESTMENTS' : 'WAQF_PROPERTY';
+    await ensureMapped(tx, tenantId, [key]);
+    return key;
   }
 
   async recordWaqfTransaction(
@@ -1632,11 +1931,15 @@ export class IslamicService {
     input: z.infer<typeof recordWaqfTransactionSchema>,
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
-      const wQ = await tx.query<{ id: string }>(
-        `SELECT id FROM waqf_assets WHERE id = $1 FOR UPDATE`,
-        [assetId],
-      );
-      if (!wQ.rows[0]) throw fail('NOT_FOUND', 404, 'Waqf asset not found.');
+      const w = (
+        await tx.query(
+          `SELECT id, name, asset_type, status, fund_id, book_value_kobo::text AS book FROM waqf_assets WHERE id = $1 FOR UPDATE`,
+          [assetId],
+        )
+      ).rows[0];
+      if (!w) throw fail('NOT_FOUND', 404, 'Waqf asset not found.');
+      if (w.status !== 'active') throw fail('INVALID_STATE', 409, 'This asset is no longer held.');
+      const amount = BigInt(input.amountKobo);
 
       if (input.txnType === 'distribution') {
         const totals = (
@@ -1653,7 +1956,7 @@ export class IslamicService {
           totalExpenseKobo: BigInt(totals.exp),
           totalDistributedKobo: BigInt(totals.dist),
         });
-        if (BigInt(input.amountKobo) > avail) {
+        if (amount > avail) {
           throw fail(
             'WAQF_CAPITAL_PROTECTED',
             409,
@@ -1663,9 +1966,18 @@ export class IslamicService {
       }
 
       const id = randomUUID();
+      const entryId = w.fund_id
+        ? await this.postWaqfTransaction(tx, tenantId, userId, w, id, input)
+        : null;
+      if (!w.fund_id && ['impairment', 'valuation_gain', 'disposal'].includes(input.txnType))
+        throw fail(
+          'NOT_IN_BOOKS',
+          409,
+          'Put this asset in the books first, by choosing the Waqf fund it belongs to.',
+        );
       await tx.query(
-        `INSERT INTO waqf_transactions (id, tenant_id, waqf_asset_id, txn_type, amount_kobo, txn_date, description, beneficiary_id, created_by)
-         VALUES ($1, $2, $3, $4, $5::bigint, $6::date, $7, $8, $9)`,
+        `INSERT INTO waqf_transactions (id, tenant_id, waqf_asset_id, txn_type, amount_kobo, txn_date, description, beneficiary_id, created_by, entry_id, authority)
+         VALUES ($1, $2, $3, $4, $5::bigint, $6::date, $7, $8, $9, $10, $11)`,
         [
           id,
           tenantId,
@@ -1676,10 +1988,146 @@ export class IslamicService {
           input.description,
           input.beneficiaryId ?? null,
           userId,
+          entryId,
+          input.authority ?? null,
         ],
       );
-      return { id };
+      return { id, entryId };
     });
+  }
+
+  private async postWaqfTransaction(
+    tx: Tx,
+    tenantId: string,
+    userId: string,
+    w: { id: string; name: string; asset_type: string; fund_id: string; book: string },
+    id: string,
+    input: z.infer<typeof recordWaqfTransactionSchema>,
+  ): Promise<string> {
+    const fund = await lockFund(tx, tenantId, w.fund_id);
+    const amount = BigInt(input.amountKobo);
+    const book = BigInt(w.book);
+    const own = fund.treatment === 'own';
+    const money = fundMoney(fund);
+    const post = (lines: Parameters<PostingEngine['post']>[2]['lines']) =>
+      this.postEntry(tx, tenantId, {
+        entryDate: input.txnDate,
+        sourceType: 'waqf_transaction',
+        sourceId: id,
+        journalType: input.txnType === 'impairment' ? 'J40' : 'J33',
+        currency: 'NGN',
+        memo: `${w.name}: ${input.description}`,
+        postedBy: userId,
+        lines: lines.map((l) => ({ ...l, fundId: fund.id })),
+      });
+    const change = (kind: string, by: bigint, entryId: string) =>
+      changeFund(tx, tenantId, {
+        fundId: fund.id,
+        kind,
+        amount: by,
+        date: input.txnDate,
+        description: `${w.name}: ${input.description}`,
+        sourceId: id,
+        entryId,
+        userId,
+      });
+
+    if (
+      input.txnType === 'income' ||
+      input.txnType === 'expense' ||
+      input.txnType === 'distribution'
+    ) {
+      const income = input.txnType === 'income';
+      if (!own) {
+        // held for others: income is owed to them, and what is paid out settles it
+        const entryId = await post(
+          income
+            ? [
+                { ...money, debit: amount },
+                { accountKey: fundKey(fund), credit: amount },
+              ]
+            : [
+                { accountKey: fundKey(fund), debit: amount },
+                { ...money, credit: amount },
+              ],
+        );
+        await change(`waqf_${input.txnType}`, income ? amount : -amount, entryId);
+        return entryId;
+      }
+      const left = await waqfIncomeLeft(tx, fund.id);
+      if (!income && amount > left) {
+        if (input.txnType === 'distribution')
+          throw fail(
+            'WAQF_CAPITAL_PROTECTED',
+            409,
+            `${fund.name} has ${formatKoboLabel(left > 0n ? left : 0n)} of income to give. Its capital must be preserved.`,
+          );
+        if (!input.authority)
+          throw fail(
+            'WAQF_AUTHORITY_REQUIRED',
+            422,
+            'This upkeep is more than the income of the fund, so it would use Waqf capital. Say who allowed it.',
+          );
+      }
+      const key = income
+        ? 'WAQF_INCOME'
+        : input.txnType === 'expense'
+          ? 'WAQF_MAINTENANCE'
+          : 'BENEFICIARY_DISTRIBUTION';
+      await ensureMapped(tx, tenantId, [key]);
+      return post(
+        income
+          ? [
+              { ...money, debit: amount },
+              { accountKey: key, credit: amount },
+            ]
+          : [
+              { accountKey: key, debit: amount },
+              { ...money, credit: amount },
+            ],
+      );
+    }
+
+    if (!own || book === 0n)
+      throw fail('NO_BOOK_VALUE', 409, 'The books carry no value for this asset to change.');
+    const asset = await this.waqfAssetKey(tx, tenantId, w.asset_type);
+    const setBook = (v: bigint, status = 'active') =>
+      tx.query(`UPDATE waqf_assets SET book_value_kobo = $2::bigint, status = $3 WHERE id = $1`, [
+        w.id,
+        v.toString(),
+        status,
+      ]);
+    if (input.txnType === 'disposal') {
+      // what it fetched above or below its value belongs to the capital
+      const diff = amount - book;
+      const entryId = await post([
+        { ...money, debit: amount },
+        { accountKey: asset, credit: book, cashFlow: 'investing' as const },
+        ...(diff > 0n
+          ? [{ accountKey: fundKey(fund), credit: diff, cashFlow: 'investing' as const }]
+          : []),
+        ...(diff < 0n
+          ? [{ accountKey: fundKey(fund), debit: -diff, cashFlow: 'investing' as const }]
+          : []),
+      ]);
+      await setBook(0n, 'inactive');
+      await change('waqf_value', diff, entryId);
+      return entryId;
+    }
+    const down = input.txnType === 'impairment';
+    if (down && amount > book)
+      throw fail(
+        'IMPAIRMENT_TOO_LARGE',
+        422,
+        `The books carry this asset at ${formatKoboLabel(book)}.`,
+      );
+    const entryId = await post([
+      { accountKey: down ? fundKey(fund) : asset, debit: amount },
+      { accountKey: down ? asset : fundKey(fund), credit: amount },
+    ]);
+    await setBook(down ? book - amount : book + amount);
+    await change('waqf_value', down ? -amount : amount, entryId);
+    return entryId;
   }
 
   // ---------------------------------------------------------------- Qard Hasan (Zero Profit)
@@ -1693,10 +2141,12 @@ export class IslamicService {
                   e.full_name AS employee_name, e.staff_no,
                   q.principal_kobo::text, q.repaid_kobo::text, q.tenure_months,
                   q.disbursed_date::text, q.first_due_date::text, q.schedule, q.purpose, q.status,
-                  q.monthly_repayment_kobo::text, q.deduct_via_payroll
+                  q.monthly_repayment_kobo::text, q.deduct_via_payroll, q.waived_kobo::text, q.allowance_kobo::text,
+                  q.entry_id, q.fund_id, f.name AS fund_name
              FROM qard_hasan_loans q
              LEFT JOIN employees e ON e.id = q.employee_id AND e.tenant_id = q.tenant_id
              LEFT JOIN islamic_beneficiaries b ON b.id = q.beneficiary_id
+             LEFT JOIN islamic_funds f ON f.id = q.fund_id
             ORDER BY q.created_at DESC`,
         )
       ).rows;
@@ -1739,6 +2189,22 @@ export class IslamicService {
         const emp = await tx.query(`SELECT 1 FROM employees WHERE id = $1`, [input.employeeId]);
         if (!emp.rowCount) throw fail('NOT_FOUND', 404, 'Staff member not found.');
       }
+      const fund = input.fundId ? await lockFund(tx, tenantId, input.fundId) : null;
+      if (fund) {
+        if (fund.fund_type === 'zakah' || fund.fund_type === 'waqf')
+          throw fail(
+            'FUND_CANNOT_LEND',
+            422,
+            `${fund.name} cannot be lent. Lend from a Qard Hasan or general fund.`,
+          );
+        const free = (await loadFundAvailability(tx, fund.id)).unallocatedKobo;
+        if (principal > free)
+          throw fail(
+            'INSUFFICIENT_FUND_BALANCE',
+            409,
+            `${fund.name} has ${formatKoboLabel(free)} free to lend.`,
+          );
+      }
 
       await tx.query(
         `INSERT INTO qard_hasan_loans (
@@ -1760,32 +2226,35 @@ export class IslamicService {
           input.purpose,
           userId,
           monthly,
-          Boolean(input.employeeId) && input.deductViaPayroll !== false,
+          // a loan from a fund is paid back into the fund, not kept out of a salary the business owes
+          Boolean(input.employeeId) && !input.fundId && input.deductViaPayroll !== false,
         ],
       );
 
-      // A loan to staff is money the business is owed: DR 'Qard Hasan loans to staff', CR cash or bank. Payroll
-      // deductions and direct repayments credit the same account back.
-      let entryId: string | null = null;
-      if (input.employeeId) {
-        entryId = await this.postEntry(tx, tenantId, {
-          entryDate: input.disbursedDate,
-          sourceType: 'qard_hasan_disbursement',
-          sourceId: id,
-          currency: 'NGN',
-          memo: `Qard Hasan loan ${loanNo} to staff`,
-          postedBy: userId,
-          lines: [
-            { accountCode: await ensureQardStaffReceivable(tx, tenantId), debit: principal },
-            {
-              accountKey: this.cashOrBankKey(input.disbursementMethod ?? 'bank_transfer'),
-              credit: principal,
-            },
-          ],
-        });
-        if (entryId)
-          await tx.query(`UPDATE qard_hasan_loans SET entry_id = $2 WHERE id = $1`, [id, entryId]);
-      }
+      // Money lent is money owed back: DR Qard Hasan lent, CR the fund's money, or the business's own.
+      const entryId = await this.postEntry(tx, tenantId, {
+        entryDate: input.disbursedDate,
+        sourceType: 'qard_hasan_disbursement',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `Qard Hasan loan ${loanNo}${input.employeeId ? ' to staff' : ''}`,
+        postedBy: userId,
+        lines: [
+          {
+            ...(await qardLent(tx, tenantId, Boolean(input.employeeId))),
+            debit: principal,
+            fundId: fund?.id,
+          },
+          {
+            ...(fund
+              ? fundMoney(fund, input.disbursementMethod)
+              : await ownMoney(tx, input.disbursementMethod ?? 'bank_transfer')),
+            credit: principal,
+            fundId: fund?.id,
+          },
+        ],
+      });
+      await tx.query(`UPDATE qard_hasan_loans SET entry_id = $2 WHERE id = $1`, [id, entryId]);
       return { id, loanNo, schedule, tenureMonths, monthlyRepaymentKobo: monthly, entryId };
     });
   }
@@ -1797,32 +2266,29 @@ export class IslamicService {
     input: z.infer<typeof recordQardHasanRepaymentSchema>,
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
-      const q = await tx.query<{
-        id: string;
-        loan_no: string;
-        employee_id: string | null;
-        principal_kobo: string;
-        repaid_kobo: string;
-        status: string;
-      }>(
-        `SELECT id, loan_no, employee_id, principal_kobo::text, repaid_kobo::text, status
-           FROM qard_hasan_loans WHERE id = $1 FOR UPDATE`,
-        [loanId],
-      );
-      const loan = q.rows[0];
+      const loan = (
+        await tx.query(
+          `SELECT id, loan_no, employee_id, fund_id, entry_id, principal_kobo::text, repaid_kobo::text, waived_kobo::text, allowance_kobo::text, status
+             FROM qard_hasan_loans WHERE id = $1 FOR UPDATE`,
+          [loanId],
+        )
+      ).rows[0];
       if (!loan) throw fail('NOT_FOUND', 404, 'Qard Hasan loan not found.');
       if (loan.status !== 'active') {
         throw fail('INVALID_STATE', 409, `Loan is already ${loan.status}.`);
       }
-      const nextRepaid = BigInt(loan.repaid_kobo) + BigInt(input.amountKobo);
-      const principal = BigInt(loan.principal_kobo);
-      if (nextRepaid > principal) {
+      const amount = BigInt(input.amountKobo);
+      const owed =
+        BigInt(loan.principal_kobo) - BigInt(loan.repaid_kobo) - BigInt(loan.waived_kobo);
+      if (amount > owed) {
         throw fail('VALIDATION_ERROR', 400, 'Repayment exceeds remaining Qard Hasan principal.');
       }
+      const left = owed - amount;
+      const fund = loan.fund_id ? await lockFund(tx, tenantId, loan.fund_id) : null;
 
       const id = randomUUID();
-      // a staff member repaying directly: DR cash or bank, CR 'Qard Hasan loans to staff'
-      const entryId = loan.employee_id
+      // a loan recorded before beneficiary loans were posted stays out of the books until it is brought in
+      const entryId = loan.entry_id
         ? await this.postEntry(tx, tenantId, {
             entryDate: input.paidDate,
             sourceType: 'qard_hasan_repayment',
@@ -1831,10 +2297,15 @@ export class IslamicService {
             memo: `Qard Hasan repayment ${loan.loan_no}`,
             postedBy: userId,
             lines: [
-              { accountKey: this.cashOrBankKey(input.method), debit: BigInt(input.amountKobo) },
               {
-                accountCode: await ensureQardStaffReceivable(tx, tenantId),
-                credit: BigInt(input.amountKobo),
+                ...(fund ? fundMoney(fund, input.method) : await ownMoney(tx, input.method)),
+                debit: amount,
+                fundId: fund?.id,
+              },
+              {
+                ...(await qardLent(tx, tenantId, Boolean(loan.employee_id))),
+                credit: amount,
+                fundId: fund?.id,
               },
             ],
           })
@@ -1854,14 +2325,18 @@ export class IslamicService {
           entryId,
         ],
       );
-
-      const nextStatus = nextRepaid >= principal ? 'repaid' : 'active';
+      // more came back than was expected, so less is set aside
+      if (BigInt(loan.allowance_kobo) > left)
+        await setQardAllowance(tx, this.posting, tenantId, userId, loan, left, {
+          date: input.paidDate,
+          reason: 'Repaid',
+        });
+      const nextStatus = left === 0n ? 'repaid' : 'active';
       await tx.query(
-        `UPDATE qard_hasan_loans SET repaid_kobo = $2::bigint, status = $3 WHERE id = $1`,
-        [loanId, nextRepaid.toString(), nextStatus],
+        `UPDATE qard_hasan_loans SET repaid_kobo = repaid_kobo + $2::bigint, status = $3 WHERE id = $1`,
+        [loanId, amount.toString(), nextStatus],
       );
-
-      return { id, status: nextStatus, outstandingKobo: (principal - nextRepaid).toString() };
+      return { id, status: nextStatus, outstandingKobo: left.toString() };
     });
   }
 }

@@ -25,7 +25,14 @@ export const ISLAMIC_PAYMENT_METHODS = [
   'in_kind',
 ] as const;
 
-export const WAQF_ASSET_TYPES = ['land', 'building', 'equipment', 'cash_waqf', 'other'] as const;
+export const WAQF_ASSET_TYPES = [
+  'land',
+  'building',
+  'equipment',
+  'investment',
+  'cash_waqf',
+  'other',
+] as const;
 export type WaqfAssetType = (typeof WAQF_ASSET_TYPES)[number];
 
 /** The eight recipients of Zakah (asnaf, Qur'an 9:60). */
@@ -66,6 +73,14 @@ export const FUND_TYPE_LABEL: Record<IslamicFundType, string> = {
   grant: 'Grant',
 };
 
+/** Whose money a fund holds: the organisation's own fund, or money it holds and passes on for others. */
+export const FUND_TREATMENTS = ['own', 'agency'] as const;
+export type FundTreatment = (typeof FUND_TREATMENTS)[number];
+export const FUND_TREATMENT_LABEL: Record<FundTreatment, string> = {
+  own: 'Our own fund',
+  agency: 'Held for others',
+};
+
 export const updateZakahSettingsSchema = z
   .object({
     nisabStandard: z.enum(NISAB_STANDARDS).optional(),
@@ -88,6 +103,22 @@ export const createZakahAssessmentSchema = z
     inventoryKobo: kobo.optional(),
     shortTermInvestmentsKobo: kobo.optional(),
     deductibleLiabilitiesKobo: kobo.optional(),
+    /** other amounts to add to or take off the Zakah base, each with its reason */
+    adjustments: z
+      .array(
+        z
+          .object({
+            label: z.string().trim().min(2).max(120),
+            amountKobo: kobo.refine((v) => BigInt(v) > 0n, 'Adjustment must be more than zero'),
+            effect: z.enum(['add', 'deduct']),
+            reason: z.string().trim().min(3).max(300),
+          })
+          .strict(),
+      )
+      .max(20)
+      .optional(),
+    /** 'owner': a sole proprietor's own Zakah, paid by the business as drawings and never its expense */
+    payer: z.enum(['business', 'owner']).default('business'),
     overrideReason: z.string().trim().max(300).optional(),
   })
   .strict();
@@ -99,8 +130,15 @@ export const recordZakahPaymentSchema = z
     method: z.enum(ISLAMIC_PAYMENT_METHODS),
     recipientName: z.string().trim().min(2).max(200),
     beneficiaryId: z.string().uuid().optional(),
+    bankAccountId: z.string().uuid().optional(),
+    /** paid in kind: the account that held what was given */
+    givenFromAccountId: z.string().uuid().optional(),
     notes: z.string().trim().max(500).optional(),
   })
+  .strict();
+
+export const reverseZakahPaymentSchema = z
+  .object({ date: isoDate, reason: z.string().trim().min(3).max(300) })
   .strict();
 
 export const createIslamicFundSchema = z
@@ -116,7 +154,17 @@ export const createIslamicFundSchema = z
     purpose: z.string().trim().min(3).max(500),
     restricted: z.boolean().default(true),
     openingBalanceKobo: kobo.default('0'),
+    openingDate: isoDate.optional(),
+    /** the opening money is already counted in the books, in a bank balance for example */
+    openingInBooks: z.boolean().default(false),
     accountId: z.string().uuid().optional(),
+    /** left out, the organisation's usual choice */
+    treatment: z.enum(FUND_TREATMENTS).optional(),
+    /** the bank account that holds this fund's money; left out, it is kept apart in its own account */
+    bankAccountId: z.string().uuid().optional(),
+    administrator: z.string().trim().max(160).optional(),
+    /** whose money it is, when it is held for others */
+    ownerName: z.string().trim().max(160).optional(),
   })
   .strict();
 
@@ -258,8 +306,15 @@ export const issueItemsSchema = z
       .array(z.object({ itemId: z.string().uuid(), quantity }).strict())
       .min(1, 'Add at least one item')
       .max(50),
+    /** when the items were given a value: the fund they belong to and what these were worth */
+    fundId: z.string().uuid().optional(),
+    valueKobo: kobo.optional(),
   })
   .strict()
+  .refine((v) => Boolean(v.fundId) === Boolean(v.valueKobo && BigInt(v.valueKobo) > 0n), {
+    message: 'Give both the fund and the value, or neither',
+    path: ['valueKobo'],
+  })
   .superRefine((v, ctx) => {
     if (v.recipientType === 'individual' && !v.beneficiaryId)
       ctx.addIssue({ code: 'custom', path: ['beneficiaryId'], message: 'Choose the beneficiary' });
@@ -313,16 +368,31 @@ export const createWaqfAssetSchema = z
     /** endowed by a donor (the usual case), bought with Waqf money, or built */
     acquisitionType: z.enum(['purchased', 'built', 'donated']).default('donated'),
     donorName: z.string().trim().max(200).optional(),
+    /** the Waqf fund it belongs to: this is what puts it in the books */
+    fundId: z.string().uuid().optional(),
   })
   .strict();
 
+/** Income, upkeep and distributions; then changes in what the asset itself is worth, and its sale. */
+export const WAQF_TXN_TYPES = [
+  'income',
+  'expense',
+  'distribution',
+  'impairment',
+  'valuation_gain',
+  'disposal',
+] as const;
+export type WaqfTxnType = (typeof WAQF_TXN_TYPES)[number];
+
 export const recordWaqfTransactionSchema = z
   .object({
-    txnType: z.enum(['income', 'expense', 'distribution']),
+    txnType: z.enum(WAQF_TXN_TYPES),
     amountKobo: kobo.refine((v) => BigInt(v) > 0n, 'Amount must be positive'),
     txnDate: isoDate,
     description: z.string().trim().min(3).max(500),
     beneficiaryId: z.string().uuid().optional(),
+    /** who allowed upkeep to be paid from Waqf capital, when income does not cover it */
+    authority: z.string().trim().min(5).max(500).optional(),
   })
   .strict();
 
@@ -479,5 +549,120 @@ export const foundationRequestDecisionSchema = z
   .strict()
   .refine((v) => v.decision === 'approved' || Boolean(v.note), {
     message: 'Say why the request is declined',
+    path: ['note'],
+  });
+
+// ---------------------------------------------------------------- Fund accounting (accounting framework, phase 5)
+
+const positive = (message: string) => kobo.refine((v) => BigInt(v) > 0n, message);
+
+export const fundSettingsSchema = z.object({ defaultTreatment: z.enum(FUND_TREATMENTS) }).strict();
+
+/** Gives an older fund accounts of its own: what it holds is moved out of the shared account. */
+export const setUpFundAccountsSchema = z
+  .object({
+    treatment: z.enum(FUND_TREATMENTS),
+    date: isoDate,
+    /** where the money sits from now on; left out, in the account kept for this kind of fund */
+    bankAccountId: z.string().uuid().optional(),
+    administrator: z.string().trim().max(160).optional(),
+    ownerName: z.string().trim().max(160).optional(),
+  })
+  .strict();
+
+export const requestFundMovementSchema = z
+  .object({
+    kind: z.enum(['transfer', 'administration']),
+    fundId: z.string().uuid(),
+    toFundId: z.string().uuid().optional(),
+    amountKobo: positive('Amount must be more than zero'),
+    date: isoDate,
+    reason: z.string().trim().min(3).max(500),
+    /** the ruling, donor's permission or decision that allows a restricted fund to be used this way */
+    authority: z.string().trim().min(5).max(500).optional(),
+  })
+  .strict()
+  .refine((v) => (v.kind === 'transfer') === Boolean(v.toFundId), {
+    message: 'Choose the fund to move the money to',
+    path: ['toFundId'],
+  });
+
+export const decideFundMovementSchema = z
+  .object({
+    decision: z.enum(['approved', 'rejected']),
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const CHARITY_KINDS = ['sadaqah', 'waqf'] as const;
+/** Sadaqah or Waqf a business gives away from its own money. */
+export const recordCharitySchema = z
+  .object({
+    kind: z.enum(CHARITY_KINDS),
+    recipient: z.string().trim().min(2).max(200),
+    amountKobo: positive('Amount must be more than zero'),
+    date: isoDate,
+    method: z.enum(['cash', 'bank_transfer']),
+    bankAccountId: z.string().uuid().optional(),
+    reference: z.string().trim().max(120).optional(),
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const waiveQardSchema = z
+  .object({
+    amountKobo: positive('Amount must be more than zero'),
+    date: isoDate,
+    reason: z.string().trim().min(3).max(500),
+  })
+  .strict();
+
+/** What is expected never to be repaid. Zero takes an earlier estimate away. */
+export const qardAllowanceSchema = z
+  .object({ allowanceKobo: kobo, date: isoDate, reason: z.string().trim().min(3).max(500) })
+  .strict();
+
+export const rescheduleQardSchema = z
+  .object({
+    monthlyRepaymentKobo: positive('Monthly repayment must be positive'),
+    firstDueDate: isoDate,
+    reason: z.string().trim().min(3).max(500),
+  })
+  .strict();
+
+/** Puts a loan or Waqf asset recorded before funds had accounts into the books. */
+export const bringIntoBooksSchema = z
+  .object({ date: isoDate, fundId: z.string().uuid().optional() })
+  .strict();
+
+export const receiveQardSchema = z
+  .object({
+    lenderName: z.string().trim().min(2).max(200),
+    amountKobo: positive('Amount must be more than zero'),
+    receivedDate: isoDate,
+    dueDate: isoDate.optional(),
+    purpose: z.string().trim().min(3).max(500),
+    method: z.enum(['cash', 'bank_transfer']),
+    bankAccountId: z.string().uuid().optional(),
+  })
+  .strict()
+  .refine((v) => !v.dueDate || v.dueDate >= v.receivedDate, {
+    message: 'It cannot fall due before it is received',
+    path: ['dueDate'],
+  });
+
+export const settleQardReceivedSchema = z
+  .object({
+    /** 'waiver': the lender forgave this part */
+    kind: z.enum(['repayment', 'waiver']),
+    amountKobo: positive('Amount must be more than zero'),
+    date: isoDate,
+    method: z.enum(['cash', 'bank_transfer']).default('bank_transfer'),
+    bankAccountId: z.string().uuid().optional(),
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict()
+  .refine((v) => v.kind === 'repayment' || (v.note?.length ?? 0) >= 3, {
+    message: 'Say how the lender agreed to forgive it',
     path: ['note'],
   });

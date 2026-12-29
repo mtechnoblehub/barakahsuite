@@ -866,49 +866,6 @@ dialog.modal.wide {
   accent-color: var(--brand, #0b5d3b);
 }
 
-.pl-statement {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-  padding: 0.5rem 1.5rem;
-  margin-bottom: 1rem;
-}
-.pl-row,
-.pl-key {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.85rem 0;
-}
-.pl-row {
-  color: var(--text-muted);
-}
-.pl-row .pl-amount {
-  color: var(--text);
-  font-weight: 600;
-}
-.pl-key {
-  border-top: 1px solid var(--border);
-  font-weight: 600;
-  padding: 1.25rem 0;
-}
-.pl-key + .pl-row {
-  border-top: 0;
-}
-.pl-big {
-  font-size: clamp(1.3rem, 7.2vw, 2rem);
-  font-weight: 600;
-  line-height: 1.1;
-}
-.pl-gain,
-.pl-gain .money {
-  color: var(--success-text);
-}
-.pl-loss,
-.pl-loss .money {
-  color: var(--danger-text);
-}
 .pl-details {
   margin-top: 0.5rem;
 }
@@ -923,41 +880,24 @@ dialog.modal.wide {
   font-size: var(--text-md);
   font-weight: 600;
 }
-.pl-statement .flow-title:first-child {
-  margin-block-start: 0.5rem;
-}
-.pl-big-sm {
-  font-size: 1.15rem;
-  font-weight: 600;
-}
 .ledger-account {
   margin-block-end: 1.5rem;
 }
 
-.pl-amount,
-.pl-big,
-.pl-big-sm {
-  overflow-wrap: anywhere;
-  text-align: end;
-  min-inline-size: 0;
-}
-@media (max-width: 480px) {
-  .pl-statement {
-    padding: 0.25rem 1rem;
+/* On a phone the account's number gives way, so a statement's names and figures fit without scrolling sideways. */
+@media (max-width: 640px) {
+  .statement thead th:first-child,
+  .statement tbody td:first-child {
+    display: none;
   }
-  .pl-row {
-    gap: 0.5rem;
-    padding-block: 0.7rem;
+  .statement :is(td, th) {
+    padding-inline: var(--s-2);
   }
-
-  .pl-key {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.15rem;
-    padding-block: 1rem;
+  .statement thead th {
+    white-space: normal;
   }
-  .pl-key > span:last-child {
-    text-align: start;
+  .statement td:nth-child(2) {
+    overflow-wrap: anywhere;
   }
 }
 

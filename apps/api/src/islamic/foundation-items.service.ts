@@ -4,7 +4,10 @@ import type { createStockItemSchema, issueItemsSchema } from '@barakah/contracts
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { DomainError } from '../common/domain-error.js';
+import { ensureMapped } from '../accounting/shared.js';
+import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService } from '../db/db.service.js';
+import { changeFund, FUND_JOURNAL, fundKey, fundPosition, lockFund } from './fund-accounts.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 
@@ -23,6 +26,7 @@ export class FoundationItemsService {
   constructor(
     @Inject(DbService) private readonly db: DbService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(PostingEngine) private readonly posting: PostingEngine,
   ) {}
 
   async listItems(tenantId: string) {
@@ -208,6 +212,47 @@ export class FoundationItemsService {
            VALUES ($1, $2, 'out', $3, $4, $5::date, $6)`,
           [tenantId, l.itemId, l.quantity, id, input.issueDate, userId],
         );
+      }
+      if (input.fundId && input.valueKobo) {
+        // items that were given a value when they came in leave the fund at the value given here
+        const fund = await lockFund(tx, tenantId, input.fundId);
+        if (fund.posting !== 'dedicated')
+          throw fail('FUND_NOT_SET_UP', 409, `Set up the accounts of ${fund.name} first.`);
+        const value = BigInt(input.valueKobo);
+        if (value > (await fundPosition(tx, fund.id)).inKind)
+          throw fail(
+            'INSUFFICIENT_FUND_BALANCE',
+            409,
+            `${fund.name} does not hold donated goods worth that much.`,
+          );
+        await ensureMapped(tx, tenantId, ['IN_KIND_ASSETS']);
+        const posted = await this.posting.post(tx, tenantId, {
+          entryDate: input.issueDate,
+          sourceType: 'donated_items_issue',
+          sourceId: id,
+          journalType: FUND_JOURNAL[fund.fund_type],
+          currency: 'NGN',
+          memo: `Donated items given out ${no}`,
+          postedBy: userId,
+          lines: [
+            { accountKey: fundKey(fund), debit: value, fundId: fund.id },
+            { accountKey: 'IN_KIND_ASSETS', credit: value, fundId: fund.id },
+          ],
+        });
+        await tx.query(
+          `UPDATE foundation_item_issues SET fund_id = $2, value_kobo = $3::bigint, entry_id = $4 WHERE id = $1`,
+          [id, fund.id, value.toString(), posted.id],
+        );
+        await changeFund(tx, tenantId, {
+          fundId: fund.id,
+          kind: 'items_issued',
+          amount: -value,
+          date: input.issueDate,
+          description: `${no}: ${input.purpose.trim()}`,
+          sourceId: id,
+          entryId: posted.id,
+          userId,
+        });
       }
       await this.audit.record(tx, {
         module: 'islamic',

@@ -36,6 +36,12 @@ const TABS: Tab[] = [
     label: 'Qard Hasan',
     permission: 'islamic:qard_hasan:read',
   },
+  {
+    href: '/halal-finance/fund-accounts',
+    label: 'Fund accounts',
+    permission: 'islamic:fund:read',
+  },
+  { href: '/halal-finance/charity', label: 'Charity given', permission: 'islamic:donation:read' },
   { href: '/halal-finance/takaful', label: 'Takaful', permission: 'islamic:zakah:read' },
   { href: '/halal-finance/funding', label: 'Funding', permission: 'funding:readiness:read' },
   {
@@ -59,6 +65,11 @@ const CHARITY_TABS: Tab[] = [
     href: '/halal-finance/qard-hasan',
     label: 'Qard Hasan',
     permission: 'islamic:qard_hasan:read',
+  },
+  {
+    href: '/halal-finance/fund-accounts',
+    label: 'Fund accounts',
+    permission: 'islamic:fund:read',
   },
   { href: '/halal-finance/takaful', label: 'Takaful', permission: 'islamic:zakah:read' },
   {

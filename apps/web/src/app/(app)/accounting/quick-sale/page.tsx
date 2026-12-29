@@ -72,6 +72,8 @@ export default function QuickSalePage() {
   const [tried, setTried] = useState(false);
   const key = useRef(newIdempotencyKey()); // one key per sale: a double tap records one sale
   const s = useSubmit();
+  // on its own: a receipt can be asked for while the screen is still refreshing after the sale
+  const file = useSubmit();
   const customers = useApi<{ contacts: Contact[] }>(
     '/accounting/contacts',
     { kind: 'customer', active: 'true', limit: 200 },
@@ -246,8 +248,9 @@ export default function QuickSalePage() {
               <Button
                 allowReadOnly
                 variant="secondary"
+                loading={file.pending}
                 onClick={() =>
-                  void s.run(async () => {
+                  void file.run(async () => {
                     const f = await apiFile(`/accounting/receipts/${done.receipt.id}/pdf`);
                     saveFile(f.blob, f.fileName);
                   })
@@ -508,9 +511,9 @@ export default function QuickSalePage() {
                   allowReadOnly
                   small
                   variant="secondary"
-                  loading={s.pending}
+                  loading={file.pending}
                   onClick={() =>
-                    void s.run(async () => {
+                    void file.run(async () => {
                       const f = await apiFile('/accounting/quick-sales/sheet', {
                         query: { format: 'pdf' },
                       });

@@ -11,7 +11,8 @@ import { addDays, addMonths } from '../reports/statement-rows.js';
 import { CLOSING_SOURCE, StatementsService } from '../reports/statements.service.js';
 import { fiscalYearStart } from '../reports/statements.logic.js';
 import { ControlChecksService } from './control-checks.service.js';
-import { ensureMapped, fail, lagosDate } from './shared.js';
+import { ensureMapped, type LaterMapping, fail, lagosDate } from './shared.js';
+import { fundResultKey } from '../islamic/fund-accounts.js';
 
 interface Actor {
   tenantId: string;
@@ -208,6 +209,59 @@ export class PeriodsService {
         wrong.length ? `Different today: ${wrong.join('; ')}` : null,
         'Customers, suppliers, stock, assets and payroll agree with the books today',
         '/accounting/reconciliation',
+      );
+      const flagged = (
+        await tx.query(
+          `SELECT m.movement_no, f.name FROM islamic_fund_movements m JOIN islamic_funds f ON f.id = m.fund_id
+            WHERE m.flagged AND m.status = 'approved' AND m.move_date BETWEEN $1::date AND $2::date ORDER BY m.move_date`,
+          [p.start, p.end],
+        )
+      ).rows.map((x) => `${x.movement_no} (${x.name})`);
+      const capitalUsed = await n(
+        `SELECT COUNT(*) AS n FROM waqf_transactions WHERE authority IS NOT NULL AND entry_id IS NOT NULL AND txn_date BETWEEN $1::date AND $2::date`,
+      );
+      add(
+        'restricted_funds',
+        'Restricted funds were used for their purpose',
+        flagged.length || capitalUsed
+          ? [
+              flagged.length
+                ? `Used outside their purpose, with authority: ${flagged.join(', ')}`
+                : '',
+              capitalUsed ? `${count(capitalUsed, 'Waqf payment')} relied on an authority` : '',
+            ]
+              .filter(Boolean)
+              .join('. ')
+          : null,
+        'No restricted fund was used for anything else',
+        '/halal-finance/fund-accounts',
+      );
+      const payouts = await n(
+        `SELECT (SELECT COUNT(*) FROM islamic_disbursements WHERE status IN ('pending_approval','approved') AND disbursement_date BETWEEN $1::date AND $2::date)
+              + (SELECT COUNT(*) FROM islamic_fund_movements WHERE status = 'pending_approval' AND move_date BETWEEN $1::date AND $2::date) AS n`,
+      );
+      add(
+        'fund_payments',
+        'Fund payments are finished',
+        payouts ? `${count(payouts, 'fund payment')} asked for and not finished` : null,
+        'None are waiting',
+        '/halal-finance/fund-accounts',
+      );
+      const outside = await n(
+        `SELECT (SELECT COUNT(*) FROM qard_hasan_loans WHERE status = 'active' AND entry_id IS NULL)
+              + (SELECT COUNT(*) FROM waqf_assets WHERE status = 'active' AND fund_id IS NULL)
+              + (SELECT COUNT(*) FROM islamic_funds WHERE posting = 'shared') AS n`,
+        [],
+      );
+      add(
+        'fund_accounts',
+        'Funds, loans and Waqf assets are in the books',
+        outside
+          ? `${count(outside, 'fund, loan or Waqf asset')} recorded before funds had their own accounts`
+          : null,
+        'All of them are',
+        '/halal-finance/fund-accounts',
+        'info',
       );
       const suspense = BigInt(
         (
@@ -469,11 +523,11 @@ export class PeriodsService {
       ).rowCount;
       const rows = (
         await tx.query(
-          `SELECT a.code, COALESCE(jl.branch_id, je.branch_id) AS branch_id, jl.project_id, jl.fund_id, COALESCE(f.restricted, false) AS restricted, SUM(jl.debit - jl.credit) AS net
+          `SELECT a.code, COALESCE(jl.branch_id, je.branch_id) AS branch_id, jl.project_id, jl.fund_id, COALESCE(f.restricted, false) AS restricted, f.fund_type, f.treatment, f.posting, SUM(jl.debit - jl.credit) AS net
              FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts a ON a.id = jl.account_id
              LEFT JOIN islamic_funds f ON f.id = jl.fund_id
             WHERE a.type IN ('income','expense') AND je.entry_date <= $1::date
-            GROUP BY 1,2,3,4,5 HAVING SUM(jl.debit - jl.credit) <> 0 ORDER BY 1,2,3,4`,
+            GROUP BY 1,2,3,4,5,6,7,8 HAVING SUM(jl.debit - jl.credit) <> 0 ORDER BY 1,2,3,4`,
           [i.yearEnd],
         )
       ).rows;
@@ -491,8 +545,10 @@ export class PeriodsService {
           ...own,
           ...(net > 0n ? { credit: net } : { debit: -net }),
         });
-        const accountKey =
-          r.restricted && fundAccount ? 'FUND_RESTRICTED_NET' : 'RETAINED_EARNINGS';
+        const shared = r.restricted && fundAccount ? 'FUND_RESTRICTED_NET' : 'RETAINED_EARNINGS';
+        // a fund with its own accounts keeps its own result, and never adds to the owner's profit
+        const accountKey = r.posting === 'dedicated' ? fundResultKey(r) : shared;
+        if (accountKey !== shared) await ensureMapped(tx, a.tenantId, [accountKey as LaterMapping]);
         const k = JSON.stringify([accountKey, own]);
         const m = moved.get(k) ?? { own: { accountKey, ...own }, net: 0n };
         m.net += net;

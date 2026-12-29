@@ -24,6 +24,8 @@ import { api, apiFile, saveFile } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { ExportRows, nairaCell } from '@/components/list-export';
+import { useBanks } from '@/components/foundation/fund-fields';
+import { Actions, formStyle } from '@/components/foundation/forms';
 
 interface ZakahOverview {
   nisabRates: Array<{
@@ -54,8 +56,38 @@ interface ZakahOverview {
     zakah_due_kobo: string;
     paid_kobo: string;
     status: string;
+    payer: 'business' | 'owner';
+    adjustments: Array<{
+      label: string;
+      amountKobo: string;
+      effect: 'add' | 'deduct';
+      reason: string;
+    }> | null;
+  }>;
+  payments: Array<{
+    id: string;
+    assessment_id: string;
+    amount_kobo: string;
+    paid_date: string;
+    method: string;
+    recipient_name: string;
+    reversed_at: string | null;
+    reverse_reason: string | null;
   }>;
 }
+
+interface Adjustment {
+  key: number;
+  label: string;
+  amount: string;
+  effect: 'add' | 'deduct';
+  reason: string;
+}
+const METHOD: Record<string, string> = {
+  bank_transfer: 'Bank transfer',
+  cash: 'Cash',
+  in_kind: 'Given in kind',
+};
 
 interface ZakahFoundation {
   id: string;
@@ -106,6 +138,23 @@ export default function ZakahPage() {
   const [payAmount, setPayAmount] = useState('');
   const [payDate, setPayDate] = useState(today());
   const [payRecipient, setPayRecipient] = useState('');
+  const [payer, setPayer] = useState<'business' | 'owner'>('business');
+  const [adjustments, setAdjustments] = useState<Adjustment[]>([]);
+  const setAdjustment = (key: number, patch: Partial<Adjustment>) =>
+    setAdjustments((xs) => xs.map((x) => (x.key === key ? { ...x, ...patch } : x)));
+  const [payMethod, setPayMethod] = useState<'bank_transfer' | 'cash' | 'in_kind'>('bank_transfer');
+  const [payBank, setPayBank] = useState('');
+  const [payFrom, setPayFrom] = useState('');
+  const banks = useBanks();
+  const aq = useApi<{ accounts: Array<{ id: string; code: string; name: string }> }>(
+    '/accounting/accounts',
+    { type: 'asset', active: 'true' },
+    { enabled: payMethod === 'in_kind' && can('accounting:account:read') },
+  );
+  const [undo, setUndo] = useState<ZakahOverview['payments'][number] | null>(null);
+  const [undoDate, setUndoDate] = useState(today());
+  const [undoReason, setUndoReason] = useState('');
+  const [remBank, setRemBank] = useState('');
 
   const [remOpen, setRemOpen] = useState(false);
   const [remAssessmentId, setRemAssessmentId] = useState('');
@@ -128,6 +177,15 @@ export default function ZakahPage() {
         assessmentDate,
         nisabStandard: standard,
         overrideReason: reason.trim() || undefined,
+        payer,
+        adjustments: adjustments.length
+          ? adjustments.map((x) => ({
+              label: x.label,
+              amountKobo: (parseNairaToKobo(x.amount) ?? 0n).toString(),
+              effect: x.effect,
+              reason: x.reason,
+            }))
+          : undefined,
       };
       if (mode === 'manual' || cash.trim())
         body.cashAndBankKobo = (parseNairaToKobo(cash || '0') ?? 0n).toString();
@@ -141,6 +199,7 @@ export default function ZakahPage() {
       await qc.invalidateQueries();
       toast('Zakah assessment created', 'success');
       setCalcOpen(false);
+      setAdjustments([]);
     } catch (err) {
       toast((err as Error).message, 'danger');
     } finally {
@@ -185,6 +244,7 @@ export default function ZakahPage() {
           amountKobo: amtKobo.toString(),
           zakahDueKobo: selectedAssessment?.zakah_due_kobo ?? amtKobo.toString(),
           method: remMethod,
+          bankAccountId: remMethod !== 'cash' && remBank ? remBank : undefined,
           paymentDate: remDate,
           hijriYear: Number(remHijriYear) || 1448,
           evidenceReference: remRef.trim() || undefined,
@@ -217,13 +277,35 @@ export default function ZakahPage() {
         body: {
           amountKobo: kobo.toString(),
           paidDate: payDate,
-          method: 'bank_transfer',
+          method: payMethod,
+          bankAccountId: payMethod === 'bank_transfer' && payBank ? payBank : undefined,
+          givenFromAccountId: payMethod === 'in_kind' && payFrom ? payFrom : undefined,
           recipientName: payRecipient,
         },
       });
       await qc.invalidateQueries();
       toast('Zakah payment recorded and posted to ledger', 'success');
       setPayTarget(null);
+    } catch (err) {
+      toast((err as Error).message, 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reverse = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!undo) return;
+    setBusy(true);
+    try {
+      await api(`/islamic/zakah/payments/${undo.id}/reverse`, {
+        method: 'POST',
+        body: { date: undoDate, reason: undoReason },
+      });
+      await qc.invalidateQueries();
+      toast('Payment reversed', 'success');
+      setUndo(null);
+      setUndoReason('');
     } catch (err) {
       toast((err as Error).message, 'danger');
     } finally {
@@ -284,14 +366,14 @@ export default function ZakahPage() {
                 key={n.standard}
                 title={`${n.standard.toUpperCase()} Nisab Benchmark (${n.weight_grams}g)`}
               >
-                <div className="kv">
+                <dl className="kv">
                   <dt>Nisab threshold</dt>
                   <dd className="num">{formatNaira(n.nisab_kobo)}</dd>
                   <dt>Effective date</dt>
                   <dd className="num">{n.effective_date}</dd>
                   <dt>Source note</dt>
                   <dd className="small muted">{n.source_note}</dd>
-                </div>
+                </dl>
               </Card>
             ))}
           </div>
@@ -329,13 +411,22 @@ export default function ZakahPage() {
                           <strong className="num">{a.assessment_no}</strong>
                           <div className="small muted">
                             {a.mode} · {a.nisab_standard} nisab
+                            {a.payer === 'owner' ? ', the owner’s own Zakah' : ''}
                           </div>
                         </td>
                         <td>
                           <div className="num">{a.assessment_date}</div>
                           <div className="small muted">{a.hijri_date}</div>
                         </td>
-                        <td className="num num-col">{formatNaira(a.zakatable_base_kobo)}</td>
+                        <td className="num num-col">
+                          {formatNaira(a.zakatable_base_kobo)}
+                          {(a.adjustments ?? []).map((x, i) => (
+                            <div key={i} className="small muted" title={x.reason}>
+                              {x.effect === 'add' ? 'Added' : 'Taken off'}{' '}
+                              {formatNaira(x.amountKobo)}: {x.label}
+                            </div>
+                          ))}
+                        </td>
                         <td className="num num-col">{formatNaira(a.zakah_due_kobo)}</td>
                         <td className="num num-col">{formatNaira(a.paid_kobo)}</td>
                         <td>
@@ -378,6 +469,49 @@ export default function ZakahPage() {
               </div>
             )}
           </Card>
+
+          {d.payments.length > 0 && (
+            <Card title="Zakah paid">
+              <div className="table-wrap stack">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Paid to</th>
+                      <th>How</th>
+                      <th className="num-col">Amount</th>
+                      <th className="num-col">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {d.payments.map((p) => (
+                      <tr key={p.id}>
+                        <td>{p.paid_date}</td>
+                        <td>
+                          {p.recipient_name}
+                          {p.reversed_at && (
+                            <div className="small muted">
+                              <Badge>Reversed</Badge> {p.reverse_reason}
+                            </div>
+                          )}
+                        </td>
+                        <td>{METHOD[p.method] ?? p.method}</td>
+                        <td className="num num-col">{formatNaira(p.amount_kobo)}</td>
+                        <td className="num-col">
+                          {!p.reversed_at && canApprove && (
+                            <RowActions
+                              title={p.recipient_name}
+                              actions={[{ label: 'Reverse payment', onSelect: () => setUndo(p) }]}
+                            />
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
 
           <Card title="Recognised Zakah Foundations & Remittances">
             <div
@@ -477,6 +611,19 @@ export default function ZakahPage() {
               <option value="silver">Silver (595g)</option>
             </SelectField>
           </div>
+          <SelectField
+            label="Whose Zakah is it?"
+            value={payer}
+            onChange={(e) => setPayer(e.target.value as 'business' | 'owner')}
+            hint={
+              payer === 'owner'
+                ? 'Paid by the business as money the owner takes out. It is not a business cost.'
+                : 'Recorded as a cost of the business.'
+            }
+          >
+            <option value="business">The business</option>
+            <option value="owner">The owner (sole proprietor)</option>
+          </SelectField>
           <TextField
             label="Assessment date"
             type="date"
@@ -512,6 +659,66 @@ export default function ZakahPage() {
               onChange={(e) => setLiab(e.target.value)}
             />
           </div>
+          <fieldset className="form-panel stack-form">
+            <legend className="small muted">Other amounts to add or take off</legend>
+            {adjustments.map((x) => (
+              <div key={x.key} style={formStyle}>
+                <div className="form-row">
+                  <TextField
+                    label="What it is"
+                    required
+                    value={x.label}
+                    onChange={(e) => setAdjustment(x.key, { label: e.target.value })}
+                  />
+                  <SelectField
+                    label="Effect"
+                    value={x.effect}
+                    onChange={(e) =>
+                      setAdjustment(x.key, { effect: e.target.value as 'add' | 'deduct' })
+                    }
+                  >
+                    <option value="add">Add</option>
+                    <option value="deduct">Take off</option>
+                  </SelectField>
+                </div>
+                <div className="form-row">
+                  <MoneyField
+                    label="Amount"
+                    required
+                    value={x.amount}
+                    onChange={(e) => setAdjustment(x.key, { amount: e.target.value })}
+                  />
+                  <TextField
+                    label="Why"
+                    required
+                    value={x.reason}
+                    onChange={(e) => setAdjustment(x.key, { reason: e.target.value })}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  small
+                  onClick={() => setAdjustments((xs) => xs.filter((y) => y.key !== x.key))}
+                >
+                  Remove
+                </Button>
+              </div>
+            ))}
+            <Button
+              type="button"
+              variant="secondary"
+              small
+              onClick={() =>
+                setAdjustments((xs) => [
+                  ...xs,
+                  { key: Date.now(), label: '', amount: '', effect: 'add', reason: '' },
+                ])
+              }
+            >
+              Add an amount
+            </Button>
+          </fieldset>
           <TextField
             label="Override / audit note (optional)"
             value={reason}
@@ -547,6 +754,33 @@ export default function ZakahPage() {
             value={payDate}
             onChange={(e) => setPayDate(e.target.value)}
           />
+          <SelectField
+            label="Paid by"
+            value={payMethod}
+            onChange={(e) => setPayMethod(e.target.value as typeof payMethod)}
+          >
+            <option value="bank_transfer">Bank transfer</option>
+            <option value="cash">Cash</option>
+            <option value="in_kind">Goods or other things given</option>
+          </SelectField>
+          {payMethod === 'bank_transfer' && banks.length > 0 && (
+            <BankSelect banks={banks} value={payBank} onChange={setPayBank} />
+          )}
+          {payMethod === 'in_kind' && (
+            <SelectField
+              label="Account that held what was given"
+              required
+              value={payFrom}
+              onChange={(e) => setPayFrom(e.target.value)}
+            >
+              <option value="">Choose an account</option>
+              {(aq.data?.accounts ?? []).map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.code} {a.name}
+                </option>
+              ))}
+            </SelectField>
+          )}
           <TextField
             label="Recipient / Foundation"
             required
@@ -564,6 +798,29 @@ export default function ZakahPage() {
         </form>
       </Modal>
 
+      <Modal open={Boolean(undo)} onClose={() => setUndo(null)} title="Reverse Zakah payment">
+        <form onSubmit={reverse} style={formStyle}>
+          <p className="small muted">
+            {undo ? `${formatNaira(undo.amount_kobo)} to ${undo.recipient_name}` : ''} will count as
+            not paid, and the Zakah becomes due again.
+          </p>
+          <TextField
+            label="Date"
+            type="date"
+            required
+            value={undoDate}
+            onChange={(e) => setUndoDate(e.target.value)}
+          />
+          <TextField
+            label="Reason"
+            required
+            value={undoReason}
+            onChange={(e) => setUndoReason(e.target.value)}
+          />
+          <Actions onCancel={() => setUndo(null)} busy={busy} label="Reverse payment" />
+        </form>
+      </Modal>
+
       <Modal
         open={remOpen}
         onClose={() => setRemOpen(false)}
@@ -576,11 +833,14 @@ export default function ZakahPage() {
             onChange={(e) => setRemAssessmentId(e.target.value)}
           >
             <option value="">General / Manual Assessment</option>
-            {(q.data?.assessments ?? []).map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.assessment_no} ({formatNaira(a.zakah_due_kobo)})
-              </option>
-            ))}
+            {(q.data?.assessments ?? [])
+              .filter((a) => a.status === 'approved' || a.status === 'partly_paid')
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.assessment_no} ({formatNaira(BigInt(a.zakah_due_kobo) - BigInt(a.paid_kobo))}{' '}
+                  left to pay)
+                </option>
+              ))}
           </SelectField>
           <SelectField
             label="Accredited Foundation"
@@ -619,6 +879,9 @@ export default function ZakahPage() {
               onChange={(e) => setRemDate(e.target.value)}
             />
           </div>
+          {remMethod !== 'cash' && banks.length > 0 && (
+            <BankSelect banks={banks} value={remBank} onChange={setRemBank} />
+          )}
           <div className="form-row">
             <TextField
               label="Hijri Year"
@@ -645,5 +908,26 @@ export default function ZakahPage() {
         </form>
       </Modal>
     </>
+  );
+}
+
+function BankSelect({
+  banks,
+  value,
+  onChange,
+}: {
+  banks: Array<{ id: string; name: string }>;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <SelectField label="Bank account" value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">Main bank account</option>
+      {banks.map((b) => (
+        <option key={b.id} value={b.id}>
+          {b.name}
+        </option>
+      ))}
+    </SelectField>
   );
 }

@@ -21,6 +21,7 @@ import {
   STOCK_UNITS,
   type DonationKind,
   type BeneficiaryCategory,
+  type FundTreatment,
   type IslamicFundType,
 } from '@barakah/contracts';
 import { useQueryClient } from '@tanstack/react-query';
@@ -38,9 +39,10 @@ import {
 } from '@/lib/foundation';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
+import { FundBankField, TreatmentField } from './fund-fields';
 
 /** Runs a save, reports the outcome, and refreshes every list on screen. */
-function useSave() {
+export function useSave() {
   const toast = useToast();
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -61,7 +63,7 @@ function useSave() {
   return { busy, run };
 }
 
-function Actions({
+export function Actions({
   onCancel,
   busy,
   label,
@@ -82,7 +84,7 @@ function Actions({
   );
 }
 
-const formStyle = { display: 'grid', gap: 12 } as const;
+export const formStyle = { display: 'grid', gap: 12 } as const;
 
 // ---------------------------------------------------------------- Record a donation
 
@@ -954,6 +956,15 @@ export function FundModal({
   const [name, setName] = useState('');
   const [purpose, setPurpose] = useState('');
   const [restricted, setRestricted] = useState(true);
+  const [treatment, setTreatment] = useState<FundTreatment | ''>('');
+  const [bankAccountId, setBankAccountId] = useState('');
+  const [administrator, setAdministrator] = useState('');
+  const [ownerName, setOwnerName] = useState('');
+  const [opening, setOpening] = useState('');
+  const [openingDate, setOpeningDate] = useState(today());
+  const [openingInBooks, setOpeningInBooks] = useState(true);
+  const fq = useApi<FundsData>('/islamic/funds', undefined, { enabled: open });
+  const chosen = treatment || fq.data?.defaultTreatment || 'own';
   const { busy, run } = useSave();
 
   useEffect(() => {
@@ -972,7 +983,13 @@ export function FundModal({
             fundType: type,
             purpose,
             restricted,
-            openingBalanceKobo: '0',
+            openingBalanceKobo: (parseNairaToKobo(opening || '0') ?? 0n).toString(),
+            openingDate: opening ? openingDate : undefined,
+            openingInBooks: opening ? openingInBooks : undefined,
+            treatment: chosen,
+            bankAccountId: bankAccountId || undefined,
+            administrator: administrator.trim() || undefined,
+            ownerName: chosen === 'agency' ? ownerName.trim() || undefined : undefined,
           },
         }),
       'Fund created',
@@ -981,6 +998,9 @@ export function FundModal({
       setCode('');
       setName('');
       setPurpose('');
+      setOpening('');
+      setAdministrator('');
+      setOwnerName('');
       onClose();
     }
   };
@@ -1035,6 +1055,46 @@ export function FundModal({
           />
           <span>Restricted fund (may only be spent on its stated purpose)</span>
         </label>
+        <TreatmentField value={chosen} onChange={setTreatment} />
+        {chosen === 'agency' && (
+          <TextField
+            label="Whose money it is (optional)"
+            value={ownerName}
+            onChange={(e) => setOwnerName(e.target.value)}
+          />
+        )}
+        <FundBankField value={bankAccountId} onChange={setBankAccountId} />
+        <TextField
+          label="Who looks after it (optional)"
+          value={administrator}
+          onChange={(e) => setAdministrator(e.target.value)}
+        />
+        <div className="form-row">
+          <MoneyField
+            label="Already in the fund (optional)"
+            value={opening}
+            onChange={(e) => setOpening(e.target.value)}
+          />
+          {opening && (
+            <TextField
+              label="As at"
+              type="date"
+              required
+              value={openingDate}
+              onChange={(e) => setOpeningDate(e.target.value)}
+            />
+          )}
+        </div>
+        {opening && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={openingInBooks}
+              onChange={(e) => setOpeningInBooks(e.target.checked)}
+            />
+            <span>This money is already counted in your bank balance</span>
+          </label>
+        )}
         <Actions onCancel={onClose} busy={busy} label="Create fund" />
       </form>
     </Modal>

@@ -69,7 +69,7 @@ function StatementTable({
 }) {
   return (
     <div className="table-wrap" tabIndex={0} role="region" aria-label={caption}>
-      <table className="table">
+      <table className="table statement">
         <caption className="visually-hidden">{caption}</caption>
         <thead>
           <tr>
@@ -77,7 +77,7 @@ function StatementTable({
             <th>Account</th>
             {columns.map((c, i) => (
               <th key={i} className="num-col">
-                {c.label}
+                {columns.length === 1 ? 'Amount' : c.label}
               </th>
             ))}
           </tr>

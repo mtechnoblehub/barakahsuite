@@ -8,7 +8,9 @@ import {
   EmptyState,
   Icon,
   Modal,
+  MoneyField,
   PageHead,
+  parseNairaToKobo,
   SelectField,
   Skeleton,
   Stat,
@@ -21,7 +23,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import type { StockItemLite } from '@/components/foundation/forms';
 import { api } from '@/lib/api';
-import { showDate, today, type BeneficiaryRow, type ProgrammeLite } from '@/lib/foundation';
+import {
+  showDate,
+  today,
+  type BeneficiaryRow,
+  type FundsData,
+  type ProgrammeLite,
+} from '@/lib/foundation';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 
@@ -332,6 +340,12 @@ function IssueModal({
   const [projectId, setProjectId] = useState('');
   const [date, setDate] = useState(today());
   const [purpose, setPurpose] = useState('');
+  const [fundId, setFundId] = useState('');
+  const [value, setValue] = useState('');
+  const fq = useApi<FundsData>('/islamic/funds', undefined, {
+    enabled: open && can('islamic:fund:read'),
+  });
+  const funds = (fq.data?.funds ?? []).filter((f) => f.posting === 'dedicated');
   const [lines, setLines] = useState<IssueLine[]>([{ key: 1, itemId: '', quantity: '' }]);
   const [busy, setBusy] = useState(false);
 
@@ -371,6 +385,8 @@ function IssueModal({
           projectId: projectId || undefined,
           issueDate: date,
           purpose: purpose.trim(),
+          fundId: fundId || undefined,
+          valueKobo: fundId ? (parseNairaToKobo(value) ?? 0n).toString() : undefined,
           lines: chosen.map((l) => ({ itemId: l.itemId, quantity: l.quantity.trim() })),
         },
       });
@@ -504,6 +520,31 @@ function IssueModal({
           onChange={(e) => setPurpose(e.target.value)}
           placeholder="e.g. Ramadan food distribution"
         />
+        {funds.length > 0 && (
+          <div className="form-row">
+            <SelectField
+              label="Fund the items belong to"
+              value={fundId}
+              onChange={(e) => setFundId(e.target.value)}
+              hint="Only if they were given a value when they came in"
+            >
+              <option value="">They had no value recorded</option>
+              {funds.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </SelectField>
+            {fundId && (
+              <MoneyField
+                label="What these items were worth"
+                required
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              />
+            )}
+          </div>
+        )}
         <div className="actions" style={{ justifyContent: 'flex-end' }}>
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel

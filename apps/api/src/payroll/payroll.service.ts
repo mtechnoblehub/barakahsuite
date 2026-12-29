@@ -20,6 +20,7 @@ import {
   lagosDate,
   nextNumber,
 } from '../accounting/shared.js';
+import { setQardAllowance } from '../islamic/qard-accounts.js';
 import { AuditService } from '../audit/audit.service.js';
 import { decrypt } from '../auth/crypto.js';
 import { EmailSender } from '../auth/email-sender.js';
@@ -1130,7 +1131,7 @@ export class PayrollService implements OnModuleInit {
     if (run.run_type === 'regular') {
       const qardRes = await tx.query(
         `SELECT q.id, q.loan_no, q.employee_id,
-                (q.principal_kobo - q.repaid_kobo)::text AS outstanding,
+                (q.principal_kobo - q.repaid_kobo - q.waived_kobo)::text AS outstanding,
                 q.monthly_repayment_kobo::text AS monthly,
                 COALESCE((SELECT SUM(d.amount_kobo) FROM payroll_qard_deductions d
                             JOIN payroll_runs r ON r.id = d.run_id
@@ -1607,7 +1608,7 @@ export class PayrollService implements OnModuleInit {
     for (const d of qardDeds) {
       const loan = (
         await tx.query(
-          `SELECT principal_kobo::text AS principal, repaid_kobo::text AS repaid, status
+          `SELECT (principal_kobo - waived_kobo)::text AS principal, repaid_kobo::text AS repaid, status, id, loan_no, fund_id, allowance_kobo::text
              FROM qard_hasan_loans WHERE id=$1 FOR UPDATE`,
           [d.loan_id],
         )
@@ -1622,6 +1623,19 @@ export class PayrollService implements OnModuleInit {
         [tenantId, d.loan_id, amt.toString(), payDate, run.number, journalId, actorId],
       );
       const repaid = BigInt(loan.repaid) + amt;
+      if (BigInt(loan.allowance_kobo) > owed - amt)
+        await setQardAllowance(
+          tx,
+          this.posting,
+          tenantId,
+          actorId ?? run.created_by,
+          loan,
+          owed - amt,
+          {
+            date: payDate,
+            reason: 'Repaid from salary',
+          },
+        );
       await tx.query(`UPDATE qard_hasan_loans SET repaid_kobo=$2::bigint, status=$3 WHERE id=$1`, [
         d.loan_id,
         repaid.toString(),

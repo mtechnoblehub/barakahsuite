@@ -27,6 +27,7 @@ import {
   recordQardHasanRepaymentSchema,
   recordWaqfTransactionSchema,
   recordZakahPaymentSchema,
+  reverseZakahPaymentSchema,
   updateZakahSettingsSchema,
 } from '@barakah/contracts';
 import { RequirePermission } from '../access/require.decorators.js';
@@ -41,6 +42,7 @@ const isoDateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'YYYY-MM-DD');
 const createRemittanceSchema = z
   .object({
     assessmentId: z.string().uuid().optional(),
+    bankAccountId: z.string().uuid().optional(),
     assessmentNo: z.string().trim().max(40).optional(),
     foundationId: z.string().uuid(),
     amountKobo: koboStr,
@@ -306,7 +308,8 @@ export class IslamicController {
   @RequirePermission('islamic:waqf:create')
   createWaqfAsset(@Body() body: unknown) {
     const data = check(createWaqfAssetSchema.safeParse(body ?? {}), 'Invalid Waqf asset.');
-    return this.islamic.createWaqfAsset(actor().tenantId, data);
+    const who = actor();
+    return this.islamic.createWaqfAsset(who.tenantId, who.userId, data);
   }
 
   @Post('waqf/assets/:id/transactions')
@@ -359,6 +362,15 @@ export class IslamicController {
   @RequirePermission('islamic:zakah:read')
   listRemittances() {
     return this.ext.listZakahRemittances(actor().tenantId);
+  }
+
+  @Post('zakah/payments/:id/reverse')
+  @HttpCode(200)
+  @RequirePermission('islamic:zakah:approve')
+  reverseZakahPayment(@Param('id', uuid) id: string, @Body() body: unknown) {
+    const data = check(reverseZakahPaymentSchema.safeParse(body ?? {}), 'Invalid reversal.');
+    const who = actor();
+    return this.islamic.reverseZakahPayment(who.tenantId, who.userId, id, data);
   }
 
   @Post('zakah/remittances')

@@ -2,6 +2,7 @@
 
 import {
   Alert,
+  Badge,
   Button,
   Card,
   EmptyState,
@@ -16,7 +17,7 @@ import {
   TextField,
   useToast,
 } from '@barakah/ui';
-import { WAQF_ASSET_TYPES, type WaqfAssetType } from '@barakah/contracts';
+import { WAQF_ASSET_TYPES, type WaqfAssetType, type WaqfTxnType } from '@barakah/contracts';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
@@ -24,6 +25,8 @@ import { lagosToday as today } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { ExportRows, nairaCell } from '@/components/list-export';
+import { Actions, formStyle } from '@/components/foundation/forms';
+import type { FundsData } from '@/lib/foundation';
 
 interface WaqfData {
   assets: Array<{
@@ -36,6 +39,9 @@ interface WaqfData {
     acquired_date: string;
     acquisition_type?: 'purchased' | 'built' | 'donated';
     donor_name?: string | null;
+    fund_id: string | null;
+    fund_name: string | null;
+    book_value_kobo: string | null;
     total_income_kobo: string;
     total_expense_kobo: string;
     total_distributed_kobo: string;
@@ -65,7 +71,18 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
   const [donorName, setDonorName] = useState('');
 
   const [txnTarget, setTxnTarget] = useState<WaqfData['assets'][number] | null>(null);
-  const [txnType, setTxnType] = useState<'income' | 'expense' | 'distribution'>('income');
+  const [txnType, setTxnType] = useState<WaqfTxnType>('income');
+  const [authority, setAuthority] = useState('');
+  const [fundId, setFundId] = useState('');
+  const [booking, setBooking] = useState<WaqfData['assets'][number] | null>(null);
+  const [bookFund, setBookFund] = useState('');
+  const [bookDate, setBookDate] = useState(today());
+  const fq = useApi<FundsData>('/islamic/funds', undefined, {
+    enabled: can('islamic:fund:read'),
+  });
+  const waqfFunds = (fq.data?.funds ?? []).filter(
+    (f) => f.fund_type === 'waqf' && f.posting === 'dedicated',
+  );
   const [txnAmt, setTxnAmt] = useState('');
   const [txnDate, setTxnDate] = useState(today());
   const [txnDesc, setTxnDesc] = useState('');
@@ -99,6 +116,7 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
           acquiredDate: acqDate,
           acquisitionType: acquisition,
           donorName: acquisition === 'donated' ? donorName.trim() || undefined : undefined,
+          fundId: fundId || undefined,
         },
       });
       await refresh();
@@ -133,6 +151,7 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
           txnDate,
           description: txnDesc,
           beneficiaryId: txnType === 'distribution' && txnBen ? txnBen : undefined,
+          authority: txnType === 'expense' ? authority.trim() || undefined : undefined,
         },
       });
       await refresh();
@@ -141,6 +160,26 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
       setTxnAmt('');
       setTxnDesc('');
       setTxnBen('');
+      setAuthority('');
+    } catch (err) {
+      toast((err as Error).message, 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const intoBooks = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!booking) return;
+    setBusy(true);
+    try {
+      await api(`/islamic/waqf/assets/${booking.id}/into-books`, {
+        method: 'POST',
+        body: { date: bookDate, fundId: bookFund || undefined },
+      });
+      await refresh();
+      toast('The asset is now part of its Waqf fund', 'success');
+      setBooking(null);
     } catch (err) {
       toast((err as Error).message, 'danger');
     } finally {
@@ -161,6 +200,11 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
           { title: 'Type', value: (r) => r.asset_type },
           { title: 'How it came', value: (r) => r.acquisition_type ?? 'donated' },
           { title: 'Donor', value: (r) => r.donor_name ?? '' },
+          { title: 'Fund', value: (r) => r.fund_name ?? '' },
+          {
+            title: 'Value in the books',
+            value: (r) => (r.book_value_kobo ? nairaCell(r.book_value_kobo) : ''),
+          },
           { title: 'Purpose', value: (r) => r.purpose },
           { title: 'Acquired', value: (r) => r.acquired_date },
           { title: 'Capital (preserved)', value: (r) => nairaCell(r.capital_value_kobo) },
@@ -243,9 +287,18 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
                             : a.acquisition_type === 'built'
                               ? 'Built'
                               : `Donated${a.donor_name ? ` by ${a.donor_name}` : ''}`}
+                          {a.fund_name ? `, ${a.fund_name}` : ''}
                         </div>
+                        {!a.fund_id && <Badge tone="warning">Not in your books</Badge>}
                       </td>
-                      <td className="num num-col">{formatNaira(a.capital_value_kobo)}</td>
+                      <td className="num num-col">
+                        {formatNaira(a.capital_value_kobo)}
+                        {a.book_value_kobo &&
+                          a.book_value_kobo !== '0' &&
+                          a.book_value_kobo !== a.capital_value_kobo && (
+                            <div className="small muted">Now {formatNaira(a.book_value_kobo)}</div>
+                          )}
+                      </td>
                       <td className="num num-col">{formatNaira(a.total_income_kobo)}</td>
                       <td className="num num-col">{formatNaira(a.total_distributed_kobo)}</td>
                       <td className="num num-col">{formatNaira(a.distributableIncomeKobo)}</td>
@@ -257,7 +310,18 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
                             {
                               label: 'Record entry',
                               hidden: !can('islamic:waqf:create'),
-                              onSelect: () => setTxnTarget(a),
+                              onSelect: () => {
+                                setTxnType('income');
+                                setTxnTarget(a);
+                              },
+                            },
+                            {
+                              label: 'Bring into the books',
+                              hidden: Boolean(a.fund_id) || !can('islamic:waqf:edit'),
+                              onSelect: () => {
+                                setBookFund(waqfFunds[0]?.id ?? '');
+                                setBooking(a);
+                              },
                             },
                           ]}
                         />
@@ -331,6 +395,21 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
               onChange={(e) => setAcqDate(e.target.value)}
             />
           </div>
+          {waqfFunds.length > 0 && (
+            <SelectField
+              label="Waqf fund"
+              value={fundId}
+              onChange={(e) => setFundId(e.target.value)}
+              hint="Choosing a fund puts the asset in your books"
+            >
+              <option value="">None, keep it in this register only</option>
+              {waqfFunds.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </SelectField>
+          )}
           <TextField
             label="Endowment purpose"
             required
@@ -349,6 +428,46 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
       </Modal>
 
       <Modal
+        open={Boolean(booking)}
+        onClose={() => setBooking(null)}
+        title={`Bring ${booking?.name ?? ''} into the books`}
+      >
+        {waqfFunds.length === 0 ? (
+          <Alert tone="info">
+            Create a Waqf fund first, or set up the accounts of the one you have, on the Fund
+            accounts page.
+          </Alert>
+        ) : (
+          <form onSubmit={intoBooks} style={formStyle}>
+            <p className="small muted">
+              Its value of {booking ? formatNaira(booking.capital_value_kobo) : ''} becomes part of
+              the fund’s capital. Cash Waqf must already be recorded as money received.
+            </p>
+            <SelectField
+              label="Waqf fund"
+              required
+              value={bookFund}
+              onChange={(e) => setBookFund(e.target.value)}
+            >
+              {waqfFunds.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </SelectField>
+            <TextField
+              label="Date"
+              type="date"
+              required
+              value={bookDate}
+              onChange={(e) => setBookDate(e.target.value)}
+            />
+            <Actions onCancel={() => setBooking(null)} busy={busy} label="Bring into the books" />
+          </form>
+        )}
+      </Modal>
+
+      <Modal
         open={Boolean(txnTarget)}
         onClose={() => setTxnTarget(null)}
         title={`Waqf Entry · ${txnTarget?.name ?? ''}`}
@@ -357,11 +476,18 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
           <SelectField
             label="Entry type"
             value={txnType}
-            onChange={(e) => setTxnType(e.target.value as 'income' | 'expense' | 'distribution')}
+            onChange={(e) => setTxnType(e.target.value as WaqfTxnType)}
           >
             <option value="income">Rental / asset income</option>
             <option value="expense">Maintenance / upkeep expense</option>
             <option value="distribution">Beneficiary income distribution</option>
+            {txnTarget?.fund_id && txnTarget.asset_type !== 'cash_waqf' && (
+              <>
+                <option value="impairment">Its value has fallen</option>
+                <option value="valuation_gain">Its value has risen</option>
+                <option value="disposal">It was sold (the amount stays as capital)</option>
+              </>
+            )}
           </SelectField>
           <div className="form-row">
             <MoneyField
@@ -378,6 +504,14 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
               onChange={(e) => setTxnDate(e.target.value)}
             />
           </div>
+          {txnType === 'expense' && (
+            <TextField
+              label="Who allowed the use of capital (optional)"
+              value={authority}
+              onChange={(e) => setAuthority(e.target.value)}
+              hint="Needed only when the upkeep is more than the income the fund has left"
+            />
+          )}
           {txnType === 'distribution' && canSeeBeneficiaries && (
             <SelectField
               label="Beneficiary (optional)"

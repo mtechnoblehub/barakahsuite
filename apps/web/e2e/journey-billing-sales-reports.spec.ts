@@ -106,6 +106,11 @@ test.describe('quick sale and reports', () => {
     // the till starts on cash, even though the business's default method is a bank transfer
     await expect(page.getByLabel('Paid by').locator('option:checked')).toHaveText('Cash');
     await page.getByLabel('Sales person').selectOption({ label: 'Kabiru Kano' }); // optional: named on the receipt
+    // the screen is slow to refresh after the sale: the receipt can still be downloaded at once
+    await page.route('**/accounting/quick-sales/summary*', async (route) => {
+      await new Promise((done) => setTimeout(done, 3_000));
+      await route.continue();
+    });
     await page.getByRole('button', { name: /^Take payment/ }).click();
     await expect(page.getByRole('heading', { name: 'Sale recorded' })).toBeVisible();
     await expect(page.getByText(/RCT-00001/)).toBeVisible();
@@ -115,6 +120,7 @@ test.describe('quick sale and reports', () => {
       page.getByRole('button', { name: 'Download receipt' }).click(),
     ]);
     expect(receipt.suggestedFilename()).toBe('RECEIPT-RCT-00001.pdf');
+    await page.unrouteAll({ behavior: 'wait' });
     expect(
       readFileSync((await receipt.path())!)
         .subarray(0, 5)

@@ -2,6 +2,7 @@
 
 import {
   Alert,
+  Badge,
   Button,
   Card,
   EmptyState,
@@ -23,6 +24,13 @@ import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { ExportRows, nairaCell } from '@/components/list-export';
+import {
+  type LoanAction,
+  LoanDialog,
+  QardReceived,
+  stillOwed,
+} from '@/components/islamic/qard-dialogs';
+import type { FundsData } from '@/lib/foundation';
 
 interface QardData {
   loans: Array<{
@@ -34,6 +42,10 @@ interface QardData {
     beneficiary_name: string;
     principal_kobo: string;
     repaid_kobo: string;
+    waived_kobo: string;
+    allowance_kobo: string;
+    entry_id: string | null;
+    fund_name: string | null;
     tenure_months: number;
     disbursed_date: string;
     first_due_date: string;
@@ -59,6 +71,23 @@ export default function QardHasanPage() {
 
   const [loanOpen, setLoanOpen] = useState(false);
   const [employeeId, setEmployeeId] = useState('');
+  const [lendTo, setLendTo] = useState<'staff' | 'beneficiary'>('staff');
+  const [beneficiaryId, setBeneficiaryId] = useState('');
+  const [fundId, setFundId] = useState('');
+  const [acting, setActing] = useState<{
+    loan: QardData['loans'][number];
+    action: LoanAction;
+  } | null>(null);
+  const seesBeneficiaries = can('islamic:disbursement:read');
+  const bq = useApi<{ beneficiaries: Array<{ id: string; name: string; status: string }> }>(
+    '/islamic/disbursements',
+    undefined,
+    { enabled: loanOpen && seesBeneficiaries },
+  );
+  const fq = useApi<FundsData>('/islamic/funds', undefined, {
+    enabled: loanOpen && can('islamic:fund:read'),
+  });
+  const lendable = (fq.data?.funds ?? []).filter((f) => !['zakah', 'waqf'].includes(f.fund_type));
   const [principal, setPrincipal] = useState('');
   const [monthly, setMonthly] = useState('');
   const [viaPayroll, setViaPayroll] = useState(true);
@@ -110,13 +139,15 @@ export default function QardHasanPage() {
       await api('/islamic/qard-hasan', {
         method: 'POST',
         body: {
-          employeeId: employeeId || q.data?.staff[0]?.id,
+          employeeId: lendTo === 'staff' ? employeeId || q.data?.staff[0]?.id : undefined,
+          beneficiaryId: lendTo === 'beneficiary' ? beneficiaryId || undefined : undefined,
+          fundId: fundId || undefined,
           principalKobo: kobo.toString(),
           monthlyRepaymentKobo: monthlyKobo.toString(),
           disbursedDate,
           firstDueDate,
           purpose,
-          deductViaPayroll: viaPayroll,
+          deductViaPayroll: lendTo === 'staff' && !fundId ? viaPayroll : false,
           disbursementMethod: paidOutBy,
         },
       });
@@ -177,7 +208,8 @@ export default function QardHasanPage() {
               rows={q.data?.loans}
               columns={[
                 { title: 'Loan', value: (r) => r.loan_no },
-                { title: 'Staff', value: (r) => r.beneficiary_name },
+                { title: 'Lent to', value: (r) => r.beneficiary_name },
+                { title: 'From fund', value: (r) => r.fund_name ?? '' },
                 { title: 'Disbursed', value: (r) => r.disbursed_date },
                 { title: 'Tenure (months)', value: (r) => r.tenure_months },
                 {
@@ -189,9 +221,11 @@ export default function QardHasanPage() {
                 { title: 'Payroll deduction', value: (r) => (r.deduct_via_payroll ? 'Yes' : 'No') },
                 { title: 'Principal', value: (r) => nairaCell(r.principal_kobo) },
                 { title: 'Repaid', value: (r) => nairaCell(r.repaid_kobo) },
+                { title: 'Forgiven', value: (r) => nairaCell(r.waived_kobo) },
+                { title: 'Set aside', value: (r) => nairaCell(r.allowance_kobo) },
                 {
                   title: 'Outstanding',
-                  value: (r) => nairaCell(String(BigInt(r.principal_kobo) - BigInt(r.repaid_kobo))),
+                  value: (r) => nairaCell(String(stillOwed(r))),
                 },
                 { title: 'Purpose', value: (r) => r.purpose },
                 { title: 'Status', value: (r) => r.status },
@@ -233,7 +267,7 @@ export default function QardHasanPage() {
                 <thead>
                   <tr>
                     <th>Loan #</th>
-                    <th>Staff</th>
+                    <th>Lent to</th>
                     <th className="num-col">Principal</th>
                     <th className="num-col">Monthly</th>
                     <th>Starts</th>
@@ -245,7 +279,8 @@ export default function QardHasanPage() {
                 </thead>
                 <tbody>
                   {loans.map((l) => {
-                    const out = BigInt(l.principal_kobo) - BigInt(l.repaid_kobo);
+                    const out = stillOwed(l);
+                    const manages = can('islamic:qard_hasan:approve') && l.status === 'active';
                     return (
                       <tr key={l.id}>
                         <td className="num">
@@ -253,7 +288,13 @@ export default function QardHasanPage() {
                         </td>
                         <td>
                           <div>{l.beneficiary_name}</div>
-                          <div className="small muted">{l.purpose}</div>
+                          <div className="small muted">
+                            {l.purpose}
+                            {l.fund_name ? `, from ${l.fund_name}` : ''}
+                          </div>
+                          {!l.entry_id && l.status === 'active' && (
+                            <Badge tone="warning">Not in your books</Badge>
+                          )}
                         </td>
                         <td className="num num-col">{formatNaira(l.principal_kobo)}</td>
                         <td className="num num-col">
@@ -265,8 +306,20 @@ export default function QardHasanPage() {
                           )}
                         </td>
                         <td>{l.first_due_date}</td>
-                        <td className="num num-col">{formatNaira(l.repaid_kobo)}</td>
-                        <td className="num num-col">{formatNaira(out)}</td>
+                        <td className="num num-col">
+                          {formatNaira(l.repaid_kobo)}
+                          {l.waived_kobo !== '0' && (
+                            <div className="small muted">{formatNaira(l.waived_kobo)} forgiven</div>
+                          )}
+                        </td>
+                        <td className="num num-col">
+                          {formatNaira(out)}
+                          {l.allowance_kobo !== '0' && (
+                            <div className="small muted">
+                              {formatNaira(l.allowance_kobo)} not expected back
+                            </div>
+                          )}
+                        </td>
                         <td>
                           <StatusBadge status={l.status} />
                         </td>
@@ -282,6 +335,30 @@ export default function QardHasanPage() {
                                 ),
                                 onSelect: () => setRepayTarget(l),
                               },
+                              {
+                                label: 'Forgive',
+                                hidden: !manages || !l.entry_id,
+                                onSelect: () => setActing({ loan: l, action: 'waive' }),
+                              },
+                              {
+                                label: 'Set aside for loss',
+                                hidden: !manages || !l.entry_id,
+                                onSelect: () => setActing({ loan: l, action: 'allowance' }),
+                              },
+                              {
+                                label: 'Change repayments',
+                                hidden: !manages,
+                                onSelect: () => setActing({ loan: l, action: 'reschedule' }),
+                              },
+                              {
+                                label: 'Bring into the books',
+                                hidden: !manages || Boolean(l.entry_id),
+                                onSelect: () => setActing({ loan: l, action: 'into-books' }),
+                              },
+                              {
+                                label: 'See history',
+                                onSelect: () => setActing({ loan: l, action: 'history' }),
+                              },
                             ]}
                           />
                         </td>
@@ -295,24 +372,74 @@ export default function QardHasanPage() {
         </Card>
       )}
 
+      <QardReceived />
+
+      {acting && (
+        <LoanDialog loan={acting.loan} action={acting.action} onClose={() => setActing(null)} />
+      )}
+
       <Modal open={loanOpen} onClose={() => setLoanOpen(false)} title="Issue Qard Hasan Loan">
         <form onSubmit={createLoan} style={{ display: 'grid', gap: 12 }}>
-          <SelectField
-            label="Staff member"
-            required
-            value={employeeId}
-            onChange={(e) => setEmployeeId(e.target.value)}
-          >
-            {(q.data?.staff ?? []).length === 0 ? (
-              <option value="">No active staff found — add staff in HR first</option>
-            ) : (
-              (q.data?.staff ?? []).map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.full_name} ({s.staff_no})
+          {seesBeneficiaries && (
+            <SelectField
+              label="Lend to"
+              value={lendTo}
+              onChange={(e) => setLendTo(e.target.value as 'staff' | 'beneficiary')}
+            >
+              <option value="staff">A staff member</option>
+              <option value="beneficiary">A registered beneficiary</option>
+            </SelectField>
+          )}
+          {lendTo === 'beneficiary' && (
+            <SelectField
+              label="Beneficiary"
+              required
+              value={beneficiaryId}
+              onChange={(e) => setBeneficiaryId(e.target.value)}
+            >
+              <option value="">Choose a beneficiary</option>
+              {(bq.data?.beneficiaries ?? [])
+                .filter((b) => b.status === 'active')
+                .map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+            </SelectField>
+          )}
+          {lendable.length > 0 && (
+            <SelectField
+              label="Lend from"
+              value={fundId}
+              onChange={(e) => setFundId(e.target.value)}
+              hint="Zakah and Waqf money cannot be lent"
+            >
+              <option value="">Your own money</option>
+              {lendable.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
                 </option>
-              ))
-            )}
-          </SelectField>
+              ))}
+            </SelectField>
+          )}
+          {lendTo === 'staff' && (
+            <SelectField
+              label="Staff member"
+              required
+              value={employeeId}
+              onChange={(e) => setEmployeeId(e.target.value)}
+            >
+              {(q.data?.staff ?? []).length === 0 ? (
+                <option value="">No active staff found — add staff in HR first</option>
+              ) : (
+                (q.data?.staff ?? []).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.full_name} ({s.staff_no})
+                  </option>
+                ))
+              )}
+            </SelectField>
+          )}
           <div className="form-row">
             <MoneyField
               label="Principal (0% profit)"
@@ -345,23 +472,27 @@ export default function QardHasanPage() {
               onChange={(e) => setFirstDueDate(e.target.value)}
             />
           </div>
-          <SelectField
-            label="Paid out by"
-            value={paidOutBy}
-            onChange={(e) => setPaidOutBy(e.target.value as 'bank_transfer' | 'cash')}
-          >
-            <option value="bank_transfer">Bank transfer</option>
-            <option value="cash">Cash</option>
-          </SelectField>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={viaPayroll}
-              onChange={(e) => setViaPayroll(e.target.checked)}
-            />{' '}
-            Deduct the monthly repayment from this staff member&apos;s payroll, starting the month
-            repayment starts
-          </label>
+          {!fundId && (
+            <SelectField
+              label="Paid out by"
+              value={paidOutBy}
+              onChange={(e) => setPaidOutBy(e.target.value as 'bank_transfer' | 'cash')}
+            >
+              <option value="bank_transfer">Bank transfer</option>
+              <option value="cash">Cash</option>
+            </SelectField>
+          )}
+          {lendTo === 'staff' && !fundId && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={viaPayroll}
+                onChange={(e) => setViaPayroll(e.target.checked)}
+              />{' '}
+              Deduct the monthly repayment from this staff member&apos;s payroll, starting the month
+              repayment starts
+            </label>
+          )}
           <TextField
             label="Purpose"
             required

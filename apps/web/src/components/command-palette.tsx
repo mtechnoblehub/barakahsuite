@@ -559,6 +559,27 @@ const COMMANDS: CommandItem[] = [
     module: 'dashboard',
     permission: 'funding:readiness:read',
   },
+  {
+    id: 'halal-finance-fund-accounts',
+    label: 'Fund accounts',
+    group: 'Halal Finance',
+    href: '/halal-finance/fund-accounts',
+    icon: 'landmark',
+    keywords: 'zakah waqf sadaqah qard fund statement agency restricted',
+    module: 'dashboard',
+    permission: 'islamic:fund:read',
+  },
+  {
+    id: 'halal-finance-charity',
+    label: 'Charity given',
+    group: 'Halal Finance',
+    href: '/halal-finance/charity',
+    icon: 'heart-handshake',
+    keywords: 'sadaqah donation waqf give',
+    module: 'dashboard',
+    permission: 'islamic:donation:read',
+    hideWith: 'foundation',
+  },
   // Settings & Billing
   {
     id: 'settings-company',

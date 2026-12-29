@@ -235,10 +235,13 @@ describe('2. manual journals', () => {
 
   it('a Qard Hasan received is financing in the cash flow, by the class of the account', async () => {
     const c = await company('Loan');
-    const { accounts } = await chart(c);
-    const loan = accounts.find((a) => a.accountClass === 'loan' && !a.isGroup)!;
-    const cash = accounts.find((a) => a.code === '1101')!;
-    await post(c, (await journal(c, undefined, cash.id, loan.id).expect(201)).body);
+    await P.post(c.token, '/islamic/qard-received', {
+      lenderName: 'A friend',
+      amountKobo: '100000',
+      receivedDate: TODAY,
+      purpose: 'Working capital',
+      method: 'cash',
+    }).expect(201);
     const f = (
       await P.get(c.token, `/accounting/reports/cash-flow?from=${YEAR}-01-01&to=${TODAY}`).expect(
         200,

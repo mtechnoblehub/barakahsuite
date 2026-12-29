@@ -52,7 +52,8 @@ export default function WaqfFundPage() {
       <Alert tone="info">
         Waqf capital is never spent or paid out. Record what it earns (rent, or profit from
         investing cash Waqf) against the asset below, and distribute only that income to
-        beneficiaries. To track a cash Waqf, register it as an asset of type “cash waqf”.
+        beneficiaries. To track what a cash Waqf earns, record it as received first, then register
+        it as an asset of type “cash waqf” in the same fund.
       </Alert>
       {q.isLoading && <Skeleton />}
       {s && (

@@ -128,21 +128,23 @@ test.describe('the new and changed screens on a phone', () => {
           () => document.documentElement.scrollWidth - window.innerWidth,
         );
         if (name === 'profit and loss' || name === 'cash flow') {
-          // every figure sits inside the statement's card, not past its edge
+          // every figure can be read without scrolling the statement sideways
           const spill = await page.evaluate(() => {
-            const card = document.querySelector('.pl-statement')?.getBoundingClientRect();
-            if (!card) return 'no statement';
-            const bad = Array.from(
-              document.querySelectorAll(
-                '.pl-statement .pl-big, .pl-statement .pl-amount, .pl-statement .pl-big-sm',
-              ),
-            ).filter((e) => {
-              const r = e.getBoundingClientRect();
-              return r.right > card.right + 0.5 || r.left < card.left - 0.5;
+            const table = document.querySelector('table.statement');
+            const box = table?.parentElement?.getBoundingClientRect();
+            if (!table || !box) return 'no statement';
+            const figures = Array.from(table.querySelectorAll('tbody td.num-col'));
+            if (!figures.length) return 'no figures';
+            const bad = figures.filter((e) => {
+              const range = document.createRange();
+              range.selectNodeContents(e);
+              const r = range.getBoundingClientRect();
+              return r.right > box.right + 0.5 || r.left < box.left - 0.5;
             });
-            return bad.length ? `${bad.length} figures spill out of the card` : '';
+            return bad.length ? `${bad.length} figures are off the side` : '';
           });
           if (spill) problems.push(`${vp.width}px ${name}: ${spill}`);
+          await page.screenshot({ path: `e2e/.tmp/${name} ${vp.width}.png`, fullPage: true });
         }
         if (over > 0)
           problems.push(

@@ -3,6 +3,7 @@ import {
   FUND_TYPE_LABEL,
   ZAKAH_ASNAF,
   type BeneficiaryCategory,
+  type FundTreatment,
   type IslamicFundType,
 } from '@barakah/contracts';
 import { templateCsv } from '@/components/csv-template';
@@ -18,6 +19,14 @@ export interface Fund {
   purpose: string;
   restricted: boolean;
   current_balance_kobo: string;
+  opening_balance_kobo: string;
+  treatment: FundTreatment;
+  /** 'shared': made before funds had accounts of their own */
+  posting: 'shared' | 'dedicated';
+  administrator: string | null;
+  owner_name: string | null;
+  bank_account_id: string | null;
+  bank_name: string | null;
 }
 export interface DonorLite {
   id: string;
@@ -44,6 +53,7 @@ export interface FundsData {
   funds: Fund[];
   donors: DonorLite[];
   campaigns: Appeal[];
+  defaultTreatment: FundTreatment | null;
 }
 export interface BeneficiaryRow {
   id: string;

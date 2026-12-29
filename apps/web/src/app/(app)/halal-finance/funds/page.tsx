@@ -20,6 +20,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
 import { ExportRows, nairaCell } from '@/components/list-export';
+import { useBanks } from '@/components/foundation/fund-fields';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -71,6 +72,21 @@ export default function ChooseFoundationPage() {
   const fq = useApi<{ foundations: ZakahFoundation[] }>('/islamic/zakah/foundations');
   const rq = useApi<{ remittances: ZakahRemittance[] }>('/islamic/zakah/remittances');
 
+  const zq = useApi<{
+    assessments: Array<{
+      id: string;
+      assessment_no: string;
+      zakah_due_kobo: string;
+      paid_kobo: string;
+      status: string;
+    }>;
+  }>('/islamic/zakah');
+  const due = (zq.data?.assessments ?? []).filter(
+    (a) => a.status === 'approved' || a.status === 'partly_paid',
+  );
+  const banks = useBanks();
+  const [assessmentId, setAssessmentId] = useState('');
+  const [bankId, setBankId] = useState('');
   const [selected, setSelected] = useState<ZakahFoundation | null>(null);
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<'bank_transfer' | 'cash' | 'cheque'>('bank_transfer');
@@ -93,6 +109,8 @@ export default function ChooseFoundationPage() {
         method: 'POST',
         body: {
           foundationId: selected.id,
+          assessmentId: assessmentId || undefined,
+          bankAccountId: method !== 'cash' && bankId ? bankId : undefined,
           amountKobo: kobo.toString(),
           method,
           paymentDate,
@@ -103,6 +121,7 @@ export default function ChooseFoundationPage() {
       await qc.invalidateQueries();
       toast(`Remittance recorded for ${selected.name}`, 'success');
       setSelected(null);
+      setAssessmentId('');
       setAmount('');
       setEvidenceRef('');
     } catch (err) {
@@ -277,6 +296,22 @@ export default function ChooseFoundationPage() {
               <code>{selected.bank_account_no}</code> ({selected.bank_account_name}), then record
               your transfer reference below for verification.
             </Alert>
+            {due.length > 0 && (
+              <SelectField
+                label="Zakah assessment it pays"
+                value={assessmentId}
+                onChange={(e) => setAssessmentId(e.target.value)}
+                hint="Left out, it is recorded as extra Zakah given"
+              >
+                <option value="">None</option>
+                {due.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.assessment_no} ({formatNaira(BigInt(a.zakah_due_kobo) - BigInt(a.paid_kobo))}{' '}
+                    left to pay)
+                  </option>
+                ))}
+              </SelectField>
+            )}
             <MoneyField
               label="Amount (₦)"
               required
@@ -301,6 +336,20 @@ export default function ChooseFoundationPage() {
                 onChange={(e) => setPaymentDate(e.target.value)}
               />
             </div>
+            {method !== 'cash' && banks.length > 0 && (
+              <SelectField
+                label="Bank account"
+                value={bankId}
+                onChange={(e) => setBankId(e.target.value)}
+              >
+                <option value="">Main bank account</option>
+                {banks.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </SelectField>
+            )}
             <div className="form-row">
               <TextField
                 label="Hijri year"

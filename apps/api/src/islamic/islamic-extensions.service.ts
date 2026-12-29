@@ -3,7 +3,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { DomainError } from '../common/domain-error.js';
 import { acceptedTermsVersion } from '../common/product-terms.js';
+import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService } from '../db/db.service.js';
+import { ownMoney } from './fund-accounts.js';
+import { IslamicService } from './islamic.service.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 
@@ -16,6 +19,8 @@ export class IslamicExtensionsService {
   constructor(
     @Inject(DbService) private readonly db: DbService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(PostingEngine) private readonly posting: PostingEngine,
+    @Inject(IslamicService) private readonly islamic: IslamicService,
   ) {}
 
   // ---- Zakah Foundations & Remittances ------------------------------------
@@ -51,6 +56,7 @@ export class IslamicExtensionsService {
     userId: string,
     input: {
       assessmentId?: string;
+      bankAccountId?: string;
       assessmentNo?: string;
       foundationId: string;
       amountKobo: string;
@@ -62,8 +68,8 @@ export class IslamicExtensionsService {
     },
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
-      const fQ = await tx.query<{ id: string; status: string }>(
-        `SELECT id, status FROM zakah_foundations WHERE id = $1`,
+      const fQ = await tx.query<{ id: string; name: string; status: string }>(
+        `SELECT id, name, status FROM zakah_foundations WHERE id = $1`,
         [input.foundationId],
       );
       if (!fQ.rows[0] || fQ.rows[0].status !== 'active') {
@@ -72,13 +78,50 @@ export class IslamicExtensionsService {
 
       const id = randomUUID();
       const status = input.evidenceReference?.trim() ? 'paid_awaiting_approval' : 'pending';
-      const assessmentNo = input.assessmentNo?.trim() || codeNo('ZAK');
+      const paidBy = input.method === 'cash' ? 'cash' : 'bank_transfer';
+      let assessmentNo = input.assessmentNo?.trim() || codeNo('ZAK');
+      let paymentId: string | null = null;
+      let entryId: string;
+      if (input.assessmentId) {
+        const a = await tx.query(`SELECT assessment_no FROM zakah_assessments WHERE id = $1`, [
+          input.assessmentId,
+        ]);
+        assessmentNo = a.rows[0]?.assessment_no ?? assessmentNo;
+        const paid = await this.islamic.payZakah(tx, tenantId, userId, input.assessmentId, {
+          amountKobo: input.amountKobo,
+          paidDate: input.paymentDate,
+          method: paidBy,
+          recipientName: fQ.rows[0].name,
+          bankAccountId: input.bankAccountId,
+          notes: input.evidenceReference?.trim() || undefined,
+        });
+        paymentId = paid.id;
+        entryId = paid.entryId;
+      } else {
+        // Zakah given without an assessment is still Zakah the business paid
+        const amount = BigInt(input.amountKobo);
+        entryId = (
+          await this.posting.post(tx, tenantId, {
+            entryDate: input.paymentDate,
+            sourceType: 'zakah_remittance',
+            sourceId: id,
+            journalType: 'J32',
+            currency: 'NGN',
+            memo: `Zakah sent to ${fQ.rows[0].name} (${assessmentNo})`,
+            postedBy: userId,
+            lines: [
+              { accountKey: 'ZAKAH_DISTRIBUTION', debit: amount },
+              { ...(await ownMoney(tx, paidBy, input.bankAccountId)), credit: amount },
+            ],
+          })
+        ).id;
+      }
 
       await tx.query(
         `INSERT INTO zakah_remittances (
            id, tenant_id, assessment_id, assessment_no, foundation_id, amount_kobo,
-           zakah_due_kobo, method, payment_date, hijri_year, evidence_reference, status, recorded_by
-         ) VALUES ($1, $2, $3, $4, $5, $6::bigint, $7::bigint, $8, $9::date, $10, $11, $12, $13)`,
+           zakah_due_kobo, method, payment_date, hijri_year, evidence_reference, status, recorded_by, payment_id, entry_id
+         ) VALUES ($1, $2, $3, $4, $5, $6::bigint, $7::bigint, $8, $9::date, $10, $11, $12, $13, $14, $15)`,
         [
           id,
           tenantId,
@@ -93,6 +136,8 @@ export class IslamicExtensionsService {
           input.evidenceReference?.trim() || null,
           status,
           userId,
+          paymentId,
+          entryId,
         ],
       );
 

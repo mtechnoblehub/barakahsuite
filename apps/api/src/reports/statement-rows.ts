@@ -314,6 +314,10 @@ const CHARITY_SOURCES = new Set([
   'islamic_disbursement',
   'zakah_payment',
   'zakah_accrual',
+  'zakah_remittance',
+  'charity_payment',
+  'fund_administration',
+  'waqf_transaction',
 ]);
 const CASH_BY_CLASS: Record<string, OperatingCash> = {
   receivable: 'customers',

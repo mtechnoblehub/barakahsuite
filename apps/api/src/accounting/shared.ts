@@ -279,8 +279,44 @@ export const LATER_MAPPINGS = {
   RETAINED_EARNINGS: 3250,
   PURCHASE_VARIANCE: 6550,
   PROCESSING_FEES: 6610,
+  WAQF_CORPUS: 3310,
+  WAQF_INCOME_FUND: 3340,
+  FUND_UNRESTRICTED: 3341,
+  FUND_ZAKAH: 3342,
+  FUND_SADAQAH: 3320,
+  FUND_QARD: 3330,
+  AGENCY_ZAKAH: 2510,
+  AGENCY_SADAQAH: 2511,
+  AGENCY_WAQF: 2512,
+  AGENCY_QARD: 2513,
+  AGENCY_OTHER: 2514,
+  ZAKAH_CASH: 1220,
+  SADAQAH_CASH: 1221,
+  QARD_CASH: 1222,
+  WAQF_CASH: 1223,
+  RESTRICTED_CASH: 1224,
+  IN_KIND_ASSETS: 1225,
+  WAQF_PROPERTY: 1750,
+  WAQF_INVESTMENTS: 1751,
+  WAQF_INCOME: 4150,
+  WAQF_MAINTENANCE: 6720,
+  WAQF_CONTRIBUTION: 6721,
+  BENEFICIARY_DISTRIBUTION: 6722,
+  SOCIAL_FINANCE_ADMIN: 6723,
+  QARD_RECEIVABLE: 1226,
+  QARD_ALLOWANCE: 1227,
+  QARD_IMPAIRMENT: 6724,
+  QARD_PAYABLE: 2710,
+  OWNER_DRAWINGS: 3150,
 } satisfies Partial<Record<AccountMappingKey, number>>;
 export type LaterMapping = keyof typeof LATER_MAPPINGS;
+
+/** Fund accounts the classic chart already had, which only lacked a posting name. */
+const CLASSIC_FUNDS: Partial<Record<LaterMapping, string>> = {
+  WAQF_CORPUS: '3310',
+  FUND_SADAQAH: '3320',
+  FUND_QARD: '3330',
+};
 
 /**
  * Makes sure these postings have an account, for a business set up before they existed: the framework's own account
@@ -311,6 +347,12 @@ export async function ensureMapped(tx: Tx, tenantId: string, keys: LaterMapping[
       id = (
         await tx.query(`SELECT id FROM accounts WHERE subtype='retained' ORDER BY code LIMIT 1`)
       ).rows[0]?.id as string | undefined;
+    if (!id && !framework && CLASSIC_FUNDS[key])
+      id = (
+        await tx.query(`SELECT id FROM accounts WHERE code=$1 AND type='equity'`, [
+          CLASSIC_FUNDS[key],
+        ])
+      ).rows[0]?.id as string | undefined;
     if (!id) {
       const start = LATER_MAPPINGS[key];
       const used = new Set(
@@ -323,14 +365,18 @@ export async function ensureMapped(tx: Tx, tenantId: string, keys: LaterMapping[
       );
       let code = start;
       while (used.has(String(code))) code++;
-      const parent = { asset: '1000', liability: '2000', equity: '3000', expense: '6000' }[
-        def.type as 'asset'
-      ];
+      const parent = {
+        asset: '1000',
+        liability: '2000',
+        equity: '3000',
+        income: '4000',
+        expense: '6000',
+      }[def.type as 'asset'];
       id = randomUUID();
       await tx.query(
-        `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, is_system)
-         VALUES ($1,$2,$3,$4,$5,$6,(SELECT id FROM accounts WHERE code=$7 AND type=$5 AND subtype='header'),true)`,
-        [id, tenantId, String(code), def.name, def.type, def.subtype, parent],
+        `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, is_system, is_contra)
+         VALUES ($1,$2,$3,$4,$5,$6,(SELECT id FROM accounts WHERE code=$7 AND type=$5 AND subtype='header'),true,$8)`,
+        [id, tenantId, String(code), def.name, def.type, def.subtype, parent, def.contra ?? false],
       );
     }
     await tx.query(

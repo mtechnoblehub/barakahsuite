@@ -21,7 +21,7 @@ export interface ControlCheck {
 const EVER = '9999-12-31';
 
 /**
- * Does each register agree with the books? Customers, suppliers, stock, assets, payroll and money in transit are each
+ * Does each register agree with the books? Customers, suppliers, stock, assets, payroll, money in transit and charity funds are each
  * added up from their own records and set beside the ledger. A difference is shown, never forced away.
  */
 @Injectable()
@@ -158,6 +158,117 @@ export class ControlChecksService {
         ),
         'Virtual account payments not matched',
         '/banking',
+      );
+      // ------------------------------------------------ funds, Zakah, Waqf and Qard Hasan
+      const FUND_LEDGER = (own: string, keys: string) =>
+        `SELECT COALESCE(SUM(jl.credit - jl.debit), 0) AS v FROM journal_lines jl
+           JOIN islamic_funds f ON f.id = jl.fund_id AND f.posting = 'dedicated' AND (f.fund_type = 'waqf' AND f.treatment = 'own') = ${own}
+           JOIN accounts a ON a.id = jl.account_id
+          WHERE a.id IN (SELECT account_id FROM account_mappings WHERE key IN (${keys})) `;
+      const RESULT = `OR a.type IN ('income', 'expense')`;
+      add(
+        'funds',
+        'Charity funds, and money held for others',
+        await one(
+          `${FUND_LEDGER('false', `'FUND_RESTRICTED_NET','FUND_UNRESTRICTED','FUND_ZAKAH','FUND_SADAQAH','FUND_QARD','AGENCY_ZAKAH','AGENCY_SADAQAH','AGENCY_WAQF','AGENCY_QARD','AGENCY_OTHER'`)} ${RESULT}`,
+        ),
+        await one(
+          `SELECT SUM(current_balance_kobo) AS v FROM islamic_funds WHERE posting = 'dedicated' AND NOT (fund_type = 'waqf' AND treatment = 'own')`,
+        ),
+        'Fund balances',
+        '/halal-finance/fund-accounts',
+      );
+      add(
+        'waqf_capital',
+        'Waqf capital',
+        -(await this.books(tx, ['WAQF_CORPUS'])),
+        await one(
+          `SELECT SUM(current_balance_kobo) AS v FROM islamic_funds WHERE posting = 'dedicated' AND fund_type = 'waqf' AND treatment = 'own'`,
+        ),
+        'Waqf funds',
+        '/halal-finance/fund-accounts',
+      );
+      add(
+        'waqf_income',
+        'Waqf income not yet spent',
+        await one(`${FUND_LEDGER('true', `'WAQF_INCOME_FUND'`)} ${RESULT}`),
+        await one(
+          `SELECT SUM(CASE WHEN t.txn_type = 'income' THEN t.amount_kobo ELSE -t.amount_kobo END) AS v
+             FROM waqf_transactions t JOIN waqf_assets w ON w.id = t.waqf_asset_id JOIN islamic_funds f ON f.id = w.fund_id AND f.treatment = 'own'
+            WHERE t.entry_id IS NOT NULL AND t.txn_type IN ('income', 'expense', 'distribution')`,
+        ),
+        'Waqf register',
+        '/halal-finance/waqf',
+      );
+      add(
+        'waqf_assets',
+        'Waqf property and investments',
+        await this.books(tx, ['WAQF_PROPERTY', 'WAQF_INVESTMENTS']),
+        await one(`SELECT SUM(book_value_kobo) AS v FROM waqf_assets`),
+        'Waqf register',
+        '/halal-finance/waqf',
+      );
+      add(
+        'donated_goods',
+        'Donated goods not yet given out',
+        await this.books(tx, ['IN_KIND_ASSETS']),
+        await one(
+          `SELECT COALESCE((SELECT SUM(d.amount_kobo) FROM islamic_donations d JOIN islamic_funds f ON f.id = d.fund_id AND f.posting = 'dedicated' WHERE d.method = 'in_kind'), 0)
+                - COALESCE((SELECT SUM(d.amount_kobo) FROM islamic_disbursements d JOIN islamic_funds f ON f.id = d.fund_id AND f.posting = 'dedicated' WHERE d.method = 'in_kind' AND d.status = 'paid'), 0)
+                - COALESCE((SELECT SUM(value_kobo) FROM foundation_item_issues), 0) AS v`,
+        ),
+        'Donations and items given out',
+        '/halal-finance/fund-accounts',
+      );
+      add(
+        'zakah',
+        'Zakah to pay',
+        -(await this.books(tx, ['ZAKAH_PAYABLE'])),
+        await one(
+          `SELECT SUM(zakah_due_kobo - paid_kobo) AS v FROM zakah_assessments WHERE accrual_entry_id IS NOT NULL`,
+        ),
+        'Zakah assessments',
+        '/halal-finance/zakah',
+      );
+      add(
+        'purification',
+        'Income held to be purified',
+        -(await this.books(tx, ['NON_COMPLIANT_INCOME'])),
+        await one(
+          `SELECT SUM(CASE WHEN direction = 'inflow' THEN amount_kobo ELSE -amount_kobo END) AS v FROM purification_entries WHERE journal_entry_id IS NOT NULL`,
+        ),
+        'Purification entries',
+        '/halal-finance/overview',
+      );
+      add(
+        'qard_lent',
+        'Qard Hasan lent',
+        await this.books(
+          tx,
+          ['QARD_RECEIVABLE'],
+          `id FROM accounts WHERE subtype = 'qard_staff_receivable'`,
+        ),
+        await one(
+          `SELECT SUM(principal_kobo - repaid_kobo - waived_kobo) AS v FROM qard_hasan_loans WHERE entry_id IS NOT NULL`,
+        ),
+        'Qard Hasan loans',
+        '/halal-finance/qard-hasan',
+      );
+      add(
+        'qard_allowance',
+        'Qard Hasan not expected back',
+        -(await this.books(tx, ['QARD_ALLOWANCE'])),
+        await one(`SELECT SUM(allowance_kobo) AS v FROM qard_hasan_loans`),
+        'Qard Hasan loans',
+        '/halal-finance/qard-hasan',
+      );
+      add(
+        'qard_received',
+        'Qard Hasan to repay',
+        -(await this.books(tx, ['QARD_PAYABLE'])),
+        await one(`SELECT SUM(principal_kobo - repaid_kobo - waived_kobo) AS v FROM qard_received`),
+        'Qard Hasan received',
+        '/halal-finance/qard-hasan',
       );
       return { checks, differences: checks.filter((c) => !c.agrees).length };
     });
