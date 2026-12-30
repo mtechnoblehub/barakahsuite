@@ -135,7 +135,7 @@ export default function InstitutionalIslamicPage() {
               <Link className="link" href="/settings/company">
                 Change it in company settings
               </Link>
-              . The custody register below works with any framework.
+              . You can record assets held for clients with any framework.
             </Alert>
           )}
 
@@ -476,8 +476,8 @@ export default function InstitutionalIslamicPage() {
           <Card title="Assets held for clients">
             {q.data.aumHoldings.length === 0 ? (
               <p className="muted small">
-                No assets held for clients yet. Holdings here never create operator balance-sheet
-                assets; only earned management fees post to income.
+                No assets held for clients yet. They are not yours, so they stay out of your books.
+                Only the fees you earn are added to your income.
               </p>
             ) : (
               <div

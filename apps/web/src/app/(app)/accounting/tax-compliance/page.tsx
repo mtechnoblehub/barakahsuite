@@ -125,7 +125,7 @@ export default function TaxCompliancePage() {
           <div className="actions">
             {canCreate && (
               <Button variant="primary" onClick={() => setShowNewFiling(true)}>
-                New tax filing
+                New tax return
               </Button>
             )}
             {canJournalApprove && (
@@ -157,7 +157,7 @@ export default function TaxCompliancePage() {
                 <table className="table">
                   <thead>
                     <tr>
-                      <th>Filing</th>
+                      <th>Return</th>
                       <th>Type &amp; Period</th>
                       <th>Due date</th>
                       <th className="num-col">Assessed</th>
@@ -456,7 +456,7 @@ export default function TaxCompliancePage() {
       )}
 
       {showNewFiling && (
-        <Modal open title="New tax filing" onClose={() => setShowNewFiling(false)}>
+        <Modal open title="New tax return" onClose={() => setShowNewFiling(false)}>
           <form
             className="stack"
             onSubmit={(e) => {
@@ -479,7 +479,7 @@ export default function TaxCompliancePage() {
                 });
                 await qc.invalidateQueries();
                 setShowNewFiling(false);
-                toast('Tax filing saved', 'success');
+                toast('Tax return saved', 'success');
               });
             }}
           >
@@ -586,7 +586,7 @@ export default function TaxCompliancePage() {
                 Cancel
               </Button>
               <Button type="submit" variant="primary" loading={submit.pending}>
-                Save filing
+                Save return
               </Button>
             </div>
           </form>
