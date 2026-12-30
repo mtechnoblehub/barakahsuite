@@ -2,6 +2,7 @@
 import { Alert, Badge, Button, Card, EmptyState, Money, PageHead, Skeleton } from '@barakah/ui';
 import Link from 'next/link';
 import { EntriesToCheck } from '@/components/entry-review';
+import { OldGaps } from '@/components/old-gaps';
 import { apiFile, saveFile } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -133,6 +134,7 @@ export default function ReconciliationPage() {
         </Card>
       )}
       <EntriesToCheck />
+      <OldGaps />
     </>
   );
 }

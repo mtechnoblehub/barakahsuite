@@ -2,6 +2,7 @@ import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ReportsModule } from './reports/reports.module.js';
 import { AccountingModule } from './accounting/accounting.module.js';
+import { AiModule } from './ai/ai.module.js';
 import { InventoryModule } from './inventory/inventory.module.js';
 import { HrModule } from './hr/hr.module.js';
 import { JobsModule } from './jobs/jobs.module.js';
@@ -65,6 +66,7 @@ import { ProfessionalServicesModule } from './professional-services/professional
     BillingModule,
     ReportsModule,
     AccountingModule,
+    AiModule,
     InventoryModule,
     HrModule,
     JobsModule,

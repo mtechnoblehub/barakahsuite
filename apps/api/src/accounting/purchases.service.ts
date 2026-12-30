@@ -289,6 +289,11 @@ export class PurchasesService implements OnModuleInit {
         ],
       );
       await this.writeLines(tx, a.tenantId, id, lines, doc.own);
+      if (i.aiReadingId)
+        await tx.query(
+          `UPDATE ai_readings SET bill_id=$2 WHERE id=$1 AND bill_id IS NULL AND status='read' AND requested_by=$3`,
+          [i.aiReadingId, id, a.userId],
+        );
       if (!opts.skipApproval && (await this.wf.isEnabled(tx, 'bill'))) {
         const w = await this.wf.create(tx, a, {
           docType: 'bill',
@@ -599,6 +604,8 @@ export class PurchasesService implements OnModuleInit {
         [id],
       )
     ).rows;
+    const reading = (await tx.query(`SELECT file_name FROM ai_readings WHERE bill_id=$1`, [id]))
+      .rows[0];
     // The default accounts payable account the supplier's balance is kept in. Every bill posts there, against this supplier.
     const ap = (
       await tx.query(
@@ -632,6 +639,8 @@ export class PurchasesService implements OnModuleInit {
         : null,
       billDate: b.bill_d,
       dueDate: b.due_d,
+      /** the document AI filled this bill in from, before a person checked and saved it */
+      aiDocument: (reading?.file_name as string | undefined) ?? null,
       currency: b.currency,
       /** the amounts in the supplier's own currency; every other amount here is naira */
       foreign: foreignView(b, settled, b.status === 'posted'),

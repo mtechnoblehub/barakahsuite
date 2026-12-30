@@ -91,4 +91,39 @@ test('a sale recorded as capital is caught, and a bank line is put right', async
   const left = (await get(`/accounting/bank-accounts/${bank.id}/statement-lines?status=unmatched`))
     .lines;
   expect(left.map((l: any) => l.description)).toEqual(['Transfer from Kano Stores']);
+  // a new business has nothing the old faults left behind
+  await expect(page.getByRole('heading', { name: 'Older records missing' })).toHaveCount(0);
+});
+
+// Today's code cannot make such a record, so the API's answer is given here; the API tests prove the answer itself.
+test('older records missing from the books are listed, and only listed', async ({ page }) => {
+  await page.setViewportSize(DESK);
+  await signUpAndLogIn(page, { business: 'Long Memory', owner: 'Sani Older' });
+  const id = '00000000-0000-4000-8000-000000000001';
+  await page.route('**/accounting/old-gaps', (route) =>
+    route.fulfill({
+      json: {
+        total: 2,
+        gaps: [
+          {
+            kind: 'returned_goods',
+            id,
+            reference: 'CN-0007',
+            date: '2026-11-03',
+            amount: '600000',
+          },
+          { kind: 'qard_loan', id, reference: 'QH-0002', date: '2026-10-01', amount: '4000000' },
+        ],
+      },
+    }),
+  );
+  await page.goto('/accounting/reconciliation');
+  const list = page.getByRole('region', { name: 'Older records missing from the books' });
+  await expect(list.getByRole('row', { name: /CN-0007/ })).toContainText('₦6,000.00');
+  await expect(list.getByRole('link', { name: 'CN-0007' })).toHaveAttribute(
+    'href',
+    `/accounting/credit-notes/${id}`,
+  );
+  await expect(list.getByRole('button')).toHaveCount(0);
+  await fits(page, 'old-records');
 });

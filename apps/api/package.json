@@ -27,6 +27,7 @@
     "demo:provision:prod": "node dist/platform/demo/provision-demo-cli.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
     "@aws-sdk/client-sesv2": "3",
     "@barakah/contracts": "workspace:^",
     "@jridgewell/trace-mapping": "0.3.31",

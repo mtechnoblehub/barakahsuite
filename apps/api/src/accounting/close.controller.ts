@@ -26,6 +26,7 @@ import { actor } from '../org/org.guards.js';
 import { ReportOutput, ReportsService } from '../reports/reports.service.js';
 import { ControlChecksService } from './control-checks.service.js';
 import { EntryReviewService } from './entry-review.service.js';
+import { OldGapsService } from './old-gaps.service.js';
 import { JournalTemplatesService } from './journal-templates.service.js';
 import { PeriodsService } from './periods.service.js';
 import { lagosDate } from './shared.js';
@@ -48,6 +49,7 @@ export class CloseController {
     @Inject(PeriodsService) private readonly periods: PeriodsService,
     @Inject(ControlChecksService) private readonly controls: ControlChecksService,
     @Inject(EntryReviewService) private readonly reviews: EntryReviewService,
+    @Inject(OldGapsService) private readonly oldGaps: OldGapsService,
     @Inject(JournalTemplatesService) private readonly templates: JournalTemplatesService,
     @Inject(ReportsService) private readonly reports: ReportsService,
     @Inject(ReportOutput) private readonly out: ReportOutput,
@@ -134,6 +136,12 @@ export class CloseController {
   @RequirePermission('accounting:journal:read')
   toReview() {
     return this.reviews.waiting(actor().tenantId);
+  }
+  /** old records the books missed: listed, never changed */
+  @Get('old-gaps')
+  @RequirePermission('accounting:journal:read')
+  gaps() {
+    return this.oldGaps.list(actor().tenantId);
   }
   @Post('entry-reviews/:entryId')
   @HttpCode(200)

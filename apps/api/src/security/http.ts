@@ -114,7 +114,9 @@ export function configureApp(app: INestApplication, env: Env): void {
     req.method === 'POST' && req.path.startsWith('/iclock/')
       ? deviceText(req, res, next)
       : req.method === 'POST' &&
-          (req.path.startsWith('/attachments/') || req.path.startsWith('/amanah/kyc/'))
+          (req.path.startsWith('/attachments/') ||
+            req.path.startsWith('/amanah/kyc/') ||
+            req.path === '/accounting/ai/bill')
         ? large(req, res, next)
         : req.method === 'POST' &&
             /^\/public\/careers\/[^/]+\/applications\/[^/]+\/files$/.test(req.path)

@@ -1,4 +1,5 @@
 'use client';
+import type { AiBillDraft } from '@barakah/contracts';
 import {
   Alert,
   Button,
@@ -25,8 +26,10 @@ import { messageFor } from '@/lib/messages';
 import { VatToggle } from '@/components/vat-toggle';
 import { ComboInput } from '@/components/combo-input';
 import { useApi } from '@/lib/queries';
-import { convertMinorToNgnKobo, formatForeignMinor } from '@/lib/currency';
+import { convertMinorToNgnKobo, formatForeignMinor, useWebCurrency } from '@/lib/currency';
 import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
+import { toBase64 } from '@/components/attachments';
+import { BillReader } from '@/components/bill-reader';
 import { DepartmentSelect } from '@/components/department-select';
 import { useSession } from '@/lib/session';
 import type { Account, Bill, Contact, Item } from '@/lib/types';
@@ -46,6 +49,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
   const qc = useQueryClient();
   const { state, can, hasModule } = useSession();
   const cur = useMoneyCurrency(bill?.foreign);
+  const web = useWebCurrency();
   const showProjects = hasModule('projects') && can('projects:project:read');
   const prjQ = useApi<{
     projects: Array<{ id: string; code: string; name: string; status: string }>;
@@ -126,6 +130,8 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
   }, [catalogue.data?.items]);
   const [tried, setTried] = useState(false);
   const save = useSubmit();
+  // the document AI filled the form in from: attached to the bill once it is saved
+  const [reading, setReading] = useState<{ id: string; file: File } | null>(null);
   const definitions = useApi<{ workflows: Array<{ docType: string; enabled: boolean }> }>(
     '/workflow/definitions',
   );
@@ -143,10 +149,42 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
   const apiError = save.error instanceof ApiError ? save.error : null;
   const noAccountAccess = !can('accounting:account:read');
 
+  const fillIn = (d: AiBillDraft, file: File): string[] => {
+    const known =
+      d.currency === 'NGN' || (cur.enabled && web.supported.some((c) => c.code === d.currency));
+    cur.choose(known ? d.currency : 'NGN');
+    setReading({ id: d.readingId, file });
+    setContactId(d.supplier.contactId ?? '');
+    setSupplierRef(d.supplierRef);
+    setBillDate(d.billDate ?? '');
+    setDueDate(d.dueDate ?? '');
+    setLines(
+      d.lines.map((l) => ({
+        ...blank(),
+        accountId: l.accountId ?? '',
+        description: l.description,
+        quantity: l.quantity,
+        // an amount in a currency that cannot be chosen here must never be taken for naira
+        unitPrice: known ? formatNaira(l.unitPrice, { symbol: false }) : '',
+        vatPercent: bpToPercent(l.taxRateBp),
+      })),
+    );
+    return known
+      ? []
+      : [`Your business is not set up for ${d.currency}, so enter the prices in naira yourself.`];
+  };
+
   const submit = (post: boolean) => (e?: FormEvent) => {
     e?.preventDefault();
     setTried(true);
-    if (!contactId || lines.some((l) => !l.accountId) || !allValid || dueBeforeBill || cur.invalid)
+    if (
+      !contactId ||
+      !billDate ||
+      lines.some((l) => !l.accountId) ||
+      !allValid ||
+      dueBeforeBill ||
+      cur.invalid
+    )
       return;
     void save.run(async () => {
       const body = {
@@ -158,6 +196,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
         ...(departmentId || bill?.department ? { departmentId: departmentId || null } : {}),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
         ...cur.body,
+        ...(reading && !bill ? { aiReadingId: reading.id } : {}),
         lines: checks.map((c, i) => {
           // goods you count in stock are recorded against the item, so the quantity bought is added to stock when the bill is posted
           const item = itemsByName.get(lines[i]!.description.trim().toLowerCase());
@@ -171,12 +210,26 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
       const saved = bill
         ? await api<Bill>(`/accounting/bills/${bill.id}`, { method: 'PATCH', body })
         : await api<Bill>('/accounting/bills', { method: 'POST', body });
+      if (reading && !bill && can('accounting:bill:edit'))
+        try {
+          await api(`/attachments/bill/${saved.id}`, {
+            method: 'POST',
+            body: { name: reading.file.name, dataBase64: await toBase64(reading.file) },
+          });
+        } catch (err) {
+          toast(
+            `The bill is saved, but its document was not attached: ${messageFor(err)}`,
+            'danger',
+          );
+        }
       await qc.invalidateQueries();
       if (!post || saved.workflowId) {
         // With approval on, the supplier's invoice is attached on the bill's page, and the bill is submitted from there.
         toast(
           saved.workflowId
-            ? "Draft saved. Attach the supplier's invoice, then submit it for approval"
+            ? reading
+              ? 'Draft saved. Check it, then submit it for approval'
+              : "Draft saved. Attach the supplier's invoice, then submit it for approval"
             : 'Draft saved',
         );
         return router.push(`/accounting/bills/${saved.id}`);
@@ -202,6 +255,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
           You cannot see the list of accounts, so a cost account cannot be chosen. Ask the owner.
         </Alert>
       )}
+      {!bill && <BillReader onRead={fillIn} />}
       <div className="card">
         <h2 className="step-title">
           <span className="step-num" aria-hidden="true">
@@ -248,6 +302,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
             value={billDate}
             onChange={(e) => setBillDate(e.target.value)}
             required
+            error={tried && !billDate ? 'Enter the date on the bill.' : undefined}
           />
           <TextField
             label="Due date"

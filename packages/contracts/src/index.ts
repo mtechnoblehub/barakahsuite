@@ -36,4 +36,5 @@ export * from './adjustments.js';
 export * from './selling.js';
 export * from './cooperative.js';
 export * from './groups.js';
+export * from './ai.js';
 export * from './currency.js';

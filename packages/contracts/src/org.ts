@@ -111,6 +111,7 @@ export const companySettingsSchema = z
     costingMethod: z.enum(['weighted_average', 'fifo', 'lifo', 'fefo']).optional(),
     /** a manual journal needs a document attached before it is posted */
     journalEvidenceRequired: z.boolean().optional(),
+    aiDraftsEnabled: z.boolean().optional(),
     requireTwoFactor: z.boolean().optional(),
     // FEAT-08: null clears a limit
     sessionIdleMinutes: z.number().int().min(5).max(1440).nullable().optional(),

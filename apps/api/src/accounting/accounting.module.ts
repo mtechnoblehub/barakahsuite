@@ -37,6 +37,7 @@ import { ControlChecksService } from './control-checks.service.js';
 import { JournalTemplateJobs } from './journal-templates.jobs.js';
 import { JournalTemplatesService } from './journal-templates.service.js';
 import { EntryReviewService } from './entry-review.service.js';
+import { OldGapsService } from './old-gaps.service.js';
 import { PeriodsService } from './periods.service.js';
 import { JournalsService } from './journals.service.js';
 import { SalesService } from './sales.service.js';
@@ -117,6 +118,7 @@ import { RevaluationService } from './revaluation.service.js';
     MarketplacesService,
     ControlChecksService,
     EntryReviewService,
+    OldGapsService,
     PeriodsService,
     JournalTemplatesService,
     JournalTemplateJobs,

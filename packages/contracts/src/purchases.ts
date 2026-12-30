@@ -19,6 +19,8 @@ export const billSchema = z
     projectId: z.string().uuid().nullable().optional(),
     departmentId: z.string().uuid().nullable().optional(),
     notes: text(1000).optional(),
+    /** the AI reading this bill was filled in from */
+    aiReadingId: z.string().uuid().optional(),
     ...inCurrency,
     lines: z.array(billLineSchema).min(1).max(200),
   })

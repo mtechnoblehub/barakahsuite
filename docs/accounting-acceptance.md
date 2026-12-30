@@ -1,12 +1,12 @@
 # Accounting acceptance results
 
-Results for the 40 acceptance tests in section 18 of the *Barakah Suite Accounting Module* specification (v1.0), checked on 29 December 2026.
+Results for the 40 acceptance tests in section 18 of the *Barakah Suite Accounting Module* specification (v1.0), checked on 30 December 2026.
 
-**39 pass, and 1 does not apply.** Every result rests on an automated test that anyone can run again. Passing means the software behaves as specified. It does not replace the approvals listed at the end.
+**All 40 pass.** Every result rests on an automated test that anyone can run again. Passing means the software behaves as specified. It does not replace the approvals listed at the end.
 
 ## Results
 
-Evidence names a test file in `apps/api/test`. "P1" to "P13" stand for `accounting-framework-phase1.test.ts` to `accounting-framework-phase13.test.ts`.
+Evidence names a test file in `apps/api/test`. "P1" to "P14" stand for `accounting-framework-phase1.test.ts` to `accounting-framework-phase14.test.ts`.
 
 | ID | Area | Result | What was shown | Evidence |
 |---|---|---|---|---|
@@ -34,7 +34,7 @@ Evidence names a test file in `apps/api/test`. "P1" to "P13" stand for `accounti
 | AT22 | Audit history | Pass | Every entry records its source, who posted it and when. Entries cannot be edited or deleted | P7 "deliberate failures"; `audit`; `ledger.db` |
 | AT23 | Recovery | Pass | A posting cut off halfway leaves nothing, and trying again records it once | P7 "deliberate failures"; `ledger.engine` |
 | AT24 | Tenant isolation | Pass | One business cannot see or use another's books | P7 "two businesses with the same references"; `rls` |
-| AT25 | AI accounting | **Not applicable** | The app has no AI accounting. Entries sent by outside software arrive as drafts and pass the same checks, so the route exists if AI is added | P7 "entries from outside" |
+| AT25 | AI accounting | Pass | AI can only fill in the form for a supplier’s bill. A person saves it, and it then needs the same checks and approval as any other bill. Tested with a stand-in for the AI service, not with real bills | P14 "bills filled in by AI"; P7 "entries from outside" |
 | AT26 | Owner's personal spending | Pass | Recorded as drawings, it does not reduce profit. The app cannot tell by itself that a purchase was personal | P7 "what is not a sale" |
 | AT27 | Sale paid in a later period | Pass | Revenue when sold, cash when paid | P7 "a sale paid for in a later period" |
 | AT28 | Payment retries | Pass | Repeated notices from the payment provider make one receipt | `invoice-payments`; `virtual-accounts` |
@@ -100,10 +100,12 @@ The 40 tests do not cover every field and feature the specification asks for. A 
 | Foreign currency | Invoices, bills, payments and bank accounts in other currencies, with exchange gains and losses and their line in the cash flow. The books stay in naira | P11 "money in other currencies" |
 | Cooperative | Members, shares, savings, contributions, welfare, Ajo, sharing of surplus and group buying | P12 "cooperative members" |
 | Group of companies | One profit and loss and one balance sheet for a company and those it owns more than half of, without what they sold and owe each other | P13 "a group of companies" |
+| Bills filled in by AI | A photo or PDF of a supplier's bill fills in the bill form for a person to check. Off until the installation has an Anthropic key and the company turns it on | P14 "bills filled in by AI" |
+| Older records missing from the books | A list, on the Reconciliation page, of returned goods and Islamic finance records saved before 29 December 2026 without a full entry. It changes nothing | `old-gaps` |
 
 ## Not built
 
-- AI accounting
+- AI for anything other than supplier bills
 - Books kept in a currency other than naira
 - Importing marketplace orders from a file. They are entered one at a time, and a return covers the whole order
 - Credit notes in a foreign currency. They are entered in naira
@@ -130,6 +132,8 @@ The specification asks each of these to approve its own controls before release.
 | Shariah | Non-halal income is held as money to give away, not as income |
 | Shariah | The accounting for Kafala, Rahn and Hawala, which are records only until approved |
 | Compliance | Who may record goods received, and whether staff limited to one branch may see whole-company reports |
+| Compliance | Sending supplier bills to Anthropic to be read, what the Privacy Policy says about it, and the cost |
+| Finance | What to do about each record on the list of older records missing from the books |
 | Product | The items under "Not built" |
 | Engineering | These results, and a restore drill on the live server |
 

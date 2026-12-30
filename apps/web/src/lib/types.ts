@@ -446,6 +446,8 @@ export interface BillLine {
 }
 export interface Bill {
   id: string;
+  /** the document AI filled this bill in from */
+  aiDocument?: string | null;
   foreign?: ForeignDocument | null;
 
   payableAccount?: { code: string; name: string } | null;

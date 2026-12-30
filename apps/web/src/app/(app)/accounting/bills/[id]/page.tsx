@@ -217,6 +217,12 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
               <dt>Due date</dt>
               <dd>{showDate(b.dueDate)}</dd>
             </>
+            {b.aiDocument && (
+              <>
+                <dt>Filled in by AI</dt>
+                <dd>From {b.aiDocument}, then checked and saved by a person</dd>
+              </>
+            )}
             {b.department && (
               <>
                 <dt>Department</dt>

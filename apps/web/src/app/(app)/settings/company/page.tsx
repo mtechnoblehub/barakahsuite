@@ -9,6 +9,7 @@ import { OfflineModeCard } from '@/components/offline-mode-card';
 import { SessionRulesCard } from '@/components/session-rules-card';
 import { TwoFactorPolicyCard } from '@/components/two-factor-policy-card';
 import { BusinessExportCard } from '@/components/business-export-card';
+import { AiBillsCard } from '@/components/ai-bills-card';
 import { JournalEvidenceCard } from '@/components/journal-evidence-card';
 import { ApprovalSwitchCard } from '@/components/approval-switch-card';
 import { LogoCard } from '@/components/logo-card';
@@ -186,6 +187,7 @@ export default function CompanyPage() {
             <AccountingMethodCard canEdit={edit} />
             <CostingMethodCard canEdit={edit} />
             <JournalEvidenceCard canEdit={edit} />
+            <AiBillsCard canEdit={edit} />
             <TwoFactorPolicyCard canEdit={edit} />
             <SessionRulesCard canEdit={edit} />
             <OfflineModeCard />

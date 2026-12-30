@@ -80,6 +80,11 @@ const base = z.object({
   MTECH_BANK_KEYS: z.string().max(4000).optional(),
   // The signing secret(s) of the webhook endpoint registered in the Mtech dashboard, comma separated.
   MTECH_WEBHOOK_SECRETS: z.string().max(4000).optional(),
+  // Bills filled in by AI. 'fake' is for development only (production treats it as 'off'). Each company also has to turn it on.
+  AI_PROVIDER: z.enum(['claude', 'fake', 'off']).default('off'),
+  ANTHROPIC_API_KEY: z.string().min(8).optional(),
+  // How many documents each company can have read in a month.
+  AI_MONTHLY_READINGS: z.coerce.number().int().min(0).max(100_000).default(100),
   DEFAULT_TRIAL_PLAN: z.string().default('growth-standard'),
   TRIAL_DAYS: z.coerce.number().int().min(0).max(90).default(14),
   DEFAULT_GRACE_DAYS: z.coerce.number().int().min(0).max(60).default(7),
@@ -254,6 +259,12 @@ const schema = base.superRefine((v, ctx) => {
       path: ['PAYSTACK_SECRET_KEY'],
       message: 'required when PAYMENT_PROVIDER=paystack',
     });
+  if (v.AI_PROVIDER === 'claude' && !v.ANTHROPIC_API_KEY)
+    ctx.addIssue({
+      code: 'custom',
+      path: ['ANTHROPIC_API_KEY'],
+      message: 'required when AI_PROVIDER=claude',
+    });
   if (v.ATTACHMENT_STORAGE === 's3') {
     for (const key of ['S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const) {
       if (!v[key])
@@ -281,6 +292,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
     'S3_ACCESS_KEY_ID',
     'S3_SECRET_ACCESS_KEY',
     'S3_REGION',
+    'ANTHROPIC_API_KEY',
   ])
     if (env[k] === '') delete env[k];
   const parsed = schema.safeParse(env);

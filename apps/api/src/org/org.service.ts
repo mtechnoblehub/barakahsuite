@@ -1198,7 +1198,7 @@ export class OrgService {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const s = (
         await tx.query(
-          `SELECT negative_stock_policy, accounting_method, costing_method, require_two_factor, journal_evidence_required,
+          `SELECT negative_stock_policy, accounting_method, costing_method, require_two_factor, journal_evidence_required, ai_drafts_enabled,
                   session_idle_minutes, session_max_hours, allowed_sign_in FROM tenant_settings`,
         )
       ).rows[0];
@@ -1207,6 +1207,10 @@ export class OrgService {
         accountingMethod: s.accounting_method,
         costingMethod: s.costing_method as 'weighted_average' | 'fifo' | 'lifo' | 'fefo',
         journalEvidenceRequired: s.journal_evidence_required === true,
+        aiDraftsEnabled: s.ai_drafts_enabled === true,
+        aiDraftsAvailable:
+          this.env.AI_PROVIDER === 'claude' ||
+          (this.env.AI_PROVIDER === 'fake' && this.env.NODE_ENV !== 'production'),
         requireTwoFactor: s.require_two_factor === true,
         sessionIdleMinutes: (s.session_idle_minutes as number | null) ?? null,
         sessionMaxHours: (s.session_max_hours as number | null) ?? null,
@@ -1280,6 +1284,7 @@ export class OrgService {
     accountingMethod?: 'accrual' | 'cash';
     costingMethod?: 'weighted_average' | 'fifo' | 'lifo' | 'fefo';
     journalEvidenceRequired?: boolean;
+    aiDraftsEnabled?: boolean;
     requireTwoFactor?: boolean;
     sessionIdleMinutes?: number | null;
     sessionMaxHours?: number | null;
@@ -1354,6 +1359,23 @@ export class OrgService {
                 from: !input.journalEvidenceRequired,
                 to: input.journalEvidenceRequired,
               },
+            },
+          });
+      }
+      if (input.aiDraftsEnabled !== undefined) {
+        const changed = await tx.query(
+          `UPDATE tenant_settings SET ai_drafts_enabled=$1, updated_at=now() WHERE ai_drafts_enabled <> $1`,
+          [input.aiDraftsEnabled],
+        );
+        if (changed.rowCount)
+          await this.audit.record(tx, {
+            module: 'org',
+            action: 'setting_changed',
+            category: 'financial',
+            entityType: 'tenant_settings',
+            summary: `Reading bills with AI turned ${input.aiDraftsEnabled ? 'on' : 'off'}`,
+            changes: {
+              aiDraftsEnabled: { from: !input.aiDraftsEnabled, to: input.aiDraftsEnabled },
             },
           });
       }
