@@ -223,6 +223,12 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
                 <dd>From {b.aiDocument}, then checked and saved by a person</dd>
               </>
             )}
+            {b.warehouse && (
+              <>
+                <dt>Warehouse</dt>
+                <dd>{b.warehouse.name}</dd>
+              </>
+            )}
             {b.department && (
               <>
                 <dt>Department</dt>

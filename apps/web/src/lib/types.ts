@@ -61,6 +61,8 @@ export interface Invoice {
   contact: { id: string; name: string; phone?: string | null; email?: string | null };
   branchId?: string | null;
   branch?: { id: string; code: string; name: string } | null;
+  /** where its goods left from, or will */
+  warehouse?: { id: string; name: string } | null;
   salesPerson?: { id: string; name: string } | null;
   location?: {
     id: string;
@@ -459,6 +461,8 @@ export interface Bill {
   contact: { id: string; name: string };
   department?: { id: string; name: string } | null;
   branchId?: string | null;
+  /** where its goods went, or will */
+  warehouse?: { id: string; name: string } | null;
   projectId?: string | null;
   billDate: string;
   dueDate: string;

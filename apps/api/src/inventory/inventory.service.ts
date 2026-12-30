@@ -18,7 +18,7 @@ import {
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
-import { DbService, type Tx } from '../db/db.service.js';
+import { acrossBranches, DbService, type Tx } from '../db/db.service.js';
 import { fail, lagosDate, likePattern, nextNumber } from '../accounting/shared.js';
 import { fmt } from '../accounting/stock.service.js';
 import { syncInventoryItemToVendor } from '../vendor/vendor-inventory-sync.js';
@@ -65,21 +65,25 @@ export class InventoryService {
 
   // ---------------------------------------------------------------- warehouses
 
+  /** The company's default warehouse. For someone limited to some branches, the one their branch uses. */
   async ensureDefaultWarehouse(tx: Tx, tenantId: string): Promise<string> {
-    const existing = await tx.query(
-      `SELECT id FROM warehouses WHERE is_default AND is_active ORDER BY created_at LIMIT 1`,
+    const seen = await tx.query(
+      `SELECT id, is_default, (active_branch_ids())[1] AS branch FROM warehouses WHERE is_active ORDER BY is_default DESC, created_at LIMIT 1`,
     );
-    if (existing.rows[0]) return existing.rows[0].id as string;
-
-    const anyActive = await tx.query(
-      `SELECT id FROM warehouses WHERE is_active ORDER BY created_at LIMIT 1`,
-    );
-    if (anyActive.rows[0]) {
-      await tx.query(`UPDATE warehouses SET is_default = true WHERE id = $1`, [
-        anyActive.rows[0].id,
-      ]);
-      return anyActive.rows[0].id as string;
+    const w = seen.rows[0];
+    if (w) {
+      // the default may sit in a branch this person cannot see, so only someone who sees them all sets it
+      if (!w.is_default && !w.branch)
+        await tx.query(`UPDATE warehouses SET is_default = true WHERE id = $1`, [w.id]);
+      return w.id as string;
     }
+
+    const own = (
+      await tx.query(
+        `SELECT id, code, name FROM branches WHERE id = (active_branch_ids())[1] AND NOT is_default`,
+      )
+    ).rows[0];
+    if (own) return this.addBranchWarehouse(tx, tenantId, own);
 
     const branch = await tx.query(
       `SELECT id FROM branches WHERE is_default ORDER BY created_at LIMIT 1`,
@@ -87,14 +91,91 @@ export class InventoryService {
     const id = randomUUID();
     await tx.query(
       `INSERT INTO warehouses (id, tenant_id, branch_id, code, name, is_default, is_active)
-       VALUES ($1,$2,$3,'MAIN','Main warehouse',true,true)
+       VALUES ($1,$2,$3,'MAIN','Main warehouse',NOT $4::boolean,true)
        ON CONFLICT DO NOTHING`,
-      [id, tenantId, (branch.rows[0]?.id as string | undefined) ?? null],
+      [id, tenantId, (branch.rows[0]?.id as string | undefined) ?? null, await this.hasDefault(tx)],
     );
     const again = await tx.query(
-      `SELECT id FROM warehouses WHERE is_default AND is_active ORDER BY created_at LIMIT 1`,
+      `SELECT id FROM warehouses WHERE is_active ORDER BY is_default DESC, created_at LIMIT 1`,
     );
-    return (again.rows[0]?.id as string) ?? id;
+    if (!again.rows[0])
+      throw fail('WAREHOUSE_NEEDED', 409, 'Add a warehouse for this branch first, under Inventory');
+    return again.rows[0].id as string;
+  }
+
+  private async hasDefault(tx: Tx): Promise<boolean> {
+    return acrossBranches(tx, async () =>
+      Boolean(
+        (await tx.query(`SELECT 1 FROM warehouses WHERE is_default AND is_active LIMIT 1`))
+          .rowCount,
+      ),
+    );
+  }
+
+  /** A branch keeps its own stock, so its first goods need somewhere to be. */
+  private async addBranchWarehouse(
+    tx: Tx,
+    tenantId: string,
+    b: { id: string; code: string; name: string },
+  ): Promise<string> {
+    const id = randomUUID();
+    // another branch's warehouse may already use the plain code or name
+    for (const more of ['', ` ${id.slice(0, 4).toUpperCase()}`]) {
+      const made = await tx.query(
+        `INSERT INTO warehouses (id, tenant_id, branch_id, code, name, is_default, is_active)
+         VALUES ($1,$2,$3,$4,$5,false,true) ON CONFLICT DO NOTHING`,
+        [
+          id,
+          tenantId,
+          b.id,
+          `${b.code.slice(0, 24)}${more.replace(' ', '-')}`,
+          `${b.name.slice(0, 80)} warehouse${more}`,
+        ],
+      );
+      if (made.rowCount) return id;
+    }
+    throw fail('WAREHOUSE_NEEDED', 409, 'Add a warehouse for this branch first, under Inventory');
+  }
+
+  /** The branch a warehouse belongs to. One without a branch is the head office's. */
+  async warehouseBranch(tx: Tx, warehouseId: string): Promise<string | null> {
+    const r = await tx.query(
+      `SELECT COALESCE(w.branch_id, (SELECT id FROM branches WHERE is_default LIMIT 1)) AS b FROM warehouses w WHERE w.id=$1`,
+      [warehouseId],
+    );
+    if (!r.rows[0]) throw fail('WAREHOUSE_NOT_FOUND', 404, 'Warehouse not found');
+    return (r.rows[0].b as string | null) ?? null;
+  }
+
+  /**
+   * Where a branch's goods leave from or arrive: the warehouse chosen, else the branch's own, else the company default.
+   * A branch that has a warehouse cannot use another branch's, or its books and its stock would disagree.
+   */
+  async warehouseFor(
+    tx: Tx,
+    tenantId: string,
+    branchId: string | null,
+    warehouseId?: string | null,
+  ): Promise<string> {
+    const own = branchId
+      ? (
+          await tx.query(
+            `SELECT id FROM warehouses
+              WHERE is_active AND COALESCE(branch_id, (SELECT id FROM branches WHERE is_default LIMIT 1)) = $1
+              ORDER BY is_default DESC, created_at LIMIT 1`,
+            [branchId],
+          )
+        ).rows[0]
+      : undefined;
+    if (!warehouseId) return (own?.id as string) ?? this.ensureDefaultWarehouse(tx, tenantId);
+    const id = await this.resolveWarehouse(tx, tenantId, warehouseId);
+    if (own && (await this.warehouseBranch(tx, id)) !== branchId)
+      throw fail(
+        'WAREHOUSE_OTHER_BRANCH',
+        422,
+        'That warehouse belongs to another branch. Choose one of this branch, or change the branch',
+      );
+    return id;
   }
 
   async resolveWarehouse(tx: Tx, tenantId: string, warehouseId?: string): Promise<string> {
@@ -108,7 +189,9 @@ export class InventoryService {
   async listWarehouses(tenantId: string, activeOnly = true, branchScope: 'all' | string[] = 'all') {
     const branchFilter = branchScope === 'all' ? null : branchScope;
     return this.db.forTenant(tenantId, async (tx) => {
-      await this.ensureDefaultWarehouse(tx, tenantId);
+      // looking must not add one for a branch that has none yet
+      if (!(await tx.query(`SELECT active_branch_ids() AS b`)).rows[0].b)
+        await this.ensureDefaultWarehouse(tx, tenantId);
       const r = await tx.query(
         `SELECT w.id, w.code, w.name, w.address, w.branch_id, b.name AS branch_name,
                 w.is_default, w.is_active,
@@ -226,7 +309,9 @@ export class InventoryService {
           if (!b.rowCount) throw fail('BRANCH_NOT_FOUND', 404, 'Branch not found');
         }
         if (i.isDefault) {
-          await tx.query(`UPDATE warehouses SET is_default = false WHERE is_default`);
+          await acrossBranches(tx, () =>
+            tx.query(`UPDATE warehouses SET is_default = false WHERE is_default`),
+          );
         }
         const id = randomUUID();
         const r = await tx.query(
@@ -297,9 +382,11 @@ export class InventoryService {
           }
         }
         if (i.isDefault) {
-          await tx.query(`UPDATE warehouses SET is_default = false WHERE is_default AND id <> $1`, [
-            id,
-          ]);
+          await acrossBranches(tx, () =>
+            tx.query(`UPDATE warehouses SET is_default = false WHERE is_default AND id <> $1`, [
+              id,
+            ]),
+          );
         }
         const r = await tx.query(
           `UPDATE warehouses
@@ -1114,9 +1201,11 @@ export class InventoryService {
       // Capture pre-entry total on-hand per item for low-stock transition detection.
       const uniqueItemIds = [...new Set(resolvedLines.map((l) => l.itemId))];
       const prevTotals = new Map<string, bigint>();
-      const totRows = await tx.query(
-        `SELECT item_id, COALESCE(SUM(quantity_milli), 0) AS q FROM stock_balances WHERE item_id = ANY($1::uuid[]) GROUP BY item_id`,
-        [uniqueItemIds],
+      const totRows = await acrossBranches(tx, () =>
+        tx.query(
+          `SELECT item_id, COALESCE(SUM(quantity_milli), 0) AS q FROM stock_balances WHERE item_id = ANY($1::uuid[]) GROUP BY item_id`,
+          [uniqueItemIds],
+        ),
       );
       for (const r of totRows.rows) prevTotals.set(r.item_id as string, BigInt(r.q));
 
@@ -1343,8 +1432,28 @@ export class InventoryService {
         }
       }
 
+      const branchId = await this.warehouseBranch(tx, warehouseId);
+      const toBranchId = toWarehouseId ? await this.warehouseBranch(tx, toWarehouseId) : null;
       // Post to ledger if total inventory value changed (transfers have delta = 0).
       let journalEntryId: string | null = null;
+      const sent = lineRecords.reduce((t, l) => t + (l.value < 0n ? -l.value : l.value), 0n);
+      if (i.kind === 'transfer' && branchId !== toBranchId && sent > 0n) {
+        // the company holds the same stock, but one branch now holds less of it and the other more
+        const moved = await this.posting.post(tx, a.tenantId, {
+          entryDate: i.entryDate,
+          sourceType: 'stock_entry',
+          sourceId: entryId,
+          branchId: branchId ?? undefined,
+          currency: 'NGN',
+          memo: `Stock sent to another branch ${number}${i.note ? `: ${i.note}` : ''}`,
+          postedBy: a.userId,
+          lines: [
+            { accountKey: 'INVENTORY', debit: sent, branchId: toBranchId ?? undefined },
+            { accountKey: 'INVENTORY', credit: sent, branchId: branchId ?? undefined },
+          ],
+        });
+        journalEntryId = moved.id;
+      }
       if (totalInventoryDelta !== 0n) {
         if (!i.contraAccountId) {
           throw fail(
@@ -1366,6 +1475,7 @@ export class InventoryService {
           entryDate: i.entryDate,
           sourceType: 'stock_entry',
           sourceId: entryId,
+          branchId: branchId ?? undefined,
           currency: 'NGN',
           memo: `Stock ${i.kind} ${number}${i.note ? `: ${i.note}` : ''}`,
           postedBy: a.userId,
@@ -1386,8 +1496,8 @@ export class InventoryService {
       // Persist stock entry, lines, updated balances, and movements.
       await tx.query(
         `INSERT INTO stock_entries
-           (id, tenant_id, number, kind, entry_date, warehouse_id, to_warehouse_id, contra_account_id, journal_entry_id, reference, idempotency_key, note, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+           (id, tenant_id, number, kind, entry_date, warehouse_id, to_warehouse_id, contra_account_id, journal_entry_id, reference, idempotency_key, note, created_by, branch_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
         [
           entryId,
           a.tenantId,
@@ -1402,6 +1512,7 @@ export class InventoryService {
           idempotencyKey ?? null,
           i.note ?? null,
           a.userId,
+          branchId,
         ],
       );
 
@@ -1460,9 +1571,11 @@ export class InventoryService {
       }
 
       // Check low-stock alerts for any item whose total decreased.
-      const nextTotRows = await tx.query(
-        `SELECT item_id, COALESCE(SUM(quantity_milli), 0) AS q FROM stock_balances WHERE item_id = ANY($1::uuid[]) GROUP BY item_id`,
-        [uniqueItemIds],
+      const nextTotRows = await acrossBranches(tx, () =>
+        tx.query(
+          `SELECT item_id, COALESCE(SUM(quantity_milli), 0) AS q FROM stock_balances WHERE item_id = ANY($1::uuid[]) GROUP BY item_id`,
+          [uniqueItemIds],
+        ),
       );
       for (const r of nextTotRows.rows) {
         const itemId = r.item_id as string;
@@ -1809,6 +1922,7 @@ export class InventoryService {
               entryDate,
               sourceType: 'stock_entry',
               sourceId: entryId,
+              branchId: (await this.warehouseBranch(tx, warehouseId)) ?? undefined,
               currency: 'NGN',
               journalType: 'J02',
               memo: `Opening stock import ${openingEntryNumber}`,
@@ -1823,8 +1937,8 @@ export class InventoryService {
         }
         await tx.query(
           `INSERT INTO stock_entries
-             (id, tenant_id, number, kind, entry_date, warehouse_id, contra_account_id, journal_entry_id, note, created_by)
-           VALUES ($1,$2,$3,'opening',$4,$5,$6,$7,'CSV opening stock import',$8)`,
+             (id, tenant_id, number, kind, entry_date, warehouse_id, contra_account_id, journal_entry_id, note, created_by, branch_id)
+           VALUES ($1,$2,$3,'opening',$4,$5,$6,$7,'CSV opening stock import',$8,$9)`,
           [
             entryId,
             a.tenantId,
@@ -1834,6 +1948,7 @@ export class InventoryService {
             contraAccountId ?? null,
             journalEntryId,
             a.userId,
+            await this.warehouseBranch(tx, warehouseId),
           ],
         );
         for (const lv of lineVals) {

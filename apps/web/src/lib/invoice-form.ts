@@ -112,7 +112,7 @@ export function addDays(iso: string, days: number): string {
 
 export function addScanned(
   lines: FormLine[],
-  item: { name: string; unitPrice: string; taxRateBp: number },
+  item: { id?: string; name: string; unitPrice: string; taxRateBp: number },
   blank: () => FormLine = blankLine,
 ): FormLine[] {
   const name = item.name.trim().toLowerCase();
@@ -124,6 +124,8 @@ export function addScanned(
   }
   const filled = {
     description: item.name,
+    // without this the sale would not take the goods out of stock
+    ...(item.id ? { itemId: item.id } : {}),
     quantity: '1',
     unitPrice: formatNaira(item.unitPrice, { symbol: false }),
     vatPercent: bpToPercent(item.taxRateBp),
@@ -132,3 +134,11 @@ export function addScanned(
   if (empty) return lines.map((l) => (l.key === empty.key ? { ...l, ...filled } : l));
   return [...lines, { ...blank(), ...filled }];
 }
+
+/** Thousandths as people write them: 2500 is 2.5. */
+export const milliToText = (m: string) => {
+  const v = BigInt(m);
+  const a = v < 0n ? -v : v;
+  const f = (a % 1000n).toString().padStart(3, '0').replace(/0+$/, '');
+  return `${v < 0n ? '-' : ''}${a / 1000n}${f ? `.${f}` : ''}`;
+};

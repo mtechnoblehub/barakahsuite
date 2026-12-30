@@ -87,6 +87,8 @@ const itemQuery = z
   .object({
     search: z.string().trim().max(100).optional(),
     active: z.enum(['true', 'false']).optional(),
+    /** count only what this warehouse holds */
+    warehouseId: z.string().uuid().optional(),
     ...page,
   })
   .strict();

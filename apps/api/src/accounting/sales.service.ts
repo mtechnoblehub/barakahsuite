@@ -254,6 +254,17 @@ export class SalesService implements OnModuleInit {
     return id;
   }
 
+  /** The branch asked for; with only a warehouse chosen, the branch that keeps it. */
+  private async saleBranch(
+    tx: Tx,
+    i: { branchId?: string; warehouseId?: string | null },
+    before?: string | null,
+  ): Promise<string | null> {
+    const kept =
+      !i.branchId && i.warehouseId ? await this.stock.warehouseBranch(tx, i.warehouseId) : null;
+    return this.branch(tx, i.branchId ?? kept ?? before ?? undefined);
+  }
+
   private async checkSaleDetails(
     tx: Tx,
     contactId: string,
@@ -374,12 +385,15 @@ export class SalesService implements OnModuleInit {
     const finalTotal = t.total - vatWithheldTotal;
     if (finalTotal <= 0n) throw fail('ZERO_INVOICE', 422, 'An invoice must be for more than zero');
     const due = await this.dueDate(c, i.issueDate, i.dueDate);
-    const branchId = await this.branch(tx, i.branchId);
+    const branchId = await this.saleBranch(tx, i);
+    const warehouseId = i.warehouseId
+      ? await this.stock.warehouseFor(tx, a.tenantId, branchId, i.warehouseId)
+      : null;
     await this.checkSaleDetails(tx, i.contactId, i);
     const id = randomUUID();
     await tx.query(
-      `INSERT INTO sales_invoices (id, tenant_id, contact_id, branch_id, project_id, issue_date, due_date, gross_total, discount_total, net_total, vat_total, wht_total, vat_withheld, vat_withheld_total, total, notes, created_by, sales_person_id, location_id, currency, exchange_rate, foreign_total)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
+      `INSERT INTO sales_invoices (id, tenant_id, contact_id, branch_id, project_id, issue_date, due_date, gross_total, discount_total, net_total, vat_total, wht_total, vat_withheld, vat_withheld_total, total, notes, created_by, sales_person_id, location_id, currency, exchange_rate, foreign_total, warehouse_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
       [
         id,
         a.tenantId,
@@ -403,6 +417,7 @@ export class SalesService implements OnModuleInit {
         doc.currency,
         doc.rate,
         ownTotal(doc.own, vatWithheld),
+        warehouseId,
       ],
     );
     await this.writeLines(tx, a.tenantId, id, lines, doc.own);
@@ -549,7 +564,13 @@ export class SalesService implements OnModuleInit {
       const t = documentTotals(lines);
       if (t.total <= 0n) throw fail('ZERO_INVOICE', 422, 'An invoice must be for more than zero');
       const due = await this.dueDate(c, i.issueDate, i.dueDate);
-      const branchId = await this.branch(tx, i.branchId ?? cur.branch_id ?? undefined);
+      const branchId = await this.saleBranch(tx, i, cur.branch_id);
+      // a warehouse kept from before must still be one this branch sells from
+      const kept = branchId === cur.branch_id ? (cur.warehouse_id as string | null) : null;
+      const picked = i.warehouseId !== undefined ? i.warehouseId : kept;
+      const warehouseId = picked
+        ? await this.stock.warehouseFor(tx, a.tenantId, branchId, picked)
+        : null;
       // the customer may have changed: a location kept from before must still be theirs
       const next = {
         salesPersonId: i.salesPersonId !== undefined ? i.salesPersonId : cur.sales_person_id,
@@ -571,7 +592,7 @@ export class SalesService implements OnModuleInit {
         throw fail('ZERO_INVOICE', 422, 'An invoice must be for more than zero');
       await tx.query(
         `UPDATE sales_invoices SET contact_id=$2, branch_id=$3, issue_date=$4, due_date=$5, gross_total=$6, discount_total=$7, net_total=$8, vat_total=$9, wht_total=$10, vat_withheld=$11, vat_withheld_total=$12, total=$13, notes=$14, version=version+1, updated_at=$15,
-                sales_person_id=$16, location_id=$17, project_id=$18, currency=$19, exchange_rate=$20, foreign_total=$21 WHERE id=$1`,
+                sales_person_id=$16, location_id=$17, project_id=$18, currency=$19, exchange_rate=$20, foreign_total=$21, warehouse_id=$22 WHERE id=$1`,
         [
           id,
           i.contactId,
@@ -594,6 +615,7 @@ export class SalesService implements OnModuleInit {
           doc.currency,
           doc.rate,
           ownTotal(doc.own, vatWithheld),
+          warehouseId,
         ],
       );
       if (cur.workflow_id)
@@ -712,14 +734,10 @@ export class SalesService implements OnModuleInit {
           `${c.name} would owe more than the credit limit of ${c.credit_limit} kobo`,
         );
     }
-    const trackedCogs = await this.stock.forInvoice(
-      tx,
-      a.tenantId,
-      a.userId,
-      id,
-      inv.issue_d,
-      inv.warehouse_id ?? undefined,
-    );
+    const trackedCogs = await this.stock.forInvoice(tx, a.tenantId, a.userId, id, inv.issue_d, {
+      branchId: inv.branch_id ?? null,
+      warehouseId: inv.warehouse_id ?? null,
+    });
     const own = inv.branch_id
       ? ((await tx.query(`SELECT invoice_prefix FROM branches WHERE id=$1`, [inv.branch_id]))
           .rows[0]?.invoice_prefix as string | null | undefined)
@@ -847,12 +865,13 @@ export class SalesService implements OnModuleInit {
                 w.state AS wf_state, w.approvals AS wf_approvals, w.required_approvals AS wf_required,
                 sp.name AS sales_person_name, loc.label AS location_label, loc.address AS location_address,
                 loc.phone AS location_phone, loc.contact_person AS location_person,
-                b.code AS branch_code, b.name AS branch_name, rel.number AS related_number, p.code AS project_code, p.name AS project_name
+                b.code AS branch_code, b.name AS branch_name, wh.name AS warehouse_name, rel.number AS related_number, p.code AS project_code, p.name AS project_name
            FROM sales_invoices i JOIN contacts c ON c.id = i.contact_id AND c.tenant_id = i.tenant_id
            LEFT JOIN workflow_instances w ON w.id = i.workflow_id AND w.tenant_id = i.tenant_id
            LEFT JOIN users sp ON sp.id = i.sales_person_id
            LEFT JOIN contact_locations loc ON loc.id = i.location_id
            LEFT JOIN branches b ON b.id = i.branch_id
+           LEFT JOIN warehouses wh ON wh.id = i.warehouse_id
            LEFT JOIN sales_invoices rel ON rel.id = i.related_invoice_id
            LEFT JOIN projects p ON p.id = i.project_id
           WHERE i.id=$1`,
@@ -907,6 +926,9 @@ export class SalesService implements OnModuleInit {
             code: i.branch_code as string,
             name: i.branch_name as string,
           }
+        : null,
+      warehouse: i.warehouse_name
+        ? { id: i.warehouse_id as string, name: i.warehouse_name as string }
         : null,
       salesPerson: i.sales_person_id
         ? { id: i.sales_person_id as string, name: i.sales_person_name as string }

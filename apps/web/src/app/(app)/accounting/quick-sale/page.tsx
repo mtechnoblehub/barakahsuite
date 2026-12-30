@@ -27,6 +27,7 @@ import {
   addScanned,
   blankLine,
   bpToPercent,
+  milliToText,
   type FormLine,
   previewTotals,
 } from '@/lib/invoice-form';
@@ -35,6 +36,7 @@ import { useSession } from '@/lib/session';
 import { BankSelect } from '@/components/bank-select';
 import { SalesPersonSelect } from '@/components/sales-person-select';
 import { TillCard } from '@/components/till-card';
+import { useWarehouse, WarehouseSelect } from '@/components/warehouse-select';
 import { SaleReceipt } from '@/components/sale-receipt';
 import type { Contact, Item, QuickSaleResult, QuickSaleSummary } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
@@ -80,10 +82,13 @@ export default function QuickSalePage() {
     { kind: 'customer', active: 'true', limit: 200 },
     { enabled: can('accounting:contact:read') },
   );
+  // the sale belongs to the branch that keeps the warehouse
+  const [branchId, setBranchId] = useState('');
+  const warehouse = useWarehouse(branchId);
   const catalogue = useApi<{ items: Item[] }>(
     '/accounting/items',
-    { limit: 200 },
-    { enabled: can('accounting:item:read') },
+    { limit: 200, ...(warehouse.chosen ? { warehouseId: warehouse.chosen.id } : {}) },
+    { enabled: can('accounting:item:read'), keepPrevious: true },
   );
   const itemsByName = new Map(
     (catalogue.data?.items ?? []).map((it) => [it.name.trim().toLowerCase(), it]),
@@ -132,6 +137,7 @@ export default function QuickSalePage() {
     const body = {
       lines: checks.map((c) => c.payload!),
       method,
+      ...(warehouse.chosen ? { warehouseId: warehouse.chosen.id } : {}),
       ...(methodId ? { paymentMethodId: methodId } : {}),
       ...(contactId ? { contactId } : {}),
       ...(salesPersonId ? { salesPersonId } : {}),
@@ -304,6 +310,12 @@ export default function QuickSalePage() {
       )}
       <div className="cols-3-1">
         <Card title="Items">
+          <WarehouseSelect
+            w={warehouse}
+            label="Warehouse"
+            hint="The goods you sell leave from here."
+            onBranch={setBranchId}
+          />
           {(catalogue.data?.items ?? []).some((it) => it.sku) && (
             <ScanBox
               items={catalogue.data!.items}
@@ -339,7 +351,9 @@ export default function QuickSalePage() {
                           value={l.description}
                           options={(catalogue.data?.items ?? []).map((it) => ({
                             value: it.name,
-                            sub: formatNaira(it.unitPrice),
+                            sub: it.trackStock
+                              ? `${formatNaira(it.unitPrice)}, ${milliToText(it.stockMilli ?? '0')} in stock`
+                              : formatNaira(it.unitPrice),
                           }))}
                           onChange={(text) => {
                             const hit = itemsByName.get(text.trim().toLowerCase());

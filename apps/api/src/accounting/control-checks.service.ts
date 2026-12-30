@@ -5,11 +5,13 @@ import {
   type FinancingSideRule,
   type FinancingTypeRule,
 } from '@barakah/contracts';
+import { currentContext } from '../common/request-context.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { CUSTOMER_KEYS, SUPPLIER_KEYS } from './credits.js';
 import { COOP_BALANCES } from './cooperative.service.js';
 import { PurchasesService } from './purchases.service.js';
 import { SalesService } from './sales.service.js';
+import { fail } from './shared.js';
 
 export interface ControlCheck {
   key: string;
@@ -77,6 +79,14 @@ export class ControlChecksService {
   }
 
   async run(tenantId: string): Promise<{ checks: ControlCheck[]; differences: number }> {
+    // Funds, loans and members belong to no branch, so one branch's books cannot be set beside them.
+    const scope = currentContext()?.branchScope;
+    if (scope && scope !== 'all')
+      throw fail(
+        'BRANCH_LIMITED',
+        403,
+        'These checks compare the books of the whole company. Choose all branches to see them',
+      );
     const receivables = await this.sales.ageing(tenantId, EVER);
     const payables = await this.purchases.ageing(tenantId, EVER);
     return this.db.forTenant(tenantId, async (tx) => {

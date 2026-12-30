@@ -6,7 +6,7 @@ import type { stockAdjustmentSchema } from '@barakah/contracts';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
-import { DbService, type Tx } from '../db/db.service.js';
+import { acrossBranches, DbService, type Tx } from '../db/db.service.js';
 import { addLayer, costingMethod, issueFromLayers, takeLayers } from '../inventory/cost-layers.js';
 import { applyReceipt, divHalfUp } from '../inventory/inventory.logic.js';
 import { InventoryService } from '../inventory/inventory.service.js';
@@ -80,14 +80,43 @@ export class StockService {
     @Inject(Clock) private readonly clock: Clock,
   ) {}
 
-  async onHand(tx: Tx, itemIds?: string[]): Promise<Map<string, bigint>> {
+  /** Where a branch's goods leave from or arrive. */
+  warehouseFor(tx: Tx, tenantId: string, branchId: string | null, warehouseId?: string | null) {
+    return this.inventory.warehouseFor(tx, tenantId, branchId, warehouseId);
+  }
+
+  warehouseBranch(tx: Tx, warehouseId: string) {
+    return this.inventory.warehouseBranch(tx, warehouseId);
+  }
+
+  /** The warehouses a sale or a bill can use, the company default first. */
+  async warehouses(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => ({
+      warehouses: (
+        await tx.query(
+          `SELECT w.id, w.name, b.id AS branch_id, b.name AS branch_name FROM warehouses w
+             LEFT JOIN branches b ON b.id = COALESCE(w.branch_id, (SELECT id FROM branches WHERE is_default LIMIT 1))
+            WHERE w.is_active ORDER BY w.is_default DESC, w.created_at`,
+        )
+      ).rows.map((x) => ({
+        id: x.id as string,
+        name: x.name as string,
+        branchId: (x.branch_id as string | null) ?? null,
+        branchName: (x.branch_name as string | null) ?? null,
+      })),
+    }));
+  }
+
+  /** What is in stock: in one warehouse, or in every one this person can see. */
+  async onHand(tx: Tx, itemIds?: string[], warehouseId?: string): Promise<Map<string, bigint>> {
     const r = await tx.query(
       `SELECT i.id, COALESCE(SUM(sb.quantity_milli), 0) AS q
          FROM items i
          LEFT JOIN stock_balances sb ON sb.item_id = i.id AND sb.tenant_id = i.tenant_id
+                                    AND ($2::uuid IS NULL OR sb.warehouse_id = $2)
         WHERE i.track_stock AND ($1::uuid[] IS NULL OR i.id = ANY($1::uuid[]))
         GROUP BY i.id`,
-      [itemIds ?? null],
+      [itemIds ?? null, warehouseId ?? null],
     );
     return new Map(r.rows.map((x) => [x.id as string, BigInt(x.q)]));
   }
@@ -169,7 +198,7 @@ export class StockService {
 
     // Snapshot pre-movement total on-hand per item for low-stock alerts.
     const liveItemIds = [...new Set(resolved.map((m) => m.itemId))];
-    const prevTotals = await this.onHand(tx, liveItemIds);
+    const prevTotals = await acrossBranches(tx, () => this.onHand(tx, liveItemIds));
 
     const negPolicy = await this.policy(tx);
     const method = await costingMethod(tx);
@@ -285,17 +314,20 @@ export class StockService {
     }
 
     // Emit low-stock alerts & sync Vendor Network stock for any tracked item.
-    const nextTotals = await this.onHand(tx, liveItemIds);
-    for (const itemId of liveItemIds) {
-      await this.inventory.checkLowStockAlert(
-        tx,
-        tenantId,
-        itemId,
-        prevTotals.get(itemId) ?? 0n,
-        nextTotals.get(itemId) ?? 0n,
-      );
-      await syncInventoryItemToVendor(tx, tenantId, itemId);
-    }
+    // Both are about the whole company, whichever branch this person works in.
+    await acrossBranches(tx, async () => {
+      const nextTotals = await this.onHand(tx, liveItemIds);
+      for (const itemId of liveItemIds) {
+        await this.inventory.checkLowStockAlert(
+          tx,
+          tenantId,
+          itemId,
+          prevTotals.get(itemId) ?? 0n,
+          nextTotals.get(itemId) ?? 0n,
+        );
+        await syncInventoryItemToVendor(tx, tenantId, itemId);
+      }
+    });
 
     return totalAbsValue;
   }
@@ -424,7 +456,21 @@ export class StockService {
     await this.reprice(tx, a, g, -g.toStock, await this.batches(tx, a.tenantId, g));
   }
 
+  /** The goods go back to the warehouse they moved through, even one of a branch this person does not see. */
   async reverseDocument(
+    tx: Tx,
+    tenantId: string,
+    userId: string,
+    sourceType: string,
+    sourceId: string,
+    date: string,
+  ) {
+    await acrossBranches(tx, () =>
+      this.reverseIn(tx, tenantId, userId, sourceType, sourceId, date),
+    );
+  }
+
+  private async reverseIn(
     tx: Tx,
     tenantId: string,
     userId: string,
@@ -458,14 +504,37 @@ export class StockService {
     );
   }
 
+  private async movesStock(
+    tx: Tx,
+    table: 'sales_invoice_lines' | 'bill_lines',
+    key: 'invoice_id' | 'bill_id',
+    id: string,
+  ): Promise<boolean> {
+    return Boolean(
+      (
+        await tx.query(
+          `SELECT 1 FROM ${table} l JOIN items i ON i.id = l.item_id WHERE l.${key}=$1 AND i.track_stock LIMIT 1`,
+          [id],
+        )
+      ).rowCount,
+    );
+  }
+
   async forInvoice(
     tx: Tx,
     tenantId: string,
     userId: string,
     invoiceId: string,
     date: string,
-    warehouseId?: string,
+    from: { branchId: string | null; warehouseId: string | null },
   ): Promise<bigint> {
+    if (!(await this.movesStock(tx, 'sales_invoice_lines', 'invoice_id', invoiceId))) return 0n;
+    const warehouseId = await this.warehouseFor(tx, tenantId, from.branchId, from.warehouseId);
+    if (warehouseId !== from.warehouseId)
+      await tx.query(`UPDATE sales_invoices SET warehouse_id=$2 WHERE id=$1`, [
+        invoiceId,
+        warehouseId,
+      ]);
     const r = await tx.query(
       `SELECT item_id, SUM(quantity_milli) AS q, MAX(unit_cost) AS uc
          FROM sales_invoice_lines
@@ -496,10 +565,14 @@ export class StockService {
     userId: string,
     billId: string,
     date: string,
-    warehouseId?: string,
+    into: { branchId: string | null; warehouseId: string | null },
     /** goods already in stock from a goods receipt, which the bill does not bring in again */
     already: Map<string, { quantityMilli: bigint; billed: bigint }> = new Map(),
   ) {
+    if (!(await this.movesStock(tx, 'bill_lines', 'bill_id', billId))) return;
+    const warehouseId = await this.warehouseFor(tx, tenantId, into.branchId, into.warehouseId);
+    if (warehouseId !== into.warehouseId)
+      await tx.query(`UPDATE bills SET warehouse_id=$2 WHERE id=$1`, [billId, warehouseId]);
     const r = await tx.query(
       `SELECT item_id, SUM(quantity_milli) AS q, SUM(net) AS net_total
          FROM bill_lines
@@ -543,12 +616,26 @@ export class StockService {
     lines: Array<{ itemId?: string; returned?: boolean; quantityMilli: string }>,
     date: string,
   ): Promise<bigint> {
+    return acrossBranches(tx, () =>
+      this.salesReturnIn(tx, tenantId, userId, creditNoteId, invoiceId, lines, date),
+    );
+  }
+
+  private async salesReturnIn(
+    tx: Tx,
+    tenantId: string,
+    userId: string,
+    creditNoteId: string,
+    invoiceId: string,
+    lines: Array<{ itemId?: string; returned?: boolean; quantityMilli: string }>,
+    date: string,
+  ): Promise<bigint> {
     const back = lines.filter((l) => l.itemId && l.returned);
     if (!back.length) return 0n;
     const sold = await tx.query(
-      `SELECT i.id, i.track_stock, COALESCE(m.unit_cost, l.unit_cost) AS unit_cost
+      `SELECT i.id, i.track_stock, m.warehouse_id, COALESCE(m.unit_cost, l.unit_cost) AS unit_cost
          FROM items i
-         LEFT JOIN (SELECT item_id, ROUND(SUM(value) * 1000 / NULLIF(SUM(quantity_milli), 0)) AS unit_cost
+         LEFT JOIN (SELECT item_id, MIN(warehouse_id::text)::uuid AS warehouse_id, ROUND(SUM(value) * 1000 / NULLIF(SUM(quantity_milli), 0)) AS unit_cost
                       FROM stock_movements
                      WHERE source_type = 'sales_invoice' AND source_id = $1 AND kind = 'sale'
                      GROUP BY item_id) m ON m.item_id = i.id
@@ -564,16 +651,29 @@ export class StockService {
         x.id as string,
         {
           tracked: x.track_stock as boolean,
+          warehouseId: (x.warehouse_id as string | null) ?? undefined,
           unitCost: x.unit_cost === null ? undefined : BigInt(x.unit_cost),
         },
       ]),
     );
+    // goods sold before they were counted never left a warehouse: they go where this invoice sells from
+    const inv = (
+      await tx.query(`SELECT branch_id, warehouse_id FROM sales_invoices WHERE id=$1`, [invoiceId])
+    ).rows[0];
+    const other = back.some((l) => {
+      const x = info.get(l.itemId!);
+      return x?.tracked && !x.warehouseId;
+    })
+      ? ((inv?.warehouse_id as string | null) ??
+        (await this.warehouseFor(tx, tenantId, inv?.branch_id ?? null)))
+      : undefined;
     const tracked = await this.record(
       tx,
       tenantId,
       userId,
       back.map((l) => ({
         itemId: l.itemId!,
+        warehouseId: info.get(l.itemId!)?.warehouseId ?? other,
         quantityMilli: BigInt(l.quantityMilli),
         unitCost: info.get(l.itemId!)?.unitCost,
         kind: 'sale_return' as const,
@@ -595,8 +695,9 @@ export class StockService {
 
   /** The goods these bills brought in: with the bill itself, or earlier on a goods receipt the bill covered. */
   async broughtBy(tx: Tx, billIds: string[]): Promise<BoughtGoods[]> {
-    const r = await tx.query(
-      `SELECT m.item_id, i.name, m.warehouse_id, m.quantity_milli AS q, m.value, m.source_type, m.source_id
+    const read = () =>
+      tx.query(
+        `SELECT m.item_id, i.name, m.warehouse_id, m.quantity_milli AS q, m.value, m.source_type, m.source_id
          FROM stock_movements m JOIN items i ON i.id = m.item_id
         WHERE m.source_type = 'bill' AND m.source_id = ANY($1::uuid[]) AND m.kind = 'purchase'
         UNION ALL
@@ -606,8 +707,9 @@ export class StockService {
                           AND s.item_id = g.item_id AND s.quantity_milli > 0 ORDER BY s.created_at LIMIT 1) m ON true
         WHERE x.bill_id = ANY($1::uuid[])
         ORDER BY 1, 3, 7`,
-      [billIds],
-    );
+        [billIds],
+      );
+    const r = await acrossBranches(tx, read);
     return r.rows.map((x) => ({
       itemId: x.item_id,
       name: x.name,
@@ -634,6 +736,20 @@ export class StockService {
       lines: Array<{ itemId?: string; returned?: boolean; quantityMilli: string; net: string }>;
     },
   ): Promise<Array<bigint | null>> {
+    return acrossBranches(tx, () => this.supplierCreditIn(tx, a, cn));
+  }
+
+  private async supplierCreditIn(
+    tx: Tx,
+    a: { tenantId: string; userId: string },
+    cn: {
+      id: string;
+      number: string;
+      date: string;
+      billId: string;
+      lines: Array<{ itemId?: string; returned?: boolean; quantityMilli: string; net: string }>;
+    },
+  ): Promise<Array<bigint | null>> {
     const ids = cn.lines.flatMap((l) => (l.itemId ? [l.itemId] : []));
     if (!ids.length) return cn.lines.map(() => null);
     const tracked = new Set(
@@ -649,17 +765,30 @@ export class StockService {
         continue;
       }
       if (l.returned) {
+        // they leave from where they came in; one bill's goods can have come into more than one warehouse
+        const from = await this.returnFrom(
+          tx,
+          a.tenantId,
+          cn,
+          bought,
+          l.itemId,
+          BigInt(l.quantityMilli),
+        );
         off.push(
-          await this.record(tx, a.tenantId, a.userId, [
-            {
-              itemId: l.itemId,
-              quantityMilli: -BigInt(l.quantityMilli),
-              kind: 'purchase_return',
+          await this.record(
+            tx,
+            a.tenantId,
+            a.userId,
+            from.map((f) => ({
+              itemId: l.itemId!,
+              warehouseId: f.warehouseId,
+              quantityMilli: -f.quantityMilli,
+              kind: 'purchase_return' as const,
               sourceType: 'supplier_credit_note',
               sourceId: cn.id,
               date: cn.date,
-            },
-          ]),
+            })),
+          ),
         );
         continue;
       }
@@ -685,6 +814,39 @@ export class StockService {
     return off;
   }
 
+  private async returnFrom(
+    tx: Tx,
+    tenantId: string,
+    cn: { billId: string },
+    bought: BoughtGoods[],
+    itemId: string,
+    quantityMilli: bigint,
+  ): Promise<Array<{ warehouseId: string; quantityMilli: bigint }>> {
+    const cameTo = [
+      ...new Set(bought.filter((g) => g.itemId === itemId).map((g) => g.warehouseId)),
+    ];
+    if (!cameTo.length) {
+      const b = (
+        await tx.query(`SELECT branch_id, warehouse_id FROM bills WHERE id=$1`, [cn.billId])
+      ).rows[0];
+      cameTo.push(
+        (b?.warehouse_id as string | null) ??
+          (await this.warehouseFor(tx, tenantId, b?.branch_id ?? null)),
+      );
+    }
+    const out: Array<{ warehouseId: string; quantityMilli: bigint }> = [];
+    let left = quantityMilli;
+    for (const [k, warehouseId] of cameTo.entries()) {
+      const there = (await this.onHand(tx, [itemId], warehouseId)).get(itemId) ?? 0n;
+      // whatever the others cannot cover is asked of the last one, which then says there is not enough
+      const take = k === cameTo.length - 1 || there >= left ? left : there > 0n ? there : 0n;
+      if (take > 0n) out.push({ warehouseId, quantityMilli: take });
+      left -= take;
+      if (left <= 0n) break;
+    }
+    return out;
+  }
+
   async adjust(
     a: { tenantId: string; userId: string },
     itemId: string,
@@ -692,10 +854,7 @@ export class StockService {
   ) {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const item = (
-        await tx.query(
-          `SELECT id, name, track_stock, cost_price FROM items WHERE id=$1 FOR UPDATE`,
-          [itemId],
-        )
+        await tx.query(`SELECT id, name, track_stock, cost_price FROM items WHERE id=$1`, [itemId])
       ).rows[0];
       if (!item) throw fail('ITEM_NOT_FOUND', 404, 'Item not found');
       if (!item.track_stock)
@@ -710,9 +869,11 @@ export class StockService {
       if (qty === 0n)
         throw fail('ZERO_ADJUSTMENT', 422, 'The quantity to add or remove cannot be zero');
       const id = randomUUID();
+      const warehouseId = await this.warehouseFor(tx, a.tenantId, null);
       const value = await this.record(tx, a.tenantId, a.userId, [
         {
           itemId,
+          warehouseId,
           quantityMilli: qty,
           kind: 'adjustment',
           sourceType: 'stock_adjustment',
@@ -741,6 +902,7 @@ export class StockService {
           entryDate: i.date,
           sourceType: 'stock_adjustment',
           sourceId: id,
+          branchId: (await this.warehouseBranch(tx, warehouseId)) ?? undefined,
           currency: 'NGN',
           memo: `Stock adjustment: ${item.name}. ${i.reason}`,
           postedBy: a.userId,

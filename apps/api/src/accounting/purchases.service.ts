@@ -179,6 +179,17 @@ export class PurchasesService implements OnModuleInit {
       ).rows[0].s,
     );
   }
+  /** The branch asked for; with only a warehouse chosen, the branch that keeps it. */
+  private async goodsBranch(
+    tx: Tx,
+    i: { branchId?: string; warehouseId?: string | null },
+    before?: string | null,
+  ): Promise<string | null> {
+    const kept =
+      !i.branchId && i.warehouseId ? await this.stock.warehouseBranch(tx, i.warehouseId) : null;
+    return resolveBranch(tx, i.branchId ?? kept ?? before ?? undefined);
+  }
+
   private async dueDate(c: { payment_terms_days: number }, date: string, due?: string) {
     const d =
       due ??
@@ -262,10 +273,13 @@ export class PurchasesService implements OnModuleInit {
       const t = documentTotals(lines);
       if (t.total <= 0n) throw fail('ZERO_BILL', 422, 'A bill must be for more than zero');
       const due = await this.dueDate(c, i.billDate, i.dueDate);
-      const branchId = await resolveBranch(tx, i.branchId);
+      const branchId = await this.goodsBranch(tx, i);
+      const warehouseId = i.warehouseId
+        ? await this.stock.warehouseFor(tx, a.tenantId, branchId, i.warehouseId)
+        : null;
       const id = randomUUID();
       await tx.query(
-        `INSERT INTO bills (id, tenant_id, contact_id, supplier_ref, branch_id, project_id, bill_date, due_date, gross_total, discount_total, net_total, vat_total, total, notes, created_by, department_id, currency, exchange_rate, foreign_total) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+        `INSERT INTO bills (id, tenant_id, contact_id, supplier_ref, branch_id, project_id, bill_date, due_date, gross_total, discount_total, net_total, vat_total, total, notes, created_by, department_id, currency, exchange_rate, foreign_total, warehouse_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
         [
           id,
           a.tenantId,
@@ -286,6 +300,7 @@ export class PurchasesService implements OnModuleInit {
           doc.currency,
           doc.rate,
           ownTotal(doc.own),
+          warehouseId,
         ],
       );
       await this.writeLines(tx, a.tenantId, id, lines, doc.own);
@@ -335,11 +350,16 @@ export class PurchasesService implements OnModuleInit {
       const t = documentTotals(lines);
       if (t.total <= 0n) throw fail('ZERO_BILL', 422, 'A bill must be for more than zero');
       const due = await this.dueDate(c, i.billDate, i.dueDate);
-      const branchId = await resolveBranch(tx, i.branchId ?? cur.branch_id ?? undefined);
+      const branchId = await this.goodsBranch(tx, i, cur.branch_id);
+      const kept = branchId === cur.branch_id ? (cur.warehouse_id as string | null) : null;
+      const picked = i.warehouseId !== undefined ? i.warehouseId : kept;
+      const warehouseId = picked
+        ? await this.stock.warehouseFor(tx, a.tenantId, branchId, picked)
+        : null;
       await tx.query(`DELETE FROM bill_lines WHERE bill_id=$1`, [id]);
       await this.writeLines(tx, a.tenantId, id, lines, doc.own);
       await tx.query(
-        `UPDATE bills SET contact_id=$2, supplier_ref=$3, branch_id=$4, bill_date=$5, due_date=$6, gross_total=$7, discount_total=$8, net_total=$9, vat_total=$10, total=$11, notes=$12, version=version+1, updated_at=$13, department_id=$14, currency=$15, exchange_rate=$16, foreign_total=$17 WHERE id=$1`,
+        `UPDATE bills SET contact_id=$2, supplier_ref=$3, branch_id=$4, bill_date=$5, due_date=$6, gross_total=$7, discount_total=$8, net_total=$9, vat_total=$10, total=$11, notes=$12, version=version+1, updated_at=$13, department_id=$14, currency=$15, exchange_rate=$16, foreign_total=$17, warehouse_id=$18 WHERE id=$1`,
         [
           id,
           c.id,
@@ -358,6 +378,7 @@ export class PurchasesService implements OnModuleInit {
           doc.currency,
           doc.rate,
           ownTotal(doc.own),
+          warehouseId,
         ],
       );
       if (cur.workflow_id)
@@ -500,7 +521,7 @@ export class PurchasesService implements OnModuleInit {
         a.userId,
         id,
         b.d,
-        (b.warehouse_id as string | null) ?? undefined,
+        { branchId: b.branch_id ?? null, warehouseId: b.warehouse_id ?? null },
         received.byItem,
       );
       if (b.workflow_id) await this.wf.transitionSystem(tx, a.tenantId, b.workflow_id, 'post');
@@ -575,6 +596,7 @@ export class PurchasesService implements OnModuleInit {
       await tx.query(
         `SELECT b.*, b.bill_date::text AS bill_d, b.due_date::text AS due_d, c.name AS contact_name,
                 (SELECT d.name FROM departments d WHERE d.id = b.department_id) AS department_name,
+                (SELECT wh.name FROM warehouses wh WHERE wh.id = b.warehouse_id) AS warehouse_name,
                 w.state AS wf_state, w.approvals AS wf_approvals, w.required_approvals AS wf_required
            FROM bills b JOIN contacts c ON c.id=b.contact_id AND c.tenant_id=b.tenant_id
            LEFT JOIN workflow_instances w ON w.id = b.workflow_id AND w.tenant_id = b.tenant_id WHERE b.id=$1`,
@@ -633,6 +655,9 @@ export class PurchasesService implements OnModuleInit {
       approvalsGiven: b.wf_approvals ? (b.wf_approvals as unknown[]).length : 0,
       approvalsRequired: (b.wf_required as number | null) ?? 0,
       branchId: b.branch_id,
+      warehouse: b.warehouse_name
+        ? { id: b.warehouse_id as string, name: b.warehouse_name as string }
+        : null,
       projectId: (b.project_id as string | null) ?? null,
       department: b.department_id
         ? { id: b.department_id as string, name: b.department_name as string }

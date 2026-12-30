@@ -566,6 +566,7 @@ export class ProcurementService {
       entryDate: g.date,
       sourceType: 'goods_receipt',
       sourceId: g.id,
+      branchId: (await this.stock.warehouseBranch(tx, g.warehouseId)) ?? undefined,
       currency: 'NGN',
       memo: `Goods received ${g.grnNo}`,
       postedBy: g.userId,

@@ -47,8 +47,8 @@ test('a bill is filled in from a document, checked by a person and saved with th
   await page.goto('/accounting/bills/new');
 
   // amounts in a currency this business does not use are never taken for naira
-  await chooser.setInputFiles(file({ currency: 'USD', billDate: today }));
-  await expect(page.getByText(/not set up for USD/)).toBeVisible();
+  await chooser.setInputFiles(file({ currency: 'ZMW', billDate: today }));
+  await expect(page.getByText(/not set up for ZMW/)).toBeVisible();
   await expect(page.getByLabel('Price, line 1')).toHaveValue('');
 
   await chooser.setInputFiles(file({ billDate: today }));

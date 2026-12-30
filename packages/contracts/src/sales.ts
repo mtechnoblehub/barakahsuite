@@ -105,6 +105,8 @@ export const invoiceSchema = z
     issueDate: date,
     dueDate: date.optional(),
     branchId: z.string().uuid().optional(),
+    /** the warehouse the goods leave; left out, the one the branch sells from */
+    warehouseId: z.string().uuid().nullable().optional(),
     projectId: z.string().uuid().nullable().optional(),
 
     salesPersonId: z.string().uuid().nullable().optional(),
@@ -174,6 +176,8 @@ export const quickSaleSchema = z
     salesPersonId: z.string().uuid().optional(),
     reference: optText(120),
     branchId: z.string().uuid().optional(),
+    /** the warehouse the goods leave; left out, the one the branch sells from */
+    warehouseId: z.string().uuid().optional(),
     bankAccountId: z.string().uuid().optional(),
   })
   .strict();

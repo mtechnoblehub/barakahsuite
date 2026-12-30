@@ -58,6 +58,7 @@ export class QuickSaleService {
             issueDate: today,
             dueDate: today,
             branchId: i.branchId,
+            ...(i.warehouseId ? { warehouseId: i.warehouseId } : {}),
             ...(i.salesPersonId ? { salesPersonId: i.salesPersonId } : {}),
             lines: i.lines,
           },
@@ -85,7 +86,8 @@ export class QuickSaleService {
             reference: i.reference,
             bankAccountId: i.bankAccountId,
             salesPersonId: i.salesPersonId,
-            branchId: i.branchId,
+            // the money belongs to the branch that sold the goods
+            branchId: draft.branchId ?? undefined,
             allocations: [{ invoiceId: invoice.id, amount: total.toString() }],
           },
           idempotencyKey,
@@ -214,7 +216,7 @@ export class QuickSaleService {
           cells: { customer: `Total (${sum.sales} sales)`, total: BigInt(sum.total) },
         },
       ],
-      notes: ['Cancelled sales are left out. Stock is not reduced by quick sales.'],
+      notes: ['Cancelled sales are left out.'],
     };
     return { json, doc };
   }

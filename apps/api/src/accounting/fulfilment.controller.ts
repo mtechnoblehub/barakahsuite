@@ -29,6 +29,7 @@ import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
 import { ReportOutput } from '../reports/reports.service.js';
 import { QuickSaleService } from './quick-sale.service.js';
+import { StockService } from './stock.service.js';
 import { WaybillsService } from './waybills.service.js';
 
 const uuid = new ParseUUIDPipe();
@@ -54,6 +55,7 @@ const waybillQuery = z
 export class FulfilmentController {
   constructor(
     @Inject(QuickSaleService) private readonly quick: QuickSaleService,
+    @Inject(StockService) private readonly stock: StockService,
     @Inject(WaybillsService) private readonly waybills: WaybillsService,
     @Inject(ReportOutput) private readonly out: ReportOutput,
   ) {}
@@ -127,6 +129,23 @@ export class FulfilmentController {
     )
       throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
     return this.quick.salesPeople(a.tenantId);
+  }
+
+  @Get('warehouse-options')
+  @TenantMember()
+  warehouseOptions() {
+    const a = actor();
+    if (
+      ![
+        'accounting:quick_sale:create',
+        'accounting:invoice:create',
+        'accounting:invoice:edit',
+        'accounting:bill:create',
+        'accounting:bill:edit',
+      ].some((p) => a.permissions.has(p))
+    )
+      throw new DomainError('FORBIDDEN', 403, 'You do not have permission to do this');
+    return this.stock.warehouses(a.tenantId);
   }
 
   // ---- waybills

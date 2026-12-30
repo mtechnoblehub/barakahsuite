@@ -420,6 +420,12 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
                 <dd>{inv.branch.name}</dd>
               </>
             )}
+            {inv.warehouse && (
+              <>
+                <dt>Warehouse</dt>
+                <dd>{inv.warehouse.name}</dd>
+              </>
+            )}
             {inv.project && (
               <>
                 <dt>Project</dt>

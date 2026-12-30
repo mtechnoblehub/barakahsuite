@@ -31,6 +31,7 @@ import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
 import { toBase64 } from '@/components/attachments';
 import { BillReader } from '@/components/bill-reader';
 import { DepartmentSelect } from '@/components/department-select';
+import { useWarehouse, WarehouseSelect } from '@/components/warehouse-select';
 import { useSession } from '@/lib/session';
 import type { Account, Bill, Contact, Item } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
@@ -128,6 +129,8 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
       }),
     );
   }, [catalogue.data?.items]);
+  const [branchId, setBranchId] = useState(bill?.branchId ?? '');
+  const warehouse = useWarehouse(branchId, bill?.warehouse?.id);
   const [tried, setTried] = useState(false);
   const save = useSubmit();
   // the document AI filled the form in from: attached to the bill once it is saved
@@ -193,6 +196,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
         ...(dueDate ? { dueDate } : {}),
         ...(supplierRef.trim() ? { supplierRef: supplierRef.trim() } : {}),
         ...(projectId ? { projectId } : {}),
+        ...(warehouse.chosen ? { warehouseId: warehouse.chosen.id } : {}),
         ...(departmentId || bill?.department ? { departmentId: departmentId || null } : {}),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
         ...cur.body,
@@ -329,6 +333,12 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
               hint="Automatic. What you owe the supplier goes here, against their name, and shows in your payables."
             />
           )}
+          <WarehouseSelect
+            w={warehouse}
+            label="Warehouse"
+            hint="Goods you count in stock go in here."
+            onBranch={setBranchId}
+          />
           <CurrencyFields c={cur} tried={tried} />
         </div>
         <p className="muted small">

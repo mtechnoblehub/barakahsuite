@@ -43,7 +43,14 @@ export class ItemsService {
 
   async list(
     tenantId: string,
-    q: { search?: string; active?: boolean; limit?: number; offset?: number },
+    q: {
+      search?: string;
+      active?: boolean;
+      limit?: number;
+      offset?: number;
+      /** count only what this warehouse holds */
+      warehouseId?: string;
+    },
   ) {
     const limit = q.limit ?? 50;
     return this.db.forTenant(tenantId, async (tx) => {
@@ -58,6 +65,7 @@ export class ItemsService {
       const onHand = await this.stock.onHand(
         tx,
         page.map((x) => x.id as string),
+        q.warehouseId,
       );
       return {
         total: Number(r.rows[0]?._total ?? 0),

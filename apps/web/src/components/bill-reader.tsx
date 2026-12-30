@@ -18,6 +18,9 @@ export function BillReader({
   onRead: (draft: AiBillDraft, file: File) => string[];
 }) {
   const qc = useQueryClient();
+  // reading takes a while: use the form as it is when the answer comes, not as it was when the file was chosen
+  const latest = useRef(onRead);
+  latest.current = onRead;
   const input = useRef<HTMLInputElement>(null);
   const status = useApi<AiStatus>('/accounting/ai');
   const [problem, setProblem] = useState<string | null>(null);
@@ -44,7 +47,7 @@ export function BillReader({
         method: 'POST',
         body: { name: f.name, dataBase64: await toBase64(f) },
       });
-      setDone({ name: draft.fileName, warnings: [...draft.warnings, ...onRead(draft, f)] });
+      setDone({ name: draft.fileName, warnings: [...draft.warnings, ...latest.current(draft, f)] });
     });
     await qc.invalidateQueries({ queryKey: ['/accounting/ai'] });
     await status.refetch();

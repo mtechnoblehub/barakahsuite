@@ -13,7 +13,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
-import { api, ApiError } from '@/lib/api';
+import { api, ApiError, getActiveBranchId } from '@/lib/api';
 import {
   addScanned,
   blankLine,
@@ -23,6 +23,7 @@ import {
   lagosToday,
   previewTotals,
   showDate,
+  milliToText,
 } from '@/lib/invoice-form';
 import { messageFor } from '@/lib/messages';
 import { toMilliExact } from '@/lib/quantity';
@@ -34,14 +35,9 @@ import { useSession } from '@/lib/session';
 import { ScanBox } from '@/components/barcode';
 import { ComboInput } from '@/components/combo-input';
 import { SalesPersonSelect } from '@/components/sales-person-select';
+import { useWarehouse, WarehouseSelect } from '@/components/warehouse-select';
 import type { Branch, Contact, ContactLocation, Invoice, Item } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
-
-const milliToText = (m: string) => {
-  const v = BigInt(m);
-  const f = (v % 1000n).toString().padStart(3, '0').replace(/0+$/, '');
-  return `${v / 1000n}${f ? `.${f}` : ''}`;
-};
 
 function initialLines(inv?: Invoice): FormLine[] {
   if (!inv) return [blankLine()];
@@ -87,9 +83,13 @@ export function InvoiceForm({
   const branchesQ = useApi<{ branches: Branch[] }>('/org/branches', undefined, {
     enabled: can('org:branch:read'),
   });
-  // a company with one branch never sees the choice
+  // a company with one branch never sees the choice; nor does an owner who is viewing one branch
+  const viewing = getActiveBranchId();
   const branches = (branchesQ.data?.branches ?? []).filter(
-    (b) => b.isActive && (state.status !== 'ready' || allowedBranch(b.id)),
+    (b) =>
+      b.isActive &&
+      (!viewing || b.id === viewing) &&
+      (state.status !== 'ready' || allowedBranch(b.id)),
   );
   const customers = useApi<{ contacts: Contact[] }>('/accounting/contacts', {
     kind: 'customer',
@@ -109,10 +109,19 @@ export function InvoiceForm({
     }>;
   }>('/accounting/tax-rates');
   // the price list, offered as suggestions on the description; typing something else is always fine
+  const [branchId, setBranchId] = useState(invoice?.branchId ?? '');
+  const documentBranch = branches.some((b) => b.id === branchId)
+    ? branchId
+    : ((branches.find((b) => b.isDefault) ?? branches[0])?.id ?? '');
+  const warehouse = useWarehouse(documentBranch, invoice?.warehouse?.id);
+  // picking another branch's warehouse makes it that branch's sale, unless this branch has none of its own
+  const followWarehouse = (id: string) => {
+    if (warehouse.branchHasOwn) setBranchId(id);
+  };
   const catalogue = useApi<{ items: Item[] }>(
     '/accounting/items',
-    { limit: 200 },
-    { enabled: can('accounting:item:read') },
+    { limit: 200, ...(warehouse.chosen ? { warehouseId: warehouse.chosen.id } : {}) },
+    { enabled: can('accounting:item:read'), keepPrevious: true },
   );
   const itemsByName = new Map(
     (catalogue.data?.items ?? []).map((it) => [it.name.trim().toLowerCase(), it]),
@@ -125,7 +134,6 @@ export function InvoiceForm({
   const [projectTouched, setProjectTouched] = useState(Boolean(invoice?.project));
   const [salesPersonId, setSalesPersonId] = useState(invoice?.salesPerson?.id ?? '');
   const [locationId, setLocationId] = useState(invoice?.location?.id ?? '');
-  const [branchId, setBranchId] = useState(invoice?.branchId ?? '');
   const locationsQ = useApi<{ locations: ContactLocation[] }>(
     `/accounting/contacts/${contactId}/locations`,
     undefined,
@@ -252,7 +260,8 @@ export function InvoiceForm({
             ? { salesPersonId: null }
             : {}),
         ...(locationId ? { locationId } : invoice?.location ? { locationId: null } : {}),
-        ...(branchId ? { branchId } : {}),
+        ...(documentBranch ? { branchId: documentBranch } : {}),
+        ...(warehouse.chosen ? { warehouseId: warehouse.chosen.id } : {}),
         ...(vatWithheld
           ? { vatWithheld: true }
           : invoice?.vatWithheld
@@ -427,20 +436,23 @@ export function InvoiceForm({
           {branches.length > 1 && (
             <SelectField
               label="Branch"
-              value={branches.find((b) => b.id === branchId)?.isDefault ? '' : branchId}
+              value={documentBranch}
               onChange={(e) => setBranchId(e.target.value)}
               hint="The branch's address, bank account and numbering are used on the invoice."
             >
-              <option value="">{branches.find((b) => b.isDefault)?.name ?? 'Main branch'}</option>
-              {branches
-                .filter((b) => !b.isDefault)
-                .map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
+              {branches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
             </SelectField>
           )}
+          <WarehouseSelect
+            w={warehouse}
+            label="Warehouse"
+            hint="The goods on this invoice leave from here."
+            onBranch={followWarehouse}
+          />
           {(revenue.data?.accounts.length ?? 0) > 1 && (
             <SelectField
               label="Income account (sales)"

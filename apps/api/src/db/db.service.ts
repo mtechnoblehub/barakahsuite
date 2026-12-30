@@ -107,3 +107,25 @@ export class DbService implements OnModuleDestroy {
     await this.pool.end();
   }
 }
+
+/**
+ * Runs `fn` seeing every branch of the company, inside a transaction limited to some. Only for work on a document the
+ * person may already act on, such as putting its goods back where they came from, and for company-wide totals.
+ */
+export async function acrossBranches<T>(tx: Tx, fn: () => Promise<T>): Promise<T> {
+  const set = (v: string) => tx.query(`SELECT set_config('app.branch_ids', $1, true)`, [v]);
+  const ids = (await tx.query(`SELECT current_setting('app.branch_ids', true) AS v`)).rows[0].v as
+    | string
+    | null;
+  if (!ids) return fn();
+  await set('');
+  try {
+    const r = await fn();
+    await set(ids);
+    return r;
+  } catch (e) {
+    // after a failed statement this cannot run, but then the whole transaction is rolled back
+    await set(ids).catch(() => undefined);
+    throw e;
+  }
+}

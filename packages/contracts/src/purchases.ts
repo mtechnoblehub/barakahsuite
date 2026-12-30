@@ -16,6 +16,8 @@ export const billSchema = z
     dueDate: date.optional(),
     supplierRef: text(100).min(1).optional(),
     branchId: z.string().uuid().optional(),
+    /** the warehouse the goods go into; left out, the one the branch uses */
+    warehouseId: z.string().uuid().nullable().optional(),
     projectId: z.string().uuid().nullable().optional(),
     departmentId: z.string().uuid().nullable().optional(),
     notes: text(1000).optional(),
