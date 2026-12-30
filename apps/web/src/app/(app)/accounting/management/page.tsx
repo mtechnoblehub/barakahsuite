@@ -9,6 +9,7 @@ import {
   PageHead,
   Skeleton,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -128,11 +129,11 @@ export default function ManagementAccountingPage() {
     <>
       <PageHead
         title="Cost, leases & management accounting"
-        sub="Working capital, break-even and cash forecast analytics alongside IFRS 16 leases, Capital Work in Progress, PPE revaluations and zero-net cost allocations."
+        sub="Working capital, break-even and expected cash, with leases, capital projects, changes in asset value and costs shared between departments."
         actions={
           canApprove ? (
             <Button variant="primary" onClick={() => setShowLease(true)}>
-              New lease contract
+              New lease
             </Button>
           ) : undefined
         }
@@ -156,13 +157,17 @@ export default function ManagementAccountingPage() {
               <strong>
                 <Money kobo={q.data.analytics.netWorkingCapitalKobo} />
               </strong>
-              <p className="muted small">Cash + AR + Stock − AP</p>
+              <p className="muted small">
+                Cash, stock and what customers owe you, less what you owe suppliers
+              </p>
             </Card>
-            <Card title="Projected cash (forecast)">
+            <Card title="Expected cash">
               <strong>
                 <Money kobo={q.data.analytics.projectedCashKobo} />
               </strong>
-              <p className="muted small">Non-GL estimate (Cash + Open AR − Open AP)</p>
+              <p className="muted small">
+                An estimate: cash, plus unpaid invoices, less unpaid bills
+              </p>
             </Card>
             <Card title="Break-even revenue">
               {q.data.analytics.breakEven.valid &&
@@ -172,22 +177,22 @@ export default function ManagementAccountingPage() {
                     <Money kobo={q.data.analytics.breakEven.breakEvenRevenueKobo} />
                   </strong>
                   <p className="muted small">
-                    CM ratio:{' '}
+                    Kept from each sale after variable costs:{' '}
                     {((q.data.analytics.breakEven.contributionMarginRatioBp ?? 0) / 100).toFixed(1)}
                     %
                   </p>
                 </>
               ) : (
                 <p className="muted small">
-                  {q.data.analytics.breakEven.reason ?? 'Insufficient data'}
+                  {q.data.analytics.breakEven.reason ?? 'Not enough data yet'}
                 </p>
               )}
             </Card>
           </div>
 
-          <Card title="IFRS 16 leases (ROU asset & liability)">
+          <Card title="Leases">
             {q.data.leases.length === 0 ? (
-              <p className="muted small">No recognised lease contracts yet.</p>
+              <p className="muted small">No leases yet.</p>
             ) : (
               <div className="table-wrap" tabIndex={0} role="region" aria-label="Leases">
                 <table className="table">
@@ -196,8 +201,8 @@ export default function ManagementAccountingPage() {
                       <th>Lease</th>
                       <th>Lessor</th>
                       <th>Term</th>
-                      <th className="num-col">ROU carrying</th>
-                      <th className="num-col">Liability</th>
+                      <th className="num-col">Value left to use</th>
+                      <th className="num-col">Still owed</th>
                       <th>Status</th>
                       <th>
                         <span className="visually-hidden">Action</span>
@@ -223,7 +228,7 @@ export default function ManagementAccountingPage() {
                         </td>
                         <td>
                           <Badge tone={l.status === 'active' ? 'info' : 'success'}>
-                            {l.status}
+                            {plainLabel(l.status)}
                           </Badge>
                         </td>
                         <td>
@@ -294,7 +299,7 @@ export default function ManagementAccountingPage() {
             )}
           </Card>
 
-          <Card title="Capital Work in Progress (1511 CWIP)">
+          <Card title="Capital projects">
             {canCreate && (
               <div className="actions">
                 <Button
@@ -326,15 +331,15 @@ export default function ManagementAccountingPage() {
               </div>
             )}
             {q.data.cwipProjects.length === 0 ? (
-              <p className="muted small">No capital work-in-progress projects recorded yet.</p>
+              <p className="muted small">No capital projects yet.</p>
             ) : (
-              <div className="table-wrap" tabIndex={0} role="region" aria-label="CWIP projects">
+              <div className="table-wrap" tabIndex={0} role="region" aria-label="Capital projects">
                 <table className="table">
                   <thead>
                     <tr>
                       <th>Project</th>
-                      <th>Target asset</th>
-                      <th className="num-col">Accumulated</th>
+                      <th>Asset account</th>
+                      <th className="num-col">Spent so far</th>
                       <th>Status</th>
                       <th>
                         <span className="visually-hidden">Action</span>
@@ -355,7 +360,7 @@ export default function ManagementAccountingPage() {
                         </td>
                         <td>
                           <Badge tone={c.status === 'commissioned' ? 'success' : 'warning'}>
-                            {c.status}
+                            {plainLabel(c.status)}
                           </Badge>
                         </td>
                         <td>
@@ -538,7 +543,7 @@ export default function ManagementAccountingPage() {
             )}
           </Card>
 
-          <Card title="PPE revaluations & impairments (AT98)">
+          <Card title="Changes in asset value">
             {canApprove && (
               <div className="actions">
                 <Button
@@ -581,7 +586,7 @@ export default function ManagementAccountingPage() {
               </div>
             )}
             {q.data.revaluations.length === 0 ? (
-              <p className="muted small">No PPE revaluations or impairments posted yet.</p>
+              <p className="muted small">No changes in asset value yet.</p>
             ) : (
               <div className="table-wrap" tabIndex={0} role="region" aria-label="Revaluations">
                 <table className="table">
@@ -607,7 +612,7 @@ export default function ManagementAccountingPage() {
                         </td>
                         <td>
                           <Badge tone={r.kind === 'revaluation_up' ? 'success' : 'danger'}>
-                            {r.kind === 'revaluation_up' ? 'Upward (OCI)' : 'Impairment'}
+                            {r.kind === 'revaluation_up' ? 'Worth more' : 'Worth less'}
                           </Badge>
                         </td>
                         <td className="small">{r.valuer}</td>
@@ -625,7 +630,7 @@ export default function ManagementAccountingPage() {
       )}
 
       {showLease && (
-        <Modal open title="Recognise IFRS 16 lease" onClose={() => setShowLease(false)}>
+        <Modal open title="New lease" onClose={() => setShowLease(false)}>
           <form
             className="stack"
             onSubmit={(e) => {
@@ -646,7 +651,7 @@ export default function ManagementAccountingPage() {
                 setShowLease(false);
                 setLTitle('');
                 setLessor('');
-                toast(savedMessage(r, 'Lease recognised on balance sheet'), 'success');
+                toast(savedMessage(r, 'Lease added to the books'), 'success');
               });
             }}
           >
@@ -674,7 +679,7 @@ export default function ManagementAccountingPage() {
             </label>
             <div className="row" style={{ gap: '0.75rem' }}>
               <label className="field" htmlFor="ls-date">
-                <span>Commencement date</span>
+                <span>Start date</span>
                 <input
                   id="ls-date"
                   className="input"
@@ -700,7 +705,7 @@ export default function ManagementAccountingPage() {
             </div>
             <div className="row" style={{ gap: '0.75rem' }}>
               <label className="field" htmlFor="ls-val">
-                <span>Initial ROU / liability value (₦)</span>
+                <span>Value of the lease today (₦)</span>
                 <input
                   id="ls-val"
                   className="input"
@@ -731,7 +736,7 @@ export default function ManagementAccountingPage() {
                 Cancel
               </Button>
               <Button type="submit" variant="primary" loading={submit.pending}>
-                Recognise lease
+                Add lease
               </Button>
             </div>
           </form>

@@ -11,6 +11,7 @@ import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { bankCodeFor, fail, lagosDate, nextNumber } from './shared.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -259,14 +260,14 @@ export class PettyCashService {
           throw fail(
             'EXCEEDS_VOUCHER_LIMIT',
             422,
-            `Amount exceeds the single voucher limit of ${singleLimit} kobo`,
+            `Amount exceeds the single voucher limit of ${formatNaira(singleLimit)}`,
           );
         }
         if (amount > balance) {
           throw fail(
             'INSUFFICIENT_PETTY_CASH',
             409,
-            `Petty cash balance is ${balance} kobo, which is not enough for ${amount} kobo`,
+            `Petty cash balance is ${formatNaira(balance)}, which is not enough for ${formatNaira(amount)}`,
           );
         }
         const expAcc = (
@@ -306,7 +307,7 @@ export class PettyCashService {
           throw fail(
             'EXCEEDS_FLOAT_LIMIT',
             409,
-            `Transfer would raise petty cash to ${balance + amount} kobo, above the float limit of ${floatLimit} kobo`,
+            `Transfer would raise petty cash to ${formatNaira(balance + amount)}, above the float limit of ${formatNaira(floatLimit)}`,
           );
         }
         const bankCode = await bankCodeFor(tx, 'bank_transfer', input.bankAccountId);

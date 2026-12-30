@@ -10,6 +10,7 @@ import {
   Skeleton,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { type ChangeEvent, type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api, apiFile, saveFile } from '@/lib/api';
@@ -263,7 +264,7 @@ export default function DocumentsPage() {
                     <td>{d.file_name}</td>
                     <td>{d.folder_name ?? 'Root'}</td>
                     <td>
-                      <Badge tone="info">{d.category}</Badge>
+                      <Badge tone="info">{plainLabel(d.category)}</Badge>
                     </td>
                     <td>
                       <Badge tone="neutral">v{d.version}</Badge>

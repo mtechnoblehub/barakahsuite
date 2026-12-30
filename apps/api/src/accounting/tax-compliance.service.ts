@@ -22,6 +22,7 @@ import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { PostingRequestsService } from './posting-requests.service.js';
 import { fail, lagosDate, nextNumber } from './shared.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -320,7 +321,7 @@ export class TaxComplianceService {
       category: 'financial',
       entityType: 'tax_filing',
       entityId: id,
-      summary: `Accrued ${f.number} (${amount} kobo)`,
+      summary: `Accrued ${f.number} (${formatNaira(amount)})`,
     });
 
     return { id, accrualEntryId: entry.id, assessedKobo: amount.toString() };
@@ -480,7 +481,7 @@ export class TaxComplianceService {
       category: 'financial',
       entityType: 'deferred_tax_item',
       entityId: id,
-      summary: `Deferred tax ${calc.kind}: ${input.title} (${calc.amountKobo} kobo)`,
+      summary: `Deferred tax ${calc.kind}: ${input.title} (${formatNaira(calc.amountKobo)})`,
     });
 
     return {

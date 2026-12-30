@@ -14,6 +14,7 @@ import {
   Stat,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -199,7 +200,7 @@ export default function PayrollRunsPage() {
                       </Link>
                     </td>
                     <td>{fmtPeriod(r.periodYear, r.periodMonth)}</td>
-                    <td>{r.runType.replace('_', ' ')}</td>
+                    <td>{plainLabel(r.runType)}</td>
                     <td>{r.departmentName ?? r.branchName ?? 'All staff'}</td>
                     <td className="num-col">{r.employeeCount}</td>
                     <td className="num-col">
@@ -212,7 +213,7 @@ export default function PayrollRunsPage() {
                     </td>
                     <td>
                       <Badge tone={RUN_STATUS_TONE[r.status] ?? 'neutral'}>
-                        {r.status.replace('_', ' ')}
+                        {plainLabel(r.status)}
                       </Badge>
                     </td>
                   </tr>

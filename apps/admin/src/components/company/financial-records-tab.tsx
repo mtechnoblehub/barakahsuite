@@ -10,6 +10,7 @@ import {
   Icon,
   Skeleton,
   StatusBadge,
+  plainLabel,
 } from '@barakah/ui';
 import { useEffect, useState } from 'react';
 import { ApiError, download, get } from '@/lib/api';
@@ -439,7 +440,7 @@ export function FinancialRecordsTab({ companyId }: { companyId: string }) {
                       <code>{a.code}</code>
                     </td>
                     <td>{a.name}</td>
-                    <td style={{ textTransform: 'capitalize' }}>{a.type}</td>
+                    <td style={{ textTransform: 'capitalize' }}>{plainLabel(a.type)}</td>
                     <td className="num num-col">{formatNaira(a.debit_kobo)}</td>
                     <td className="num num-col">{formatNaira(a.credit_kobo)}</td>
                   </tr>
@@ -555,7 +556,7 @@ export function FinancialRecordsTab({ companyId }: { companyId: string }) {
                         <div className="small muted">{r.received_date}</div>
                       </td>
                       <td>{r.customer_name ?? '—'}</td>
-                      <td style={{ textTransform: 'capitalize' }}>{r.method.replace('_', ' ')}</td>
+                      <td style={{ textTransform: 'capitalize' }}>{plainLabel(r.method)}</td>
                       <td className="num num-col">{formatNaira(r.amount)}</td>
                     </tr>
                   ))}

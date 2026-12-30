@@ -11,6 +11,7 @@ import {
   SelectField,
   Skeleton,
   Stat,
+  plainLabel,
 } from '@barakah/ui';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -197,7 +198,7 @@ export default function RecruitmentPage() {
                     <td>{JOB_TYPES[j.employmentType] ?? j.employmentType}</td>
                     <td>{j.deadline ? showDate(j.deadline) : '—'}</td>
                     <td>
-                      <Badge tone={JOB_TONE[j.status]}>{j.status}</Badge>
+                      <Badge tone={JOB_TONE[j.status]}>{plainLabel(j.status)}</Badge>
                     </td>
                     <td className="num-col">{j.applications}</td>
                     <td className="num-col">{j.shortlisted}</td>

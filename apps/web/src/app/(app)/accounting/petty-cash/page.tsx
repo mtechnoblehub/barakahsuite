@@ -11,6 +11,7 @@ import {
   PageHead,
   Skeleton,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -104,8 +105,8 @@ export default function PettyCashPage() {
   return (
     <>
       <PageHead
-        title="Petty cash imprest"
-        sub="Manage authorised petty cash floats, post expense vouchers and replenish imprest funds from the bank without duplicating expenses."
+        title="Petty cash"
+        sub="Keep cash for small costs, record what it is spent on, and top it up from the bank."
         actions={
           canManage ? (
             <Button variant="primary" onClick={() => setShowNewFund(true)}>
@@ -121,7 +122,7 @@ export default function PettyCashPage() {
         <Alert tone="danger">{q.error.message}</Alert>
       ) : q.data.funds.length === 0 ? (
         <EmptyState title="No petty cash funds yet">
-          Create an imprest petty cash fund with an authorised float limit to get started.
+          Create a petty cash fund and set the most it can hold.
         </EmptyState>
       ) : (
         <div className="stack">
@@ -173,7 +174,7 @@ export default function PettyCashPage() {
                               { name: 'name', label: 'Fund name', value: f.name, min: 2 },
                               {
                                 name: 'floatLimitKobo',
-                                label: 'Float limit (₦)',
+                                label: 'Most it can hold (₦)',
                                 kind: 'money',
                                 value: formatNaira(f.floatLimitKobo, { symbol: false }),
                               },
@@ -261,7 +262,9 @@ export default function PettyCashPage() {
                         <td>{v.date}</td>
                         <td>{v.fundName}</td>
                         <td>
-                          <Badge tone={v.kind === 'expense' ? 'warning' : 'info'}>{v.kind}</Badge>
+                          <Badge tone={v.kind === 'expense' ? 'warning' : 'info'}>
+                            {plainLabel(v.kind)}
+                          </Badge>
                         </td>
                         <td>
                           {v.description}
@@ -275,7 +278,7 @@ export default function PettyCashPage() {
                         </td>
                         <td>
                           <Badge tone={v.status === 'posted' ? 'success' : 'neutral'}>
-                            {v.status}
+                            {plainLabel(v.status)}
                           </Badge>
                         </td>
                         <td>
@@ -343,7 +346,7 @@ export default function PettyCashPage() {
               />
             </label>
             <label className="field" htmlFor="pc-float">
-              <span>Imprest float limit (₦)</span>
+              <span>Most it can hold (₦)</span>
               <input
                 id="pc-float"
                 className="input"
@@ -416,9 +419,9 @@ export default function PettyCashPage() {
                 value={kind}
                 onChange={(e) => setKind(e.target.value as 'fund' | 'expense' | 'replenish')}
               >
-                <option value="fund">Fund initial float (bank transfer)</option>
-                <option value="expense">Pay petty cash expense</option>
-                <option value="replenish">Replenish imprest float (bank transfer)</option>
+                <option value="fund">Put in the first money from the bank</option>
+                <option value="expense">Pay a small cost</option>
+                <option value="replenish">Top up from the bank</option>
               </select>
             </label>
             <label className="field" htmlFor="pcv-date">

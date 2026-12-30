@@ -62,6 +62,7 @@ import {
   requisitionLines,
 } from './sales.logic.js';
 import { toMilli, type Actor } from './sales.service.js';
+import { formatNaira } from '../notifications/format.js';
 
 type BillLineIn = z.infer<typeof billSchema>['lines'][number];
 
@@ -790,7 +791,11 @@ export class PurchasesService implements OnModuleInit {
       const outstanding = BigInt(b.total) - (await this.settledOf(tx, b.id));
       if (p.amount <= 0n) throw fail('INVALID_AMOUNT', 422, 'Amounts must be above zero');
       if (p.amount > outstanding)
-        throw fail('OVER_ALLOCATION', 409, `${b.number} has only ${outstanding} kobo outstanding`);
+        throw fail(
+          'OVER_ALLOCATION',
+          409,
+          `${b.number} has only ${formatNaira(outstanding)} outstanding`,
+        );
       await tx.query(
         `INSERT INTO payables_allocations (id, tenant_id, bill_id, contact_id, source_type, source_id, amount, created_by, entry_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [
@@ -1278,7 +1283,7 @@ export class PurchasesService implements OnModuleInit {
         throw fail(
           'INSUFFICIENT_CREDIT',
           409,
-          `Only ${BigInt(src.amount) - used} kobo is left to apply`,
+          `Only ${formatNaira(BigInt(src.amount) - used)} is left to apply`,
         );
       const entryId = await releaseHeld(tx, this.posting, a, {
         type: creditType,
@@ -1324,7 +1329,7 @@ export class PurchasesService implements OnModuleInit {
       throw fail(
         'CREDIT_EXCEEDS_BILL',
         409,
-        `Credit notes against ${bill.number} cannot add up to more than the bill (${bill.total} kobo, ${done} already credited)`,
+        `Credit notes against ${bill.number} cannot add up to more than the bill (${formatNaira(bill.total)}, ${formatNaira(done)} already credited)`,
       );
   }
 

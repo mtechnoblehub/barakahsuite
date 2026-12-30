@@ -14,6 +14,7 @@ import {
   Stat,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -178,9 +179,7 @@ export default function AssetDetailPage() {
         sub={`${a.categoryName} · ${a.depreciationMethod.replace('_', ' ')} (${a.usefulLifeMonths} months) · ${a.acquisitionType === 'donated' ? `Donated${a.donorName ? ` by ${a.donorName}` : ''}, received` : a.acquisitionType === 'built' ? 'Built, completed' : 'Purchased'} ${showDate(a.purchaseDate)}`}
         actions={
           <div className="actions">
-            <Badge tone={ASSET_STATUS_TONE[a.status] ?? 'neutral'}>
-              {a.status.replace('_', ' ')}
-            </Badge>
+            <Badge tone={ASSET_STATUS_TONE[a.status] ?? 'neutral'}>{plainLabel(a.status)}</Badge>
             <Link href="/assets" className="btn btn-ghost">
               Back to register
             </Link>

@@ -6,6 +6,7 @@ import {
 } from '@barakah/contracts';
 import { Alert, Badge, Button, Card, EmptyState, Money, PageHead, Skeleton } from '@barakah/ui';
 import { useState } from 'react';
+import { showDate } from '@/lib/invoice-form';
 import { apiFile, saveFile } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -52,30 +53,30 @@ export default function VouchersWorkspacePage() {
   return (
     <>
       <PageHead
-        title="Voucher workspace & OCI"
-        sub="Filter posted Receipt, Payment, Contra, Journal, Revaluation, Write-off and Closing vouchers with printable PDF evidence alongside Total Comprehensive Income (OCI)."
+        title="Vouchers"
+        sub="Every posted entry as a voucher you can print, with your total income for the period."
       />
 
       {ociQ.data && (
-        <Card title={`Total Comprehensive Income (${ociQ.data.from} to ${ociQ.data.to})`}>
+        <Card title={`Total income, ${showDate(ociQ.data.from)} to ${showDate(ociQ.data.to)}`}>
           <div className="muted small" style={{ marginBottom: '0.5rem' }}>
-            Framework: {ociQ.data.frameworkLabel}
+            Accounting framework: {ociQ.data.frameworkLabel}
           </div>
           <div className="row small" style={{ gap: '1.5rem', flexWrap: 'wrap' }}>
             <span>
-              Net profit/loss:{' '}
+              Profit or loss:{' '}
               <strong>
                 <Money kobo={ociQ.data.netProfitKobo} />
               </strong>
             </span>
             <span>
-              Other comprehensive income (OCI):{' '}
+              Changes in asset and currency values:{' '}
               <strong>
                 <Money kobo={ociQ.data.totalOciKobo} />
               </strong>
             </span>
             <span>
-              Total comprehensive income:{' '}
+              Total:{' '}
               <strong>
                 <Money kobo={ociQ.data.totalComprehensiveIncomeKobo} />
               </strong>
@@ -106,7 +107,7 @@ export default function VouchersWorkspacePage() {
         <Alert tone="danger">{q.error.message}</Alert>
       ) : q.data.vouchers.length === 0 ? (
         <EmptyState title="No posted vouchers found">
-          Posted general ledger entries appear here automatically as printable vouchers.
+          Posted entries appear here as vouchers you can print.
         </EmptyState>
       ) : (
         <div
@@ -120,8 +121,8 @@ export default function VouchersWorkspacePage() {
               <tr>
                 <th>Voucher</th>
                 <th>Date</th>
-                <th>Category &amp; Type</th>
-                <th>Narration</th>
+                <th>Type</th>
+                <th>Description</th>
                 <th className="num-col">Amount</th>
                 <th>
                   <span className="visually-hidden">PDF</span>
@@ -135,12 +136,10 @@ export default function VouchersWorkspacePage() {
                     <strong>{v.voucherNumber}</strong>
                     {v.postedBy && <div className="muted small">{v.postedBy}</div>}
                   </td>
-                  <td>{v.date}</td>
+                  <td>{showDate(v.date)}</td>
                   <td>
                     <Badge tone="info">{v.categoryLabel}</Badge>
-                    <div className="muted small">
-                      {v.journalType} · {v.journalTypeLabel}
-                    </div>
+                    <div className="muted small">{v.journalTypeLabel}</div>
                   </td>
                   <td>{v.memo}</td>
                   <td className="num-col">

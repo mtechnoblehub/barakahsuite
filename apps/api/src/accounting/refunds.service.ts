@@ -10,6 +10,7 @@ import { DbService, type Tx } from '../db/db.service.js';
 import { CREDIT_SOURCES, creditUsed, takeHeld } from './credits.js';
 import { holding, type Method } from './sales.logic.js';
 import { bankCodeFor, ensureMapped, fail, lagosDate, lockContact, nextNumber } from './shared.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -87,7 +88,7 @@ export class RefundsService {
     if (amount <= 0n) throw fail('INVALID_AMOUNT', 422, 'The amount must be above zero');
     const left = BigInt(src.amount) - (await creditUsed(tx, i.sourceType, i.sourceId)).used;
     if (amount > left)
-      throw fail('INSUFFICIENT_CREDIT', 409, `Only ${left} kobo is left to refund`);
+      throw fail('INSUFFICIENT_CREDIT', 409, `Only ${formatNaira(left)} is left to refund`);
 
     const fromAdvance = await takeHeld(tx, i.sourceType, i.sourceId, amount);
     if (fromAdvance > 0n) await ensureMapped(tx, a.tenantId, [s.held]);

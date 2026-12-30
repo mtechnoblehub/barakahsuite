@@ -12,6 +12,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
@@ -274,7 +275,7 @@ export default function QhsePage() {
                         <strong>{i.title}</strong>
                         <div className="small muted">{i.location}</div>
                       </td>
-                      <td>{i.incident_type.replace('_', ' ')}</td>
+                      <td>{plainLabel(i.incident_type)}</td>
                       <td>
                         <Badge
                           tone={
@@ -285,7 +286,7 @@ export default function QhsePage() {
                                 : 'info'
                           }
                         >
-                          {i.severity}
+                          {plainLabel(i.severity)}
                         </Badge>
                       </td>
                       <td>{i.occurred_at}</td>

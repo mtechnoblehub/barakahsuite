@@ -258,6 +258,29 @@ a.link {
   gap: var(--s-2);
   flex-wrap: wrap;
 }
+/* Blocks one under the other, and things side by side. `:where` keeps these below every other rule, so a page or part
+   that sets its own layout keeps it. A `.table-wrap.stack` is something else: a table that turns into cards on phones. */
+:where(:is(div, section, form).stack:not(.table-wrap, .card, .kanban, .row)) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--s-4);
+}
+:where(:is(div, section, form).stack:not(.table-wrap, .card, .kanban, .row):has(> .card)) {
+  gap: var(--s-5);
+}
+:where(:is(div, section, form).stack:not(.table-wrap) > :is(.btn, .badge)) {
+  justify-self: start;
+}
+:where(.row) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+:where(.row > .field) {
+  flex: 1 1 12rem;
+}
 .stats {
   display: grid;
   gap: var(--s-4);

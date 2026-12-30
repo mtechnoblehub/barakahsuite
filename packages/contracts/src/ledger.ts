@@ -317,7 +317,7 @@ export const JOURNAL_TYPES = {
   J43: 'Payment return/recall and chargeback',
   J44: 'Provision recognition, utilisation and release',
   J45: 'Restricted fund transfer and release',
-  J46: 'Asset or investment revaluation and OCI',
+  J46: 'Asset or investment revaluation',
   J47: 'Deferred revenue recognition and contract adjustments',
   J48: 'Opening balance migration adjustments',
   J49: 'Grant recognition and release',

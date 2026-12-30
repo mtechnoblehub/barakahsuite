@@ -16,6 +16,7 @@ import {
   Stat,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -163,9 +164,7 @@ export default function PayrollRunDetailPage() {
         title={`${run.number} — ${fmtPeriod(run.periodYear, run.periodMonth)}`}
         sub={`${run.runType.replace('_', ' ')} · ${run.departmentName ?? run.branchName ?? 'All staff'} · Prepared by ${run.createdByName ?? '—'}`}
         actions={
-          <Badge tone={RUN_STATUS_TONE[run.status] ?? 'neutral'}>
-            {run.status.replace('_', ' ')}
-          </Badge>
+          <Badge tone={RUN_STATUS_TONE[run.status] ?? 'neutral'}>{plainLabel(run.status)}</Badge>
         }
       />
 
@@ -459,7 +458,9 @@ export default function PayrollRunDetailPage() {
                       {ad.employeeName} <span className="muted">({ad.staffNo})</span>
                     </td>
                     <td>
-                      <Badge tone={ad.kind === 'earning' ? 'success' : 'warning'}>{ad.kind}</Badge>
+                      <Badge tone={ad.kind === 'earning' ? 'success' : 'warning'}>
+                        {plainLabel(ad.kind)}
+                      </Badge>
                     </td>
                     <td>{ad.label}</td>
                     <td className="num-col">
@@ -683,7 +684,7 @@ export default function PayrollRunDetailPage() {
                               : 'info'
                         }
                       >
-                        {l.kind.replace('_', ' ')}
+                        {plainLabel(l.kind)}
                       </Badge>
                     </td>
                     <td className="num-col">

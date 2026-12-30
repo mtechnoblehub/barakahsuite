@@ -17,6 +17,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { STOCK_UNITS } from '@barakah/contracts';
 import { useQueryClient } from '@tanstack/react-query';
@@ -147,7 +148,7 @@ export default function DonatedItemsPage() {
                   <tr key={i.id}>
                     <td>
                       <strong>{i.name}</strong>
-                      {i.category && <div className="small muted">{i.category}</div>}
+                      {i.category && <div className="small muted">{plainLabel(i.category)}</div>}
                       {i.description && <div className="small muted">{i.description}</div>}
                     </td>
                     <td>{i.unit}</td>

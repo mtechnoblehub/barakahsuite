@@ -11,6 +11,7 @@ import {
   Skeleton,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -147,7 +148,7 @@ export default function AssetCategoriesPage() {
                       {c.assetClass === 'intangible' ? (
                         <Badge tone="warning">amortized</Badge>
                       ) : (
-                        <Badge tone="info">{c.depreciationMethod.replace('_', ' ')}</Badge>
+                        <Badge tone="info">{plainLabel(c.depreciationMethod)}</Badge>
                       )}
                     </td>
                     <td className="num-col">{c.usefulLifeMonths} months</td>

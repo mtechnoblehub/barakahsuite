@@ -17,6 +17,7 @@ import {
   PageHead,
   Skeleton,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -89,18 +90,18 @@ export default function MemorandumRegistersPage() {
   const q = useApi<MemorandumResponse>(path, undefined, { enabled: allowed });
 
   if (!allowed) {
-    return <Alert tone="warning">You do not have permission to view memorandum registers.</Alert>;
+    return <Alert tone="warning">You do not have permission to view off-ledger records.</Alert>;
   }
 
   return (
     <>
       <PageHead
-        title="Memorandum registers (M01–M09)"
-        sub="Off-ledger tracking for commitments, off-balance-sheet AUM, collateral, contingencies, post-dated instruments and disclosure items. Records here never post to the general ledger."
+        title="Off-ledger records"
+        sub="Things to keep an eye on that are not in your books yet, such as promises, guarantees, collateral and post-dated cheques. Nothing here changes your books."
         actions={
           canCreate ? (
             <Button variant="primary" onClick={() => setShowAdd(true)}>
-              New memorandum record
+              New record
             </Button>
           ) : undefined
         }
@@ -116,7 +117,7 @@ export default function MemorandumRegistersPage() {
           }}
         >
           {q.data.registers.map((r) => (
-            <Card key={r.code} title={`${r.code} · ${r.openCount} open`}>
+            <Card key={r.code} title={`${r.openCount} open`}>
               <p className="muted small" style={{ marginBottom: '0.5rem' }}>
                 {r.label}
               </p>
@@ -135,10 +136,10 @@ export default function MemorandumRegistersPage() {
           value={filterCode}
           onChange={(e) => setFilterCode(e.target.value)}
         >
-          <option value="">All registers (M01–M09)</option>
+          <option value="">All records</option>
           {MEMORANDUM_REGISTER_CODES.map((c) => (
             <option key={c} value={c}>
-              {c} — {MEMORANDUM_REGISTERS[c]}
+              {MEMORANDUM_REGISTERS[c]}
             </option>
           ))}
         </select>
@@ -151,7 +152,7 @@ export default function MemorandumRegistersPage() {
           <option value="">All statuses</option>
           <option value="open">Open</option>
           <option value="cleared">Cleared</option>
-          <option value="recognised">Recognised on GL</option>
+          <option value="recognised">Added to the books</option>
           <option value="expired">Expired</option>
           <option value="cancelled">Cancelled</option>
         </select>
@@ -162,7 +163,7 @@ export default function MemorandumRegistersPage() {
       ) : q.isError ? (
         <Alert tone="danger">{q.error.message}</Alert>
       ) : q.data.records.length === 0 ? (
-        <EmptyState title="No memorandum records found">
+        <EmptyState title="No records found">
           Record commitments, post-dated instruments, collateral or disclosure items without
           touching the general ledger.
         </EmptyState>
@@ -171,12 +172,12 @@ export default function MemorandumRegistersPage() {
           className="table-wrap stack"
           tabIndex={0}
           role="region"
-          aria-label="Memorandum records"
+          aria-label="Off-ledger records"
         >
           <table className="table">
             <thead>
               <tr>
-                <th>Register</th>
+                <th>Kind</th>
                 <th>Reference &amp; title</th>
                 <th>Counterparty</th>
                 <th>Dates</th>
@@ -191,7 +192,9 @@ export default function MemorandumRegistersPage() {
               {q.data.records.map((r) => (
                 <tr key={r.id}>
                   <td>
-                    <Badge tone="info">{r.registerCode}</Badge>
+                    <span className="small">
+                      {MEMORANDUM_REGISTERS[r.registerCode as MemorandumRegisterCode]}
+                    </span>
                   </td>
                   <td>
                     <strong>{r.reference}</strong>
@@ -211,7 +214,9 @@ export default function MemorandumRegistersPage() {
                     )}
                   </td>
                   <td>
-                    <Badge tone={r.status === 'open' ? 'warning' : 'success'}>{r.status}</Badge>
+                    <Badge tone={r.status === 'open' ? 'warning' : 'success'}>
+                      {plainLabel(r.status)}
+                    </Badge>
                     {r.closeReason && <div className="muted small">{r.closeReason}</div>}
                   </td>
                   <td>
@@ -237,7 +242,7 @@ export default function MemorandumRegistersPage() {
       )}
 
       {showAdd && (
-        <Modal open title="New memorandum record" onClose={() => setShowAdd(false)}>
+        <Modal open title="New record" onClose={() => setShowAdd(false)}>
           <form
             className="stack"
             onSubmit={(e) => {
@@ -263,13 +268,13 @@ export default function MemorandumRegistersPage() {
                 setCounterparty('');
                 setAmountMajor('0');
                 setNotes('');
-                toast('Memorandum record saved (off-ledger)', 'success');
+                toast('Record saved', 'success');
               });
             }}
           >
             {submit.message && <Alert tone="danger">{submit.message}</Alert>}
             <label className="field" htmlFor="mem-reg">
-              <span>Register</span>
+              <span>Kind</span>
               <select
                 id="mem-reg"
                 className="input"
@@ -278,7 +283,7 @@ export default function MemorandumRegistersPage() {
               >
                 {MEMORANDUM_REGISTER_CODES.map((c) => (
                   <option key={c} value={c}>
-                    {c} — {MEMORANDUM_REGISTERS[c]}
+                    {MEMORANDUM_REGISTERS[c]}
                   </option>
                 ))}
               </select>
@@ -369,7 +374,7 @@ export default function MemorandumRegistersPage() {
                 Cancel
               </Button>
               <Button type="submit" variant="primary" loading={submit.pending}>
-                Save off-ledger record
+                Save record
               </Button>
             </div>
           </form>
@@ -389,7 +394,7 @@ export default function MemorandumRegistersPage() {
                 });
                 await qc.invalidateQueries();
                 setClosing(null);
-                toast('Memorandum record updated', 'success');
+                toast('Record updated', 'success');
               });
             }}
           >
@@ -407,7 +412,7 @@ export default function MemorandumRegistersPage() {
                 }
               >
                 <option value="cleared">Cleared</option>
-                <option value="recognised">Recognised on GL</option>
+                <option value="recognised">Added to the books</option>
                 <option value="expired">Expired</option>
                 <option value="cancelled">Cancelled</option>
               </select>
@@ -421,7 +426,7 @@ export default function MemorandumRegistersPage() {
                 minLength={3}
                 value={closeReason}
                 onChange={(e) => setCloseReason(e.target.value)}
-                placeholder="Explain why this memorandum item is being closed"
+                placeholder="Why it is being closed"
               />
             </label>
             <div className="actions">

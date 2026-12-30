@@ -22,6 +22,7 @@ import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { PostingRequestsService } from './posting-requests.service.js';
 import { bankCodeFor, fail, nextNumber } from './shared.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -415,7 +416,7 @@ export class ManagementAccountingService {
         throw fail(
           'EXCEEDS_LEASE_LIABILITY',
           409,
-          `Principal exceeds remaining lease liability of ${carrying} kobo`,
+          `That is more than is still owed on the lease: ${formatNaira(carrying)}`,
         );
       }
 
@@ -490,7 +491,7 @@ export class ManagementAccountingService {
         throw fail(
           'EXCEEDS_ROU_CARRYING',
           409,
-          `Depreciation exceeds remaining ROU carrying value of ${remaining} kobo`,
+          `The lease has less value left than that: ${formatNaira(remaining)}`,
         );
       }
 
@@ -503,7 +504,7 @@ export class ManagementAccountingService {
         sourceType: 'lease_depreciation',
         sourceId: evId,
         currency: 'NGN',
-        memo: `ROU asset depreciation ${l.number}: ${l.title}`,
+        memo: `Lease depreciation ${l.number}: ${l.title}`,
         postedBy: a.userId,
         journalType: 'J17',
         lines: [
@@ -588,9 +589,9 @@ export class ManagementAccountingService {
           [projectId],
         )
       ).rows[0];
-      if (!p) throw fail('CWIP_NOT_FOUND', 404, 'CWIP project not found');
+      if (!p) throw fail('CWIP_NOT_FOUND', 404, 'Capital project not found');
       if (p.status !== 'in_progress')
-        throw fail('CWIP_NOT_ACTIVE', 409, 'This CWIP project is already closed');
+        throw fail('CWIP_NOT_ACTIVE', 409, 'This capital project is already closed');
 
       const bank = await this.resolveBank(tx, input.bankAccountId);
       const amt = BigInt(input.amountKobo);
@@ -602,7 +603,7 @@ export class ManagementAccountingService {
         sourceType: 'cwip_spend',
         sourceId: spendId,
         currency: 'NGN',
-        memo: `CWIP ${p.number}: ${input.description}`,
+        memo: `Capital project ${p.number}: ${input.description}`,
         postedBy: a.userId,
         journalType: 'J16',
         lines: [
@@ -632,12 +633,12 @@ export class ManagementAccountingService {
           [projectId],
         )
       ).rows[0];
-      if (!p) throw fail('CWIP_NOT_FOUND', 404, 'CWIP project not found');
+      if (!p) throw fail('CWIP_NOT_FOUND', 404, 'Capital project not found');
       if (p.status !== 'in_progress')
-        throw fail('CWIP_NOT_ACTIVE', 409, 'This CWIP project is already closed');
+        throw fail('CWIP_NOT_ACTIVE', 409, 'This capital project is already closed');
       const total = BigInt(p.accumulated_kobo);
       if (total <= 0n)
-        throw fail('ZERO_CWIP', 422, 'Cannot commission a CWIP project with zero accumulated cost');
+        throw fail('ZERO_CWIP', 422, 'Record what was spent on the project before you finish it');
 
       // TX092: Dr Target PPE / Cr 1511 CWIP
       const entry = await this.posting.post(tx, a.tenantId, {
@@ -777,7 +778,7 @@ export class ManagementAccountingService {
       category: 'financial',
       entityType: 'asset_revaluation',
       entityId: id,
-      summary: `${number}: ${input.kind} of ${amt} kobo (${input.valuer})`,
+      summary: `${number}: ${input.kind} of ${formatNaira(amt)} (${input.valuer})`,
     });
 
     return { id, number, kind: input.kind, amountKobo: amt.toString(), entryId };

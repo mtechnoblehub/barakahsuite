@@ -1,4 +1,5 @@
 'use client';
+import { ENTITY_PROFILES, type EntityProfile } from '@barakah/contracts';
 import {
   Alert,
   Badge,
@@ -9,6 +10,7 @@ import {
   PageHead,
   Skeleton,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -118,7 +120,7 @@ const STATEMENT_LABELS: Record<SnapshotRow['statement_type'], string> = {
   profit_and_loss: 'Profit & Loss',
   balance_sheet: 'Balance Sheet',
   cash_flow: 'Cash Flow',
-  oci: 'Comprehensive Income (OCI)',
+  oci: 'Total income',
   trial_balance: 'Trial Balance',
 };
 
@@ -206,7 +208,7 @@ export default function StandardsAndProductionPage() {
   if (!allowed) {
     return (
       <Alert tone="warning">
-        You do not have permission to view IFRS statements and schedules.
+        You do not have permission to view these statements and schedules.
       </Alert>
     );
   }
@@ -219,8 +221,8 @@ export default function StandardsAndProductionPage() {
   return (
     <>
       <PageHead
-        title="IFRS statements, WIP, R&D & goodwill"
-        sub="Statement of Comprehensive Income (OCI), immutable signed-off report snapshots and restatements, manufacturing WIP batches, IAS 38 intangible R&D schedules, and IFRS 3 business combinations."
+        title="Statements, production, R&D & goodwill"
+        sub="Total income for the period, signed-off copies of your reports, production batches, research and development, and companies you have bought."
       />
 
       {can('accounting:journal:read') && (
@@ -229,11 +231,11 @@ export default function StandardsAndProductionPage() {
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         {(
           [
-            ['oci', 'Comprehensive Income (OCI)'],
-            ['snapshots', 'Snapshots & Restatements'],
-            ['manufacturing', 'Manufacturing & WIP'],
-            ['intangibles', 'Intangible R&D'],
-            ['goodwill', 'Group Goodwill (IFRS 3)'],
+            ['oci', 'Total income'],
+            ['snapshots', 'Signed-off reports'],
+            ['manufacturing', 'Production'],
+            ['intangibles', 'Research & development'],
+            ['goodwill', 'Goodwill'],
           ] as Array<[TabKey, string]>
         ).map(([k, label]) => (
           <Button
@@ -282,13 +284,15 @@ export default function StandardsAndProductionPage() {
           {ociQ.isPending ? (
             <Skeleton lines={5} />
           ) : ociQ.isError ? (
-            <Alert tone="danger">Could not load Statement of Comprehensive Income.</Alert>
+            <Alert tone="danger">Could not load total income.</Alert>
           ) : (
             <>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
                 <Badge tone="neutral">Framework: {ociQ.data.frameworkLabel}</Badge>
                 <Badge tone="neutral">
-                  Entity profile: {ociQ.data.entityProfile.replace(/_/g, ' ')}
+                  Kind of business:{' '}
+                  {ENTITY_PROFILES[ociQ.data.entityProfile as EntityProfile] ??
+                    ociQ.data.entityProfile}
                 </Badge>
                 <Badge tone="neutral">
                   Period: {ociQ.data.from} to {ociQ.data.to}
@@ -314,7 +318,7 @@ export default function StandardsAndProductionPage() {
                     {ociQ.data.otherComprehensiveIncome.length === 0 ? (
                       <tr>
                         <td className="muted">
-                          No Other Comprehensive Income movements in this period
+                          No changes in asset or currency values in this period
                         </td>
                         <td className="num-col">
                           <Money kobo="0" />
@@ -340,7 +344,7 @@ export default function StandardsAndProductionPage() {
                     </tr>
                     <tr>
                       <td>
-                        <strong>Total Comprehensive Income</strong>
+                        <strong>Total income for the period</strong>
                       </td>
                       <td className="num-col">
                         <strong>
@@ -368,7 +372,7 @@ export default function StandardsAndProductionPage() {
             }}
           >
             <div>
-              <strong>Immutable report snapshots & prior-period restatements</strong>
+              <strong>Signed-off reports and corrections</strong>
               <div className="muted" style={{ fontSize: 12 }}>
                 Signed-off financial statements are archived verbatim; restatements create a linked
                 new version with comparative audit history.
@@ -376,22 +380,22 @@ export default function StandardsAndProductionPage() {
             </div>
             {canApprovePeriod && (
               <Button variant="primary" small onClick={() => setShowSnap(true)}>
-                Sign off snapshot
+                Sign off a report
               </Button>
             )}
           </div>
           {extrasQ.isPending ? (
             <Skeleton lines={4} />
           ) : extrasQ.isError ? (
-            <Alert tone="danger">Could not load report snapshots.</Alert>
+            <Alert tone="danger">Could not load signed-off reports.</Alert>
           ) : extrasQ.data.snapshots.length === 0 ? (
-            <p className="muted">No signed-off snapshots archived yet.</p>
+            <p className="muted">No signed-off reports yet.</p>
           ) : (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Snapshot #</th>
+                    <th>Number</th>
                     <th>Statement</th>
                     <th>Period</th>
                     <th>As of</th>
@@ -411,7 +415,7 @@ export default function StandardsAndProductionPage() {
                       <td>v{s.version}</td>
                       <td>
                         <Badge tone={s.status === 'signed_off' ? 'success' : 'warning'}>
-                          {s.status}
+                          {plainLabel(s.status)}
                         </Badge>
                       </td>
                       <td>{s.restatement_reason ?? '—'}</td>
@@ -450,11 +454,10 @@ export default function StandardsAndProductionPage() {
             }}
           >
             <div>
-              <strong>Manufacturing / Work-in-Progress batches</strong>
+              <strong>Production batches</strong>
               <div className="muted" style={{ fontSize: 12 }}>
-                Materials leave stock at cost into work in progress (1303), take on production
-                overhead, and come back into stock as the finished item. Abnormal waste is an
-                expense (5206).
+                Materials leave stock at cost, take on production costs, and come back into stock as
+                the finished item. Unusual waste is an expense.
               </div>
             </div>
             {canCreateJournal && (
@@ -468,18 +471,18 @@ export default function StandardsAndProductionPage() {
           ) : extrasQ.isError ? (
             <Alert tone="danger">Could not load production batches.</Alert>
           ) : extrasQ.data.productionBatches.length === 0 ? (
-            <p className="muted">No manufacturing batches recorded yet.</p>
+            <p className="muted">No production batches yet.</p>
           ) : (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Batch #</th>
+                    <th>Batch</th>
                     <th>Product</th>
                     <th>Started</th>
                     <th className="num-col">Raw materials</th>
                     <th className="num-col">Overhead</th>
-                    <th className="num-col">Abnormal waste</th>
+                    <th className="num-col">Unusual waste</th>
                     <th className="num-col">Finished goods</th>
                     <th>Status</th>
                     <th />
@@ -550,10 +553,10 @@ export default function StandardsAndProductionPage() {
             }}
           >
             <div>
-              <strong>Intangible R&D schedule (IAS 38)</strong>
+              <strong>Research and development</strong>
               <div className="muted" style={{ fontSize: 12 }}>
-                Research costs are expensed immediately (6701); development costs are capitalised
-                (1609) only when feasibility criteria are documented, then amortised (6502 / 1610).
+                Research is an expense straight away. Development becomes an asset only when you
+                record proof that the project can work, and its cost is then spread over its life.
               </div>
             </div>
             {canApproveJournal && (
@@ -565,21 +568,21 @@ export default function StandardsAndProductionPage() {
           {extrasQ.isPending ? (
             <Skeleton lines={4} />
           ) : extrasQ.isError ? (
-            <Alert tone="danger">Could not load intangible R&D projects.</Alert>
+            <Alert tone="danger">Could not load research and development projects.</Alert>
           ) : extrasQ.data.intangibleProjects.length === 0 ? (
-            <p className="muted">No intangible R&D projects created yet.</p>
+            <p className="muted">No research and development projects yet.</p>
           ) : (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Project #</th>
+                    <th>Project</th>
                     <th>Title</th>
                     <th>Phase</th>
-                    <th>Criteria met</th>
-                    <th className="num-col">Expensed (Research)</th>
-                    <th className="num-col">Capitalised (Dev)</th>
-                    <th className="num-col">Amortised</th>
+                    <th>Proof recorded</th>
+                    <th className="num-col">Research cost</th>
+                    <th className="num-col">Development cost</th>
+                    <th className="num-col">Spread so far</th>
                     <th />
                   </tr>
                 </thead>
@@ -592,7 +595,7 @@ export default function StandardsAndProductionPage() {
                         <td>{p.title}</td>
                         <td>
                           <Badge tone={p.phase === 'in_use' ? 'success' : 'neutral'}>
-                            {p.phase}
+                            {plainLabel(p.phase)}
                           </Badge>
                         </td>
                         <td>{p.criteria_met ? 'Yes' : 'No'}</td>
@@ -657,10 +660,10 @@ export default function StandardsAndProductionPage() {
             }}
           >
             <div>
-              <strong>Group business combinations & goodwill (IFRS 3)</strong>
+              <strong>Companies you have bought, and goodwill</strong>
               <div className="muted" style={{ fontSize: 12 }}>
-                Computes goodwill (Consideration + NCI − Fair value of identifiable net assets) or
-                bargain purchase gain on subsidiary acquisition.
+                Goodwill is what you paid, plus the share you do not own, less what the company’s
+                assets were worth. When the assets were worth more, the difference is a gain.
               </div>
             </div>
             {canApprovePeriod && (
@@ -672,23 +675,23 @@ export default function StandardsAndProductionPage() {
           {extrasQ.isPending ? (
             <Skeleton lines={4} />
           ) : extrasQ.isError ? (
-            <Alert tone="danger">Could not load group acquisitions.</Alert>
+            <Alert tone="danger">Could not load the companies you have bought.</Alert>
           ) : extrasQ.data.groupAcquisitions.length === 0 ? (
-            <p className="muted">No subsidiary acquisitions recorded yet.</p>
+            <p className="muted">No companies bought yet.</p>
           ) : (
             <div className="table-wrap">
               <table>
                 <thead>
                   <tr>
-                    <th>Ref #</th>
-                    <th>Subsidiary</th>
+                    <th>Reference</th>
+                    <th>Company</th>
                     <th>Date</th>
                     <th className="num-col">Ownership</th>
-                    <th className="num-col">Consideration</th>
-                    <th className="num-col">NCI</th>
-                    <th className="num-col">Net assets FV</th>
+                    <th className="num-col">Price paid</th>
+                    <th className="num-col">Share you do not own</th>
+                    <th className="num-col">Worth of its assets</th>
                     <th className="num-col">Goodwill</th>
-                    <th className="num-col">Bargain gain</th>
+                    <th className="num-col">Gain</th>
                     <th>Group statements</th>
                   </tr>
                 </thead>
@@ -736,11 +739,7 @@ export default function StandardsAndProductionPage() {
 
       {/* ---------------- MODALS ---------------- */}
 
-      <Modal
-        open={showSnap}
-        onClose={() => setShowSnap(false)}
-        title="Sign off immutable report snapshot"
-      >
+      <Modal open={showSnap} onClose={() => setShowSnap(false)} title="Sign off a report">
         {submit.message && <Alert tone="danger">{submit.message}</Alert>}
         <label className="field">
           <span>Statement type</span>
@@ -803,14 +802,14 @@ export default function StandardsAndProductionPage() {
                     asOfDate: snapAsOf,
                   },
                 });
-                toast('Report snapshot signed off and archived');
+                toast('Report signed off and kept');
                 setShowSnap(false);
                 setSnapLabel('');
                 refreshAll();
               })
             }
           >
-            Archive snapshot
+            Sign off
           </Button>
         </div>
       </Modal>
@@ -818,11 +817,11 @@ export default function StandardsAndProductionPage() {
       <Modal
         open={Boolean(restateTarget)}
         onClose={() => setRestateTarget(null)}
-        title={`Restate snapshot ${restateTarget?.number ?? ''}`}
+        title={`Correct report  ${restateTarget?.number ?? ''}`}
       >
         {submit.message && <Alert tone="danger">{submit.message}</Alert>}
         <label className="field">
-          <span>Restatement reason (IAS 8)</span>
+          <span>Why it is being corrected</span>
           <input
             className="input"
             placeholder="Describe the prior-period adjustment or policy change"
@@ -844,13 +843,13 @@ export default function StandardsAndProductionPage() {
                   method: 'POST',
                   body: { reason: restateReason },
                 });
-                toast('Restated snapshot created');
+                toast('Corrected version created');
                 setRestateTarget(null);
                 refreshAll();
               })
             }
           >
-            Create restated version
+            Create corrected version
           </Button>
         </div>
       </Modal>
@@ -860,7 +859,7 @@ export default function StandardsAndProductionPage() {
       <Modal
         open={Boolean(overheadTarget)}
         onClose={() => setOverheadTarget(null)}
-        title={`Allocate overhead — ${overheadTarget?.number ?? ''}`}
+        title={`Add production cost to ${overheadTarget?.number ?? ''}`}
       >
         {submit.message && <Alert tone="danger">{submit.message}</Alert>}
         <div className="form-grid">
@@ -874,7 +873,7 @@ export default function StandardsAndProductionPage() {
             />
           </label>
           <label className="field">
-            <span>Overhead amount (NGN)</span>
+            <span>Overhead amount (₦)</span>
             <input
               className="input"
               type="number"
@@ -903,13 +902,13 @@ export default function StandardsAndProductionPage() {
                   method: 'POST',
                   body: { date: ohDate, amountKobo: toKobo(ohNaira), description: ohDesc },
                 });
-                toast('Production overhead absorbed into WIP');
+                toast('Production cost added to the batch');
                 setOverheadTarget(null);
                 refreshAll();
               })
             }
           >
-            Absorb overhead
+            Add cost
           </Button>
         </div>
       </Modal>
@@ -929,11 +928,7 @@ export default function StandardsAndProductionPage() {
         />
       )}
 
-      <Modal
-        open={showIntangible}
-        onClose={() => setShowIntangible(false)}
-        title="New intangible R&D project"
-      >
+      <Modal open={showIntangible} onClose={() => setShowIntangible(false)} title="New R&D project">
         {submit.message && <Alert tone="danger">{submit.message}</Alert>}
         <label className="field">
           <span>Project title</span>
@@ -947,8 +942,8 @@ export default function StandardsAndProductionPage() {
               value={iPhase}
               onChange={(e) => setIPhase(e.target.value as 'research' | 'development')}
             >
-              <option value="research">Research (expensed)</option>
-              <option value="development">Development (capitalisable if criteria met)</option>
+              <option value="research">Research (an expense)</option>
+              <option value="development">Development (an asset, with proof)</option>
             </select>
           </label>
           <label className="field">
@@ -971,11 +966,11 @@ export default function StandardsAndProductionPage() {
                 checked={iCriteriaMet}
                 onChange={(e) => setICriteriaMet(e.target.checked)}
               />
-              <span>IAS 38 technical feasibility & commercial viability criteria met</span>
+              <span>The project can work and is worth finishing</span>
             </label>
             {iCriteriaMet && (
               <label className="field">
-                <span>Feasibility evidence</span>
+                <span>Proof</span>
                 <input
                   className="input"
                   placeholder="Board sign-off, prototype test results, budget approval..."
@@ -1036,7 +1031,7 @@ export default function StandardsAndProductionPage() {
             />
           </label>
           <label className="field">
-            <span>Amount (NGN)</span>
+            <span>Amount (₦)</span>
             <input
               className="input"
               type="number"
@@ -1079,7 +1074,7 @@ export default function StandardsAndProductionPage() {
       <Modal
         open={Boolean(amortTarget)}
         onClose={() => setAmortTarget(null)}
-        title={`Post amortisation — ${amortTarget?.number ?? ''}`}
+        title={`Spread the cost of  ${amortTarget?.number ?? ''}`}
       >
         {submit.message && <Alert tone="danger">{submit.message}</Alert>}
         <div className="form-grid">
@@ -1093,7 +1088,7 @@ export default function StandardsAndProductionPage() {
             />
           </label>
           <label className="field">
-            <span>Amortisation amount (NGN)</span>
+            <span>Amount to spread (₦)</span>
             <input
               className="input"
               type="number"
@@ -1122,30 +1117,26 @@ export default function StandardsAndProductionPage() {
                   method: 'POST',
                   body: { date: amDate, amountKobo: toKobo(amNaira), notes: amNotes || undefined },
                 });
-                toast('Development amortisation posted');
+                toast('Cost posted');
                 setAmortTarget(null);
                 refreshAll();
               })
             }
           >
-            Post amortisation
+            Post cost
           </Button>
         </div>
       </Modal>
 
-      <Modal
-        open={showAcq}
-        onClose={() => setShowAcq(false)}
-        title="Record subsidiary acquisition (IFRS 3)"
-      >
+      <Modal open={showAcq} onClose={() => setShowAcq(false)} title="Record a company you bought">
         {submit.message && <Alert tone="danger">{submit.message}</Alert>}
         <label className="field">
-          <span>Subsidiary name</span>
+          <span>Company name</span>
           <input className="input" value={aSub} onChange={(e) => setASub(e.target.value)} />
         </label>
         <div className="form-grid">
           <label className="field">
-            <span>Acquisition date</span>
+            <span>Date bought</span>
             <input
               className="input"
               type="date"
@@ -1154,7 +1145,7 @@ export default function StandardsAndProductionPage() {
             />
           </label>
           <label className="field">
-            <span>Ownership % (&gt;50% to 100%)</span>
+            <span>Share you own (more than 50%)</span>
             <input
               className="input"
               type="number"
@@ -1168,7 +1159,7 @@ export default function StandardsAndProductionPage() {
         </div>
         <div className="form-grid">
           <label className="field">
-            <span>Consideration (NGN)</span>
+            <span>Price paid (₦)</span>
             <input
               className="input"
               type="number"
@@ -1179,7 +1170,7 @@ export default function StandardsAndProductionPage() {
             />
           </label>
           <label className="field">
-            <span>NCI fair value (NGN)</span>
+            <span>Worth of the share you do not own (₦)</span>
             <input
               className="input"
               type="number"
@@ -1190,7 +1181,7 @@ export default function StandardsAndProductionPage() {
             />
           </label>
           <label className="field">
-            <span>Net assets FV (NGN)</span>
+            <span>Worth of its assets, less debts (₦)</span>
             <SignedInput
               ariaLabel="Net assets fair value in NGN"
               value={aNetAssetsNaira}
@@ -1202,8 +1193,8 @@ export default function StandardsAndProductionPage() {
         {(aConsidNaira || aNetAssetsNaira) && (
           <Alert tone="info">
             {previewDiff >= 0
-              ? `Computed IFRS 3 Goodwill: NGN ${previewDiff.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-              : `Computed Bargain Purchase Gain: NGN ${Math.abs(previewDiff).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              ? `Goodwill: ₦ ${previewDiff.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+              : `Gain on the purchase: ₦ ${Math.abs(previewDiff).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </Alert>
         )}
         {showAcq && <GroupLinkFields value={aLink} onChange={setALink} />}
@@ -1234,7 +1225,7 @@ export default function StandardsAndProductionPage() {
                     notes: aNotes || undefined,
                   },
                 });
-                toast(savedMessage(r, 'Business combination recorded'));
+                toast(savedMessage(r, 'Purchase recorded'));
                 setShowAcq(false);
                 setASub('');
                 setAConsidNaira('');

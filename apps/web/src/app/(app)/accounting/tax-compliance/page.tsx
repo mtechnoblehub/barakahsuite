@@ -18,6 +18,7 @@ import {
   PageHead,
   Skeleton,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -119,7 +120,7 @@ export default function TaxCompliancePage() {
     <>
       <PageHead
         title="Nigeria tax compliance & e-invoicing"
-        sub="Manage effective-dated CIT and Development Levy filings, IAS 12 deferred tax schedules, and the e-invoice records prepared for NRS."
+        sub="Company income tax and development levy returns, tax to pay or recover in later years, and e-invoices prepared for NRS."
         actions={
           <div className="actions">
             {canCreate && (
@@ -145,11 +146,11 @@ export default function TaxCompliancePage() {
         <Alert tone="danger">{q.error.message}</Alert>
       ) : (
         <div className="stack">
-          <Card title="Tax calendar, CIT & development levy filings">
+          <Card title="Tax returns">
             {q.data.filings.length === 0 ? (
-              <EmptyState title="No tax filings scheduled yet">
-                Add a CIT, Development Levy, VAT, WHT or PAYE filing to track book-to-tax
-                computations, accruals, and filing references.
+              <EmptyState title="No tax returns yet">
+                Add a company income tax, development levy, VAT, withholding tax or PAYE return to
+                keep its amount, due date and reference.
               </EmptyState>
             ) : (
               <div className="table-wrap" tabIndex={0} role="region" aria-label="Tax filings">
@@ -186,7 +187,7 @@ export default function TaxCompliancePage() {
                         </td>
                         <td>
                           <Badge tone={f.status === 'filed' ? 'success' : 'warning'}>
-                            {f.status}
+                            {plainLabel(f.status)}
                           </Badge>
                           {f.filingReference && (
                             <div className="muted small">Ref: {f.filingReference}</div>
@@ -255,23 +256,23 @@ export default function TaxCompliancePage() {
             )}
           </Card>
 
-          <Card title="Deferred tax schedule (IAS 12 / AT65)">
+          <Card title="Deferred tax">
             <div className="row small" style={{ gap: '1.5rem', marginBottom: '0.75rem' }}>
               <span>
-                Posted Deferred Tax Assets:{' '}
+                To recover in later years:{' '}
                 <strong>
                   <Money kobo={q.data.deferredTax.totalAssetKobo} />
                 </strong>
               </span>
               <span>
-                Posted Deferred Tax Liabilities:{' '}
+                To pay in later years:{' '}
                 <strong>
                   <Money kobo={q.data.deferredTax.totalLiabilityKobo} />
                 </strong>
               </span>
             </div>
             {q.data.deferredTax.items.length === 0 ? (
-              <p className="muted small">No deferred tax temporary differences recorded yet.</p>
+              <p className="muted small">No deferred tax recorded yet.</p>
             ) : (
               <div className="table-wrap" tabIndex={0} role="region" aria-label="Deferred tax">
                 <table className="table">
@@ -296,7 +297,8 @@ export default function TaxCompliancePage() {
                         <td className="small">{d.categoryLabel}</td>
                         <td>
                           <Badge tone={d.kind === 'asset' ? 'info' : 'warning'}>
-                            {d.kind === 'asset' ? 'DTA' : 'DTL'} ({(d.rateBp / 100).toFixed(1)}%)
+                            {d.kind === 'asset' ? 'To recover' : 'To pay'} (
+                            {(d.rateBp / 100).toFixed(1)}%)
                           </Badge>
                         </td>
                         <td className="num-col">
@@ -304,7 +306,7 @@ export default function TaxCompliancePage() {
                         </td>
                         <td>
                           <Badge tone={d.status === 'posted' ? 'success' : 'neutral'}>
-                            {d.status}
+                            {plainLabel(d.status)}
                           </Badge>
                         </td>
                         <td>
@@ -335,7 +337,7 @@ export default function TaxCompliancePage() {
             )}
           </Card>
 
-          <Card title="E-invoices prepared for NRS (AT53)">
+          <Card title="E-invoices prepared for NRS">
             {can('accounting:invoice:approve') && (
               <div className="actions">
                 <Button small onClick={() => setPreparing(true)}>
@@ -355,7 +357,7 @@ export default function TaxCompliancePage() {
                   <thead>
                     <tr>
                       <th>Document</th>
-                      <th>IRN</th>
+                      <th>Invoice reference number</th>
                       <th>Access point</th>
                       <th>Attempts</th>
                       <th>Status</th>
@@ -369,7 +371,13 @@ export default function TaxCompliancePage() {
                       <tr key={e.id}>
                         <td>
                           <strong>{e.sourceNumber}</strong>
-                          <div className="muted small">{e.sourceType}</div>
+                          <div className="muted small">
+                            {e.sourceType === 'credit_note'
+                              ? 'Credit note'
+                              : e.sourceType === 'debit_note'
+                                ? 'Debit note'
+                                : 'Invoice'}
+                          </div>
                         </td>
                         <td className="small">{e.irn}</td>
                         <td className="small">{e.accessPoint}</td>
@@ -384,7 +392,7 @@ export default function TaxCompliancePage() {
                                   : 'warning'
                             }
                           >
-                            {e.status}
+                            {plainLabel(e.status)}
                           </Badge>
                           {e.authorityReference && (
                             <div className="muted small">Ref: {e.authorityReference}</div>
@@ -549,7 +557,7 @@ export default function TaxCompliancePage() {
                 />
               </label>
               <label className="field" htmlFor="tf-adj">
-                <span>Net tax adjustments (₦)</span>
+                <span>Tax adjustments (₦)</span>
                 <input
                   id="tf-adj"
                   className="input"
@@ -561,7 +569,7 @@ export default function TaxCompliancePage() {
               </label>
             </div>
             <label className="field" htmlFor="tf-rate">
-              <span>Applicable effective rate (%)</span>
+              <span>Tax rate (%)</span>
               <input
                 id="tf-rate"
                 className="input"
@@ -655,7 +663,7 @@ export default function TaxCompliancePage() {
             </div>
             <div className="row" style={{ gap: '0.75rem' }}>
               <label className="field" htmlFor="dt-car">
-                <span>Carrying amount (₦)</span>
+                <span>Value in the books (₦)</span>
                 <input
                   id="dt-car"
                   className="input"
@@ -667,7 +675,7 @@ export default function TaxCompliancePage() {
                 />
               </label>
               <label className="field" htmlFor="dt-tb">
-                <span>Tax base (₦)</span>
+                <span>Value for tax (₦)</span>
                 <input
                   id="dt-tb"
                   className="input"
@@ -680,7 +688,7 @@ export default function TaxCompliancePage() {
               </label>
             </div>
             <label className="field" htmlFor="dt-rate">
-              <span>Enacted tax rate (%)</span>
+              <span>Tax rate (%)</span>
               <input
                 id="dt-rate"
                 className="input"

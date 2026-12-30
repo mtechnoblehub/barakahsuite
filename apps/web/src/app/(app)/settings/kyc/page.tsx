@@ -12,6 +12,7 @@ import {
   Stat,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import type { KycCriterionKey, KycStatus } from '@barakah/contracts';
 import { useQueryClient } from '@tanstack/react-query';
@@ -199,7 +200,7 @@ export default function OrganizationKycPage() {
                       <td className="num-col num">{item.points}</td>
                       <td>{item.referenceNo ?? <span className="muted">—</span>}</td>
                       <td>
-                        <Badge tone={kycTone(item.status)}>{item.status.replace('_', ' ')}</Badge>
+                        <Badge tone={kycTone(item.status)}>{plainLabel(item.status)}</Badge>
                       </td>
                       <td className="num-col">
                         <RowActions

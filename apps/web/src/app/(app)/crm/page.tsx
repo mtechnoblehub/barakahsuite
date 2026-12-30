@@ -16,6 +16,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -548,7 +549,7 @@ export default function CrmPipelinePage() {
                           ))}
                         </select>
                       ) : (
-                        <Badge tone={STAGE_TONE[l.stage]}>{l.stage}</Badge>
+                        <Badge tone={STAGE_TONE[l.stage]}>{plainLabel(l.stage)}</Badge>
                       )}
                     </td>
                     <td className="num-col">
@@ -906,7 +907,9 @@ export default function CrmPipelinePage() {
                       <td>{r.line}</td>
                       <td>{r.title || '—'}</td>
                       <td>
-                        <Badge tone={r.status === 'ok' ? 'success' : 'danger'}>{r.status}</Badge>
+                        <Badge tone={r.status === 'ok' ? 'success' : 'danger'}>
+                          {plainLabel(r.status)}
+                        </Badge>
                       </td>
                       <td>{r.reason ?? 'Ready'}</td>
                     </tr>

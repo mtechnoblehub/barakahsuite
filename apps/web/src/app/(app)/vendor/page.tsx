@@ -20,6 +20,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { VENDOR_BADGE_LABELS, type VendorTier } from '@barakah/contracts';
 import { useQueryClient } from '@tanstack/react-query';
@@ -550,8 +551,9 @@ export default function VendorDashboardPage() {
 
       {profile.verification_status !== 'approved' && (
         <Alert tone="warning">
-          Your vendor profile is currently <strong>{profile.verification_status}</strong>. Complete
-          your mandatory KYC under{' '}
+          Your vendor profile is currently{' '}
+          <strong>{plainLabel(profile.verification_status)}</strong>. Complete your mandatory KYC
+          under{' '}
           <Link href="/settings/kyc">
             <strong>Organization → KYC &amp; Verification</strong>
           </Link>{' '}
@@ -650,7 +652,7 @@ export default function VendorDashboardPage() {
                         <strong>{p.name}</strong>
                         <div className="small muted">{p.sku}</div>
                       </td>
-                      <td>{p.category}</td>
+                      <td>{plainLabel(p.category)}</td>
                       <td className="num-col money">
                         {p.unit_price ? formatNaira(p.unit_price) : 'Request quote'}
                       </td>
@@ -724,7 +726,7 @@ export default function VendorDashboardPage() {
                         <strong>{it.name}</strong>
                         <div className="small muted">{it.sku ?? 'No SKU'}</div>
                       </td>
-                      <td>{it.item_type}</td>
+                      <td>{plainLabel(it.item_type)}</td>
                       <td className="num-col money">{formatNaira(it.unit_price)}</td>
                       <td className="num-col num">
                         {it.item_type === 'service' ? 'Service' : it.stock_qty}

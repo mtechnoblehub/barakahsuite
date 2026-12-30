@@ -4,6 +4,7 @@ import { CORE_MODULES } from '../../billing/plans.js';
 import { DomainError } from '../../common/domain-error.js';
 import { PlatformAuditService } from './platform-audit.service.js';
 import { PlatformDbService } from './platform-db.service.js';
+import { formatNaira } from '../../notifications/format.js';
 
 export type PlanTier = 'free' | 'starter' | 'growth' | 'enterprise' | 'foundation' | 'demo';
 
@@ -230,7 +231,7 @@ export class PlatformPlansService {
         action: 'plan_created',
         entityType: 'plan',
         entityId: planId,
-        summary: `Created plan ${input.name} (${input.key}) at monthly ${monthly.toString()} kobo`,
+        summary: `Created plan ${input.name} (${input.key}) at monthly ${formatNaira(monthly)}`,
         ip,
       });
     });

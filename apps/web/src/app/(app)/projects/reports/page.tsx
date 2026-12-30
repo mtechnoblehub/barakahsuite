@@ -12,6 +12,7 @@ import {
   Skeleton,
   Stat,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useState } from 'react';
 import { apiFile, saveFile } from '@/lib/api';
@@ -144,9 +145,7 @@ export default function ProjectsReportsPage() {
                       <strong>{r.name}</strong> <span className="muted mono">({r.code})</span>
                     </td>
                     <td>
-                      <Badge tone={PROJECT_STATUS_TONE[r.status]}>
-                        {r.status.replace('_', ' ')}
-                      </Badge>
+                      <Badge tone={PROJECT_STATUS_TONE[r.status]}>{plainLabel(r.status)}</Badge>
                     </td>
                     <td className="num-col">
                       <Money kobo={r.budget} />

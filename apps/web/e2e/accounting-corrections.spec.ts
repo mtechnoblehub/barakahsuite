@@ -22,13 +22,13 @@ test('a lease waits for a second person, who posts it', async ({ page, browser }
   const { ctx, page: theirs } = await acceptInvitation(browser, approver, 'Ada Approver');
 
   await page.goto('/accounting/management');
-  await page.getByRole('button', { name: 'New lease contract' }).click();
+  await page.getByRole('button', { name: 'New lease' }).click();
   const form = page.getByRole('dialog');
   await form.getByLabel('Leased asset description').fill('Shop on Zoo Road');
   await form.getByLabel(/lessor/i).fill('Alhaji Sani');
-  await form.getByLabel(/initial/i).fill('1200000');
+  await form.getByLabel('Value of the lease today (₦)').fill('1200000');
   await form.getByLabel(/monthly/i).fill('100000');
-  await form.getByRole('button', { name: /recognise|save|post/i }).click();
+  await form.getByRole('button', { name: 'Add lease' }).click();
   await expect(page.getByText(/^Sent for approval/)).toBeVisible();
   await expect(page.getByText('Waiting for approval')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(0);
@@ -81,7 +81,7 @@ test('a production batch takes materials out of stock and puts the finished item
     ).find((i) => i.name === name)!.stockMilli;
 
   await page.goto('/accounting/standards');
-  await page.getByRole('button', { name: 'Manufacturing & WIP' }).click();
+  await page.getByRole('button', { name: 'Production' }).click();
   await page.getByRole('button', { name: 'Start batch' }).click();
   const form = page.getByRole('dialog');
   await form.getByLabel('What is being made').selectOption({ label: 'Bar soap' });
@@ -100,10 +100,10 @@ test('a production batch takes materials out of stock and puts the finished item
   expect(await stock('Bar soap')).toBe('80000');
 
   // buying a company outside the group still records, and says it is not in the group statements
-  await page.getByRole('button', { name: 'Group Goodwill (IFRS 3)' }).click();
+  await page.getByRole('button', { name: 'Goodwill' }).click();
   await page.getByRole('button', { name: 'Record acquisition' }).click();
-  await form.getByLabel('Subsidiary name').fill('Kano Oils');
-  await form.getByLabel('Consideration (NGN)').fill('1000000');
+  await form.getByLabel('Company name').fill('Kano Oils');
+  await form.getByLabel('Price paid (₦)').fill('1000000');
   await expect(form.getByText(/first add the company to your group/)).toBeVisible();
   await form.getByRole('button', { name: 'Record acquisition' }).click();
   await expect(page.getByRole('cell', { name: 'Kano Oils' })).toBeVisible();

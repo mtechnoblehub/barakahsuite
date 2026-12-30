@@ -9,6 +9,7 @@ import {
   PageHead,
   Skeleton,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -126,7 +127,7 @@ export default function JobPage() {
           <Badge
             tone={j.status === 'open' ? 'success' : j.status === 'draft' ? 'neutral' : 'warning'}
           >
-            {j.status}
+            {plainLabel(j.status)}
           </Badge>
         </div>
         {j.status === 'draft' ? (

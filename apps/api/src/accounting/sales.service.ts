@@ -63,6 +63,7 @@ import {
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 
 import { retryOnKeyRace } from '../common/idempotency.js';
+import { formatNaira } from '../notifications/format.js';
 
 export { retryOnKeyRace };
 
@@ -329,7 +330,7 @@ export class SalesService implements OnModuleInit {
         throw fail(
           'OVER_ALLOCATION',
           409,
-          `${inv.number} has only ${outstanding} kobo outstanding`,
+          `${inv.number} has only ${formatNaira(outstanding)} outstanding`,
         );
       await tx.query(
         `INSERT INTO allocations (id, tenant_id, invoice_id, contact_id, source_type, source_id, amount, created_by, entry_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
@@ -731,7 +732,7 @@ export class SalesService implements OnModuleInit {
         throw fail(
           'CREDIT_LIMIT_EXCEEDED',
           409,
-          `${c.name} would owe more than the credit limit of ${c.credit_limit} kobo`,
+          `${c.name} would owe more than the credit limit of ${formatNaira(c.credit_limit)}`,
         );
     }
     const trackedCogs = await this.stock.forInvoice(tx, a.tenantId, a.userId, id, inv.issue_d, {
@@ -1444,7 +1445,7 @@ export class SalesService implements OnModuleInit {
         throw fail(
           'INSUFFICIENT_CREDIT',
           409,
-          `Only ${BigInt(src.amount) - used} kobo is left to apply`,
+          `Only ${formatNaira(BigInt(src.amount) - used)} is left to apply`,
         );
       const entryId = await releaseHeld(tx, this.posting, a, {
         type: sourceType,
@@ -1597,7 +1598,7 @@ export class SalesService implements OnModuleInit {
       throw fail(
         'CREDIT_EXCEEDS_INVOICE',
         409,
-        `Credit notes against ${inv.number} cannot add up to more than the invoice (${inv.total} kobo, ${done} already credited)`,
+        `Credit notes against ${inv.number} cannot add up to more than the invoice (${formatNaira(inv.total)}, ${formatNaira(done)} already credited)`,
       );
   }
 

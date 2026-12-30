@@ -29,6 +29,7 @@ import { InventoryService, type InventoryActor } from '../inventory/inventory.se
 import { StatementsService } from '../reports/statements.service.js';
 import { PostingRequestsService } from './posting-requests.service.js';
 import { bankCodeFor, fail, nextNumber } from './shared.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -737,7 +738,7 @@ export class V2ExtrasService {
         throw fail(
           'EXCEEDS_CARRYING',
           409,
-          `Amortisation exceeds remaining carrying value of ${remaining} kobo`,
+          `Amortisation exceeds remaining carrying value of ${formatNaira(remaining)}`,
         );
       }
 

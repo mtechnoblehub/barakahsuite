@@ -16,6 +16,7 @@ import {
   StatusBadge,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
@@ -263,9 +264,7 @@ export default function ChooseFoundationPage() {
                         )}
                       </td>
                       <td className="small">
-                        <span style={{ textTransform: 'capitalize' }}>
-                          {r.method.replace('_', ' ')}
-                        </span>
+                        <span style={{ textTransform: 'capitalize' }}>{plainLabel(r.method)}</span>
                         {r.evidence_reference && (
                           <div className="muted">Ref: {r.evidence_reference}</div>
                         )}

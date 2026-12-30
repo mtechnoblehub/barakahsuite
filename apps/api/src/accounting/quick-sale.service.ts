@@ -8,6 +8,7 @@ import { DbService, type Tx } from '../db/db.service.js';
 import type { TableDoc } from '../reports/table-doc.js';
 import { fail, lockContact } from './shared.js';
 import { type Actor, lagosDate, retryOnKeyRace, SalesService } from './sales.service.js';
+import { formatNaira } from '../notifications/format.js';
 
 const WALK_IN = 'Walk-in customer';
 
@@ -69,7 +70,7 @@ export class QuickSaleService {
           throw fail(
             'INSUFFICIENT_TENDER',
             422,
-            `The sale is ${total} kobo and only ${i.amountTendered} was handed over`,
+            `The sale is ${formatNaira(total)} and only ${formatNaira(i.amountTendered)} was handed over`,
           );
         await tx.query(`UPDATE sales_invoices SET source='quick_sale' WHERE id=$1`, [draft.id]);
         // A sale paid on the spot never owes anything, so the customer's credit limit does not apply to it.

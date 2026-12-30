@@ -15,6 +15,7 @@ import {
   StatusBadge,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
@@ -280,7 +281,7 @@ export default function DisbursementsPage() {
                         <td>
                           <strong>{b.name}</strong>
                         </td>
-                        <td>{b.category.replace(/_/g, ' ')}</td>
+                        <td>{plainLabel(b.category)}</td>
                         <td>{b.phone ?? '—'}</td>
                       </tr>
                     ))}
@@ -313,7 +314,7 @@ export default function DisbursementsPage() {
               'general_welfare',
             ].map((c) => (
               <option key={c} value={c}>
-                {c.replace(/_/g, ' ')}
+                {plainLabel(c)}
               </option>
             ))}
           </SelectField>

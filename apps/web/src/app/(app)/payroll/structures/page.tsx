@@ -13,6 +13,7 @@ import {
   Skeleton,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -341,7 +342,9 @@ export default function PayrollStructuresPage() {
                     <td className="mono">{c.code}</td>
                     <td>{c.name}</td>
                     <td>
-                      <Badge tone={c.kind === 'earning' ? 'success' : 'warning'}>{c.kind}</Badge>
+                      <Badge tone={c.kind === 'earning' ? 'success' : 'warning'}>
+                        {plainLabel(c.kind)}
+                      </Badge>
                     </td>
                     <td>
                       {c.calcType === 'fixed' ? (

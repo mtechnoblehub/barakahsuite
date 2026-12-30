@@ -207,13 +207,13 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
       {
         key: 'memorandum',
         href: '/accounting/memorandum',
-        label: 'Memorandum registers',
+        label: 'Off-ledger records',
         permission: 'accounting:journal:read',
       },
       {
         key: 'vouchers',
         href: '/accounting/vouchers',
-        label: 'Vouchers & OCI',
+        label: 'Vouchers',
         permission: 'accounting:journal:read',
       },
       {
@@ -225,7 +225,7 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
       {
         key: 'treasuryControls',
         href: '/accounting/treasury-controls',
-        label: 'Transit & set-off',
+        label: 'Money in transit & set-off',
         permission: 'accounting:payment:read',
       },
       {
@@ -237,7 +237,7 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
       {
         key: 'managementAccounting',
         href: '/accounting/management',
-        label: 'Cost, leases & CWIP',
+        label: 'Costs, leases & projects',
         permission: 'reports:report:read',
       },
       {

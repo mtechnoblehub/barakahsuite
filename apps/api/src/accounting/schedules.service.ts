@@ -19,6 +19,7 @@ import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { PostingRequestsService } from './posting-requests.service.js';
 import { bankCodeFor, fail, lagosDate, nextNumber } from './shared.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -656,7 +657,7 @@ export class SchedulesService {
       throw fail(
         'EXCEEDS_PROVISION_BALANCE',
         409,
-        `Amount exceeds remaining provision carrying balance of ${carrying} kobo`,
+        `Amount exceeds remaining provision carrying balance of ${formatNaira(carrying)}`,
       );
     }
 

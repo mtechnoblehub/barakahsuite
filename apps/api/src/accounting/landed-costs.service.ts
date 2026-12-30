@@ -9,6 +9,7 @@ import { DbService, type Tx } from '../db/db.service.js';
 import { spreadByWeight } from './sales.logic.js';
 import { fail, lagosDate, nextNumber } from './shared.js';
 import { type BoughtGoods, StockService } from './stock.service.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -127,7 +128,7 @@ export class LandedCostsService {
         throw fail(
           'TOO_MUCH',
           409,
-          `Only ${BigInt(charge.net) - BigInt(charge.done)} kobo of that charge is left to add`,
+          `Only ${formatNaira(BigInt(charge.net) - BigInt(charge.done))} of that charge is left to add`,
         );
       const goods = await this.stock.broughtBy(tx, billIds);
       if (!goods.length)

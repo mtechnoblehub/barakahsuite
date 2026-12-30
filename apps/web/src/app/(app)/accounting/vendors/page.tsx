@@ -16,6 +16,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import {
   VENDOR_BADGE_LABELS,
@@ -616,7 +617,7 @@ export default function VendorDatabasePage() {
                               {p.description ? ` · ${p.description}` : ''}
                             </span>
                           </td>
-                          <td>{p.category}</td>
+                          <td>{plainLabel(p.category)}</td>
                           <td className="num-col">
                             {priceText(p)}
                             {p.pricingMode !== 'quote' && p.unitPrice !== null && (
@@ -820,7 +821,7 @@ export default function VendorDatabasePage() {
           >
             {VENDOR_COMPLAINT_CATEGORIES.map((c) => (
               <option key={c} value={c}>
-                {c.replace(/_/g, ' ')}
+                {plainLabel(c)}
               </option>
             ))}
           </SelectField>

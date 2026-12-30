@@ -14,6 +14,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import type { FundingApplicationStatus, FundingProductKey } from '@/lib/funding-types';
 import Link from 'next/link';
@@ -202,7 +203,7 @@ export default function AdminFundingDetailPage() {
         }
         actions={
           <div className="actions">
-            <Badge tone={STATUS_TONE[app.status]}>{app.status.replace(/_/g, ' ')}</Badge>
+            <Badge tone={STATUS_TONE[app.status]}>{plainLabel(app.status)}</Badge>
             {app.status === 'submitted' && (
               <Button
                 loading={busy}
@@ -520,7 +521,7 @@ export default function AdminFundingDetailPage() {
                 >
                   <div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <strong>{ev.eventType.replace(/_/g, ' ')}</strong>
+                      <strong>{plainLabel(ev.eventType)}</strong>
                       <span className="small muted">{ev.actorName}</span>
                       {ev.isInternal && <Badge tone="neutral">Internal note</Badge>}
                       {ev.isMaterialChange && <Badge tone="warning">Material change</Badge>}

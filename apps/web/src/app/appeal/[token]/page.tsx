@@ -1,4 +1,4 @@
-import { Alert, Badge, Card, Money } from '@barakah/ui';
+import { Alert, Badge, Card, Money, plainLabel } from '@barakah/ui';
 import type { Metadata } from 'next';
 import { API_URL } from '@/lib/api';
 import { fundTypeLabel, percentOf, showDate } from '@/lib/foundation';
@@ -69,7 +69,9 @@ export default async function PublicAppealPage({ params }: { params: Promise<{ t
             {appeal.fundName} ({fundTypeLabel(appeal.fundType)})
           </p>
           <div className="public-status">
-            <Badge tone={appeal.status === 'active' ? 'success' : 'neutral'}>{appeal.status}</Badge>
+            <Badge tone={appeal.status === 'active' ? 'success' : 'neutral'}>
+              {plainLabel(appeal.status)}
+            </Badge>
             <span className="small">
               Started {showDate(appeal.startDate)}
               {appeal.endDate ? ` · Ends ${showDate(appeal.endDate)}` : ''}
@@ -103,8 +105,8 @@ export default async function PublicAppealPage({ params }: { params: Promise<{ t
       <Card title="How to donate">
         {appeal.status !== 'active' ? (
           <Alert tone="info">
-            This appeal is currently <strong>{appeal.status}</strong> and is no longer accepting
-            donations.
+            This appeal is currently <strong>{plainLabel(appeal.status)}</strong> and is no longer
+            accepting donations.
           </Alert>
         ) : (
           <>

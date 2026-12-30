@@ -1,6 +1,6 @@
 'use client';
 
-import { BlogProse, type BlogProseRender, Icon, parseBlogMarkdown } from '@barakah/ui';
+import { BlogProse, type BlogProseRender, Icon, parseBlogMarkdown, plainLabel } from '@barakah/ui';
 import { useEffect, useMemo, useState } from 'react';
 import { API_URL } from '@/lib/api';
 import { resolveMediaUrl, type BlogFaqItem } from './types';
@@ -112,7 +112,7 @@ export function ArticlePreview({
       <div className="be-preview-stage">
         <article className={`be-preview-page be-preview-page--${device}`}>
           <header className="be-preview-head">
-            <span className="be-preview-chip">{article.category}</span>
+            <span className="be-preview-chip">{plainLabel(article.category)}</span>
             <h1>{article.title || 'Untitled article'}</h1>
             {article.subtitle && <p className="be-preview-dek">{article.subtitle}</p>}
             <div className="be-preview-byline">

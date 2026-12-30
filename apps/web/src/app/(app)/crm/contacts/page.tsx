@@ -12,6 +12,7 @@ import {
   Skeleton,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -248,7 +249,7 @@ export default function CrmContactsPage() {
                       <PartyCell name={c.name} />
                       {c.email && <div className="muted">{c.email}</div>}
                     </td>
-                    <td>{c.contactType}</td>
+                    <td>{plainLabel(c.contactType)}</td>
                     <td className="mono">{c.phoneE164 ?? c.phone ?? '—'}</td>
                     <td>
                       <div className="tag-list">
@@ -423,7 +424,9 @@ export default function CrmContactsPage() {
                       <td>{r.line}</td>
                       <td>{r.name ?? '—'}</td>
                       <td>
-                        <Badge tone={r.status === 'ok' ? 'success' : 'warning'}>{r.status}</Badge>
+                        <Badge tone={r.status === 'ok' ? 'success' : 'warning'}>
+                          {plainLabel(r.status)}
+                        </Badge>
                       </td>
                       <td>{r.reason ?? 'Ready'}</td>
                     </tr>

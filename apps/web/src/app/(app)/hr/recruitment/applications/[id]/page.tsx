@@ -11,6 +11,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -220,7 +221,7 @@ export default function ApplicationPage() {
                               : 'info'
                         }
                       >
-                        {iv.status}
+                        {plainLabel(iv.status)}
                       </Badge>
                       <span className="muted small">
                         {MODE[iv.mode]} · {iv.durationMinutes} min

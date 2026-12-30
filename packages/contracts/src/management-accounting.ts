@@ -53,7 +53,7 @@ export function computeBreakEven(
       valid: false,
       contributionMarginRatioBp: null,
       breakEvenRevenueKobo: null,
-      reason: 'Net revenue must be positive to compute break-even',
+      reason: 'There are no sales in this period yet',
     };
   }
   const contribution = netRevenueKobo - variableCostsKobo;
@@ -62,7 +62,7 @@ export function computeBreakEven(
       valid: false,
       contributionMarginRatioBp: 0,
       breakEvenRevenueKobo: null,
-      reason: 'Contribution margin is zero or negative',
+      reason: 'Sales do not cover the costs that rise with them, so there is no break-even point',
     };
   }
   const ratioBp = Number((contribution * 10_000n) / netRevenueKobo);

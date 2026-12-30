@@ -19,6 +19,7 @@ import {
   PageHead,
   Skeleton,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -147,7 +148,7 @@ export default function AccountingSchedulesPage() {
     <>
       <PageHead
         title="Schedules & provisions"
-        sub="Manage automated prepayment, deferred revenue, accrual, and grant schedules alongside provision and warranty roll-forwards."
+        sub="Spread income and costs over the months they belong to, and set money aside for likely costs such as warranties."
         actions={
           <div className="actions">
             {canApprove && (
@@ -189,7 +190,7 @@ export default function AccountingSchedulesPage() {
         <Alert tone="danger">{q.error.message}</Alert>
       ) : (
         <div className="stack">
-          <Card title="Accrual & deferral schedules">
+          <Card title="Schedules">
             {q.data.schedules.length === 0 ? (
               <EmptyState title="No schedules yet">
                 Create a prepayment, deferred revenue, accrual, or deferred grant schedule to
@@ -219,7 +220,9 @@ export default function AccountingSchedulesPage() {
                           {s.recognitionAccountCode} {s.recognitionAccountName}
                         </div>
                       </div>
-                      <Badge tone={s.status === 'completed' ? 'success' : 'info'}>{s.status}</Badge>
+                      <Badge tone={s.status === 'completed' ? 'success' : 'info'}>
+                        {plainLabel(s.status)}
+                      </Badge>
                     </div>
                     <div
                       className="row small"
@@ -269,7 +272,7 @@ export default function AccountingSchedulesPage() {
                                         : 'neutral'
                                   }
                                 >
-                                  {l.status}
+                                  {plainLabel(l.status)}
                                 </Badge>
                               </td>
                               <td>
@@ -366,7 +369,7 @@ export default function AccountingSchedulesPage() {
                         </td>
                         <td>
                           <Badge tone={p.status === 'open' ? 'warning' : 'success'}>
-                            {p.status}
+                            {plainLabel(p.status)}
                           </Badge>
                         </td>
                         <td>
@@ -767,7 +770,7 @@ export default function AccountingSchedulesPage() {
                 Cancel
               </Button>
               <Button type="submit" variant="primary" loading={submit.pending}>
-                Post movement
+                Save change
               </Button>
             </div>
           </form>

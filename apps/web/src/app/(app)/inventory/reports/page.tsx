@@ -12,6 +12,7 @@ import {
   Skeleton,
   Stat,
   TextField,
+  plainLabel,
 } from '@barakah/ui';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -424,7 +425,7 @@ function InventoryReportsView() {
                           <td>{r.itemName}</td>
                           <td>{r.warehouseName}</td>
                           <td>
-                            <Badge tone="neutral">{r.kind.replace(/_/g, ' ')}</Badge>
+                            <Badge tone="neutral">{plainLabel(r.kind)}</Badge>
                           </td>
                           <td className="num-col">
                             {BigInt(r.inMilli) > 0n ? fmtQty(r.inMilli) : '—'}

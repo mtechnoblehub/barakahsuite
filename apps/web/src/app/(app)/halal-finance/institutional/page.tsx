@@ -1,4 +1,5 @@
 'use client';
+import { ACCOUNTING_FRAMEWORKS, type AccountingFramework } from '@barakah/contracts';
 import {
   Alert,
   Badge,
@@ -9,8 +10,10 @@ import {
   PageHead,
   Skeleton,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useState } from 'react';
 import { ActionForm, type FormAction } from '@/components/action-form';
 import { api } from '@/lib/api';
@@ -92,9 +95,7 @@ export default function InstitutionalIslamicPage() {
 
   if (!allowed) {
     return (
-      <Alert tone="warning">
-        You do not have permission to view institutional Islamic accounting.
-      </Alert>
+      <Alert tone="warning">You do not have permission to view investor accounts and pools.</Alert>
     );
   }
 
@@ -105,12 +106,12 @@ export default function InstitutionalIslamicPage() {
   return (
     <>
       <PageHead
-        title="Institutional Islamic accounting (AAOIFI)"
-        sub="FAS 45 Quasi-Equity (3601), FAS 47 Investment Pools & PER/IRR Reserves (3602–3603), and FAS 46 Off-Balance-Sheet AUM Custody Register."
+        title="Investor accounts and pools"
+        sub="Money investors place with you, the pools it is invested through, the reserves set aside from profit, and assets you look after for clients. Follows the AAOIFI standards."
         actions={
           canCreate ? (
             <Button variant="primary" onClick={() => setShowAum(true)}>
-              Record off-BS AUM holding
+              Record assets held for a client
             </Button>
           ) : undefined
         }
@@ -124,24 +125,31 @@ export default function InstitutionalIslamicPage() {
         <div className="stack">
           {!q.data.aaoifiEnabled && (
             <Alert tone="info">
-              Your company is currently using <strong>{q.data.accountingFramework}</strong>.
-              Quasi-equity (FAS 45), investment pools (FAS 47), and PER/IRR reserves are gated to
-              entities configured with the <strong>AAOIFI</strong> accounting framework in Company
-              Settings. Off-balance-sheet AUM custody records remain available below.
+              Investor accounts, investment pools and their reserves need the AAOIFI accounting
+              framework. Your company uses{' '}
+              <strong>
+                {ACCOUNTING_FRAMEWORKS[q.data.accountingFramework as AccountingFramework] ??
+                  q.data.accountingFramework}
+              </strong>
+              .{' '}
+              <Link className="link" href="/settings/company">
+                Change it in company settings
+              </Link>
+              . The custody register below works with any framework.
             </Alert>
           )}
 
-          <Card title="Quasi-equity / investment accounts (FAS 45 · 3601)">
+          <Card title="Investor accounts">
             {canApprove && q.data.aaoifiEnabled && (
               <div className="actions">
                 <Button
                   small
                   onClick={() =>
                     setAction({
-                      title: 'New investment account',
+                      title: 'New investor account',
                       path: '/islamic/institutional/quasi-equity',
                       submit: 'Open account',
-                      done: 'Investment account opened',
+                      done: 'Investor account opened',
                       fields: [
                         { name: 'investorName', label: 'Investor', min: 2 },
                         {
@@ -153,7 +161,7 @@ export default function InstitutionalIslamicPage() {
                         },
                         {
                           name: 'mandate',
-                          label: 'Mandate',
+                          label: 'Terms',
                           kind: 'select',
                           value: 'unrestricted',
                           options: MANDATES,
@@ -168,21 +176,21 @@ export default function InstitutionalIslamicPage() {
                     })
                   }
                 >
-                  New investment account
+                  New investor account
                 </Button>
               </div>
             )}
             {q.data.quasiEquityAccounts.length === 0 ? (
-              <p className="muted small">No quasi-equity accounts recorded yet.</p>
+              <p className="muted small">No investor accounts yet.</p>
             ) : (
-              <div className="table-wrap" tabIndex={0} role="region" aria-label="Quasi-equity">
+              <div className="table-wrap" tabIndex={0} role="region" aria-label="Investor accounts">
                 <table className="table">
                   <thead>
                     <tr>
                       <th>Account</th>
                       <th>Investor</th>
-                      <th>Mandate &amp; Share</th>
-                      <th>Shariah Ref</th>
+                      <th>Terms and share of profit</th>
+                      <th>Shariah approval</th>
                       <th className="num-col">Balance</th>
                       <th>Status</th>
                       <th>
@@ -198,7 +206,7 @@ export default function InstitutionalIslamicPage() {
                         </td>
                         <td>{a.investorName}</td>
                         <td className="small">
-                          {a.mandate} · {(a.profitShareBp / 100).toFixed(1)}%
+                          {plainLabel(a.mandate)} · {(a.profitShareBp / 100).toFixed(1)}%
                         </td>
                         <td className="small">{a.shariahRef}</td>
                         <td className="num-col">
@@ -206,7 +214,7 @@ export default function InstitutionalIslamicPage() {
                         </td>
                         <td>
                           <Badge tone={a.status === 'active' ? 'success' : 'neutral'}>
-                            {a.status}
+                            {plainLabel(a.status)}
                           </Badge>
                         </td>
                         <td>
@@ -258,7 +266,7 @@ export default function InstitutionalIslamicPage() {
             )}
           </Card>
 
-          <Card title="Investment pools & PER/IRR reserves (FAS 47 · 3602–3603)">
+          <Card title="Investment pools and reserves">
             {canApprove && q.data.aaoifiEnabled && (
               <div className="actions">
                 <Button
@@ -273,7 +281,7 @@ export default function InstitutionalIslamicPage() {
                         { name: 'name', label: 'Pool name', min: 2 },
                         {
                           name: 'mandate',
-                          label: 'Mandate',
+                          label: 'Terms',
                           kind: 'select',
                           value: 'unrestricted',
                           options: MANDATES,
@@ -328,18 +336,18 @@ export default function InstitutionalIslamicPage() {
               </div>
             )}
             {q.data.pools.length === 0 ? (
-              <p className="muted small">No investment pools configured yet.</p>
+              <p className="muted small">No investment pools yet.</p>
             ) : (
               <div className="table-wrap" tabIndex={0} role="region" aria-label="Investment pools">
                 <table className="table">
                   <thead>
                     <tr>
                       <th>Pool</th>
-                      <th>Mandate</th>
+                      <th>Terms</th>
                       <th>Asset account</th>
-                      <th className="num-col">Carrying</th>
-                      <th className="num-col">PER (3602)</th>
-                      <th className="num-col">IRR (3603)</th>
+                      <th className="num-col">Value in the books</th>
+                      <th className="num-col">Profit equalisation reserve</th>
+                      <th className="num-col">Investment risk reserve</th>
                       <th>
                         <span className="visually-hidden">Action</span>
                       </th>
@@ -352,7 +360,7 @@ export default function InstitutionalIslamicPage() {
                           <strong>{p.number}</strong> · {p.name}
                           <div className="muted small">Shariah: {p.shariahApprovalRef}</div>
                         </td>
-                        <td>{p.mandate}</td>
+                        <td>{plainLabel(p.mandate)}</td>
                         <td className="small">
                           {p.assetAccountCode} {p.assetAccountName}
                         </td>
@@ -427,8 +435,8 @@ export default function InstitutionalIslamicPage() {
                                         kind: 'select',
                                         value: 'per',
                                         options: [
-                                          { value: 'per', label: 'Profit equalisation (PER)' },
-                                          { value: 'irr', label: 'Investment risk (IRR)' },
+                                          { value: 'per', label: 'Profit equalisation reserve' },
+                                          { value: 'irr', label: 'Investment risk reserve' },
                                         ],
                                       },
                                       { name: 'date', label: 'Date', kind: 'date' },
@@ -465,22 +473,27 @@ export default function InstitutionalIslamicPage() {
             )}
           </Card>
 
-          <Card title="Off-balance-sheet AUM custody register (FAS 46 · M02)">
+          <Card title="Assets held for clients">
             {q.data.aumHoldings.length === 0 ? (
               <p className="muted small">
-                No off-balance-sheet managed assets recorded yet. Holdings here never create
-                operator balance-sheet assets; only earned management fees post to income.
+                No assets held for clients yet. Holdings here never create operator balance-sheet
+                assets; only earned management fees post to income.
               </p>
             ) : (
-              <div className="table-wrap" tabIndex={0} role="region" aria-label="AUM holdings">
+              <div
+                className="table-wrap"
+                tabIndex={0}
+                role="region"
+                aria-label="Assets held for clients"
+              >
                 <table className="table">
                   <thead>
                     <tr>
                       <th>Reference</th>
-                      <th>Client &amp; Custodian</th>
-                      <th>Asset &amp; Mandate</th>
+                      <th>Client and custodian</th>
+                      <th>Asset and terms</th>
                       <th className="num-col">Units</th>
-                      <th className="num-col">Valuation (off-BS)</th>
+                      <th className="num-col">Value</th>
                       <th className="num-col">Earned fees</th>
                       <th>
                         <span className="visually-hidden">Action</span>
@@ -500,7 +513,7 @@ export default function InstitutionalIslamicPage() {
                         </td>
                         <td>
                           <div>{h.assetDescription}</div>
-                          <div className="muted small">{h.mandate}</div>
+                          <div className="muted small">{plainLabel(h.mandate)}</div>
                         </td>
                         <td className="num-col">{h.units}</td>
                         <td className="num-col">
@@ -564,7 +577,7 @@ export default function InstitutionalIslamicPage() {
       )}
 
       {showAum && (
-        <Modal open title="Record off-balance-sheet AUM holding" onClose={() => setShowAum(false)}>
+        <Modal open title="Record assets held for a client" onClose={() => setShowAum(false)}>
           <form
             className="stack"
             onSubmit={(e) => {
@@ -588,7 +601,7 @@ export default function InstitutionalIslamicPage() {
                 setCustodian('');
                 setAssetDesc('');
                 setValuation('');
-                toast('Off-balance-sheet AUM holding recorded (zero GL impact)', 'success');
+                toast('Recorded. Your own books are not changed', 'success');
               });
             }}
           >

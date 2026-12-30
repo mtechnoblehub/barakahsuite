@@ -16,6 +16,7 @@ import {
   Stat,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -293,7 +294,7 @@ function AssetsRegister() {
                       </td>
                       <td>
                         {a.categoryName}
-                        <div className="muted">{a.depreciationMethod.replace('_', ' ')}</div>
+                        <div className="muted">{plainLabel(a.depreciationMethod)}</div>
                       </td>
                       <td>{showDate(a.purchaseDate)}</td>
                       <td className="num-col">
@@ -310,7 +311,7 @@ function AssetsRegister() {
                       <td>{a.custodianName ?? a.location ?? '—'}</td>
                       <td>
                         <Badge tone={ASSET_STATUS_TONE[a.status] ?? 'neutral'}>
-                          {a.status.replace('_', ' ')}
+                          {plainLabel(a.status)}
                         </Badge>
                       </td>
                     </tr>

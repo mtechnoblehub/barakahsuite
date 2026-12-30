@@ -171,7 +171,7 @@ test('investment pools and investor accounts are run from the screen', async ({
   await form.getByRole('button', { name: 'Move', exact: true }).click();
   await expect(pool.getByText('₦600.00')).toBeVisible();
 
-  await button(page, 'New investment account').click();
+  await button(page, 'New investor account').click();
   await form.getByLabel('Investor', { exact: true }).fill('Hajiya Amina');
   await form.getByLabel('share of profit').fill('40');
   await form.getByLabel('Shariah approval reference').fill('SSB-2');

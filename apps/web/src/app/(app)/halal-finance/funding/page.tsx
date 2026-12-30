@@ -21,6 +21,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import {
   DISPUTE_CATEGORIES,
@@ -899,7 +900,7 @@ export default function HalalFinanceFundingPage() {
                             <td>{a.partnerName ?? 'Barakah routing'}</td>
                             <td className="num num-col">{formatNaira(a.requestedAmountKobo)}</td>
                             <td>
-                              <Badge tone={APP_TONE[a.status]}>{a.status.replace(/_/g, ' ')}</Badge>
+                              <Badge tone={APP_TONE[a.status]}>{plainLabel(a.status)}</Badge>
                             </td>
                             <td>
                               {a.rejectionCategory && (
@@ -982,7 +983,7 @@ export default function HalalFinanceFundingPage() {
                             </div>
                           </div>
                           <div className="actions">
-                            <Badge tone={FAC_TONE[f.status]}>{f.status}</Badge>
+                            <Badge tone={FAC_TONE[f.status]}>{plainLabel(f.status)}</Badge>
                             {f.status === 'repaid' && (
                               <Badge tone={f.completedOnTime ? 'success' : 'warning'}>
                                 {f.completedOnTime ? 'Repaid on time' : 'Repaid with arrears'}

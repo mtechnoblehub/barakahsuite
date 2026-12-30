@@ -19,6 +19,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
@@ -223,11 +224,11 @@ function VendorDetailBody({ row }: { row: AdminVendorRow }) {
               {v.business_type && (
                 <>
                   <dt>Type</dt>
-                  <dd>{v.business_type}</dd>
+                  <dd>{plainLabel(v.business_type)}</dd>
                 </>
               )}
               <dt>Category</dt>
-              <dd>{row.category}</dd>
+              <dd>{plainLabel(row.category)}</dd>
               <dt>Location</dt>
               <dd>{[v.address, v.lga, row.state].filter(Boolean).join(', ') || '—'}</dd>
               <dt>Listed since</dt>
@@ -354,7 +355,7 @@ function VendorDetailBody({ row }: { row: AdminVendorRow }) {
                 {d.complaints.map((c) => (
                   <li key={c.id}>
                     <span>
-                      <strong>{c.category.replace(/_/g, ' ')}</strong>{' '}
+                      <strong>{plainLabel(c.category)}</strong>{' '}
                       <span className="small muted">{c.description}</span>
                     </span>
                     <StatusBadge status={c.status} />
@@ -899,7 +900,7 @@ export default function AdminVendorsPage() {
                       </td>
                       <td>{c.complainant_name}</td>
                       <td>
-                        <div>{c.category.replace(/_/g, ' ')}</div>
+                        <div>{plainLabel(c.category)}</div>
                         <div className="small muted">{c.description}</div>
                       </td>
                       <td>

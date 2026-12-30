@@ -14,7 +14,7 @@ export const VOUCHER_CATEGORIES = {
   contra: 'Contra voucher',
   journal: 'Journal voucher',
   credit_debit: 'Credit / debit note voucher',
-  revaluation: 'Revaluation & OCI voucher',
+  revaluation: 'Revaluation voucher',
   write_off: 'Impairment / write-off voucher',
   period_close: 'Period close voucher',
   opening: 'Opening balance voucher',

@@ -11,6 +11,7 @@ import {
   Skeleton,
   Stat,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { apiFile, saveFile } from '@/lib/api';
 import { ASSET_STATUS_TONE } from '@/lib/assets-types';
@@ -161,7 +162,7 @@ export default function AssetsReportsPage() {
                     <tr key={r.status}>
                       <td>
                         <Badge tone={ASSET_STATUS_TONE[r.status] ?? 'neutral'}>
-                          {r.status.replace('_', ' ')}
+                          {plainLabel(r.status)}
                         </Badge>
                       </td>
                       <td className="num-col">{r.count}</td>

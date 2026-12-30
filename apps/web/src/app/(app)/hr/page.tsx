@@ -14,6 +14,7 @@ import {
   Stat,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -706,7 +707,7 @@ export default function HrEmployeesPage() {
                                 : 'danger'
                           }
                         >
-                          {r.status}
+                          {plainLabel(r.status)}
                         </Badge>
                       </td>
                       <td>{r.reason ?? 'Ready'}</td>

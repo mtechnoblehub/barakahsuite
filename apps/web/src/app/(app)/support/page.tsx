@@ -12,6 +12,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
@@ -226,10 +227,10 @@ export default function TenantSupportPage() {
                         <td>
                           <strong>{t.subject}</strong>
                         </td>
-                        <td>{t.category}</td>
+                        <td>{plainLabel(t.category)}</td>
                         <td>
                           <Badge tone={t.priority === 'urgent' ? 'danger' : 'info'}>
-                            {t.priority}
+                            {plainLabel(t.priority)}
                           </Badge>
                         </td>
                         <td>

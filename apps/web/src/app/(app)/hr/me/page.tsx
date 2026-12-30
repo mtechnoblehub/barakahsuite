@@ -14,6 +14,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -317,7 +318,7 @@ export default function MyHrPage() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <strong>{a.title}</strong>
                     {a.pinned && <Badge tone="warning">Pinned</Badge>}
-                    <Badge tone="info">{a.category}</Badge>
+                    <Badge tone="info">{plainLabel(a.category)}</Badge>
                     {a.audience === 'department' && a.departmentName && (
                       <Badge tone="neutral">{a.departmentName}</Badge>
                     )}
@@ -528,7 +529,9 @@ export default function MyHrPage() {
                         ) : r.status === 'pending' ? (
                           <Badge tone="warning">With HR</Badge>
                         ) : (
-                          <Badge tone={LEAVE_TONE[r.status] ?? 'neutral'}>{r.status}</Badge>
+                          <Badge tone={LEAVE_TONE[r.status] ?? 'neutral'}>
+                            {plainLabel(r.status)}
+                          </Badge>
                         )}
                         {r.managerStatus === 'approved' && r.status === 'pending' && (
                           <span className="muted small"> manager approved</span>

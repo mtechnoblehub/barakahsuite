@@ -54,7 +54,7 @@ const TABS: Tab[] = [
   },
   {
     href: '/halal-finance/institutional',
-    label: 'AAOIFI institutional',
+    label: 'Investor accounts and pools',
     permission: 'islamic:financing:read',
   },
   { href: '/halal-finance/takaful', label: 'Takaful', permission: 'islamic:zakah:read' },
@@ -98,7 +98,7 @@ const CHARITY_TABS: Tab[] = [
   },
   {
     href: '/halal-finance/institutional',
-    label: 'AAOIFI institutional',
+    label: 'Investor accounts and pools',
     permission: 'islamic:financing:read',
   },
   { href: '/halal-finance/takaful', label: 'Takaful', permission: 'islamic:zakah:read' },

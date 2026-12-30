@@ -8,6 +8,7 @@ import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { holding } from './sales.logic.js';
 import { bankCodeFor, ensureMapped, fail, lagosDate, nextNumber } from './shared.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -144,7 +145,7 @@ export class SettlementsService {
         throw fail(
           'SETTLEMENT_TOO_LARGE',
           422,
-          `The chosen receipts come to ${gross} kobo, less than what was paid out`,
+          `The chosen receipts come to ${formatNaira(gross)}, less than what was paid out`,
         );
       const fee = gross - net;
       const key = SETTLEMENT_KEYS[i.channel];

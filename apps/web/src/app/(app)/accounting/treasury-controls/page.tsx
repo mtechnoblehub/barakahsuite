@@ -10,6 +10,7 @@ import {
   PageHead,
   Skeleton,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -99,18 +100,18 @@ export default function TreasuryControlsPage() {
   return (
     <>
       <PageHead
-        title="Cash-in-transit & AR/AP set-off"
-        sub="Track bank-to-bank transfers through Cash-in-Transit clearing (TX041–TX042) and execute legally-authorised AR/AP set-offs for dual customer/supplier parties (TX028)."
+        title="Money in transit & set-off"
+        sub="Follow transfers between your banks until the money arrives, and settle what a customer owes you against what you owe them."
         actions={
           <div className="actions">
             {canCreate && (
               <Button variant="primary" onClick={() => setShowTransit(true)}>
-                Dispatch transit transfer
+                Send a transfer
               </Button>
             )}
             {canApprove && (
               <Button variant="secondary" onClick={() => setShowOffset(true)}>
-                Record AR/AP offset
+                Record a set-off
               </Button>
             )}
           </div>
@@ -123,11 +124,10 @@ export default function TreasuryControlsPage() {
         <Alert tone="danger">{q.error.message}</Alert>
       ) : (
         <div className="stack">
-          <Card title="Cash transfers in transit (1107)">
+          <Card title="Transfers in transit">
             {q.data.transitTransfers.length === 0 ? (
               <EmptyState title="No transfers in transit">
-                Dispatch a transfer between two owned bank accounts to hold it in 1107 Cash in
-                transit until funds settle in the destination bank.
+                Send money between two of your bank accounts, and it is kept here until it arrives.
               </EmptyState>
             ) : (
               <div className="table-wrap" tabIndex={0} role="region" aria-label="Transit transfers">
@@ -173,7 +173,7 @@ export default function TreasuryControlsPage() {
                                   : 'neutral'
                             }
                           >
-                            {t.status}
+                            {plainLabel(t.status)}
                           </Badge>
                         </td>
                         <td>
@@ -227,20 +227,20 @@ export default function TreasuryControlsPage() {
             )}
           </Card>
 
-          <Card title="Legally-permitted AR/AP set-offs (TX028)">
+          <Card title="Set-offs">
             {q.data.arApOffsets.length === 0 ? (
               <p className="muted small">
-                No AR/AP offsets posted yet. Offsets require a dual customer/supplier contact and a
-                written set-off agreement reference.
+                No set-offs yet. The contact must be both a customer and a supplier, and you need a
+                written agreement with them.
               </p>
             ) : (
-              <div className="table-wrap" tabIndex={0} role="region" aria-label="AR/AP offsets">
+              <div className="table-wrap" tabIndex={0} role="region" aria-label="Set-offs">
                 <table className="table">
                   <thead>
                     <tr>
                       <th>Number</th>
                       <th>Date</th>
-                      <th>Party</th>
+                      <th>Contact</th>
                       <th>Agreement reference</th>
                       <th className="num-col">Amount</th>
                       <th>Status</th>
@@ -263,7 +263,7 @@ export default function TreasuryControlsPage() {
                         </td>
                         <td>
                           <Badge tone={o.status === 'posted' ? 'success' : 'neutral'}>
-                            {o.status}
+                            {plainLabel(o.status)}
                           </Badge>
                         </td>
                         <td>
@@ -297,7 +297,7 @@ export default function TreasuryControlsPage() {
       )}
 
       {showTransit && (
-        <Modal open title="Dispatch cash transfer in transit" onClose={() => setShowTransit(false)}>
+        <Modal open title="Send a transfer" onClose={() => setShowTransit(false)}>
           <form
             className="stack"
             onSubmit={(e) => {
@@ -316,13 +316,13 @@ export default function TreasuryControlsPage() {
                 await qc.invalidateQueries();
                 setShowTransit(false);
                 setTAmount('');
-                toast('Transfer dispatched to Cash in Transit', 'success');
+                toast('Transfer sent', 'success');
               });
             }}
           >
             {submit.message && <Alert tone="danger">{submit.message}</Alert>}
             <label className="field" htmlFor="ct-src">
-              <span>Source bank account</span>
+              <span>From</span>
               <select
                 id="ct-src"
                 className="input"
@@ -330,7 +330,7 @@ export default function TreasuryControlsPage() {
                 value={srcBank}
                 onChange={(e) => setSrcBank(e.target.value)}
               >
-                <option value="">Choose source bank</option>
+                <option value="">Choose a bank</option>
                 {(banksQ.data?.accounts ?? []).map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}
@@ -339,7 +339,7 @@ export default function TreasuryControlsPage() {
               </select>
             </label>
             <label className="field" htmlFor="ct-dst">
-              <span>Destination bank account</span>
+              <span>To</span>
               <select
                 id="ct-dst"
                 className="input"
@@ -347,7 +347,7 @@ export default function TreasuryControlsPage() {
                 value={dstBank}
                 onChange={(e) => setDstBank(e.target.value)}
               >
-                <option value="">Choose destination bank</option>
+                <option value="">Choose a bank</option>
                 {(banksQ.data?.accounts ?? []).map((b) => (
                   <option key={b.id} value={b.id}>
                     {b.name}
@@ -370,7 +370,7 @@ export default function TreasuryControlsPage() {
                 />
               </label>
               <label className="field" htmlFor="ct-date">
-                <span>Dispatch date</span>
+                <span>Date sent</span>
                 <input
                   id="ct-date"
                   className="input"
@@ -395,7 +395,7 @@ export default function TreasuryControlsPage() {
                 Cancel
               </Button>
               <Button type="submit" variant="primary" loading={submit.pending}>
-                Dispatch transfer
+                Send transfer
               </Button>
             </div>
           </form>
@@ -403,7 +403,7 @@ export default function TreasuryControlsPage() {
       )}
 
       {showOffset && (
-        <Modal open title="Record AR/AP set-off" onClose={() => setShowOffset(false)}>
+        <Modal open title="Record a set-off" onClose={() => setShowOffset(false)}>
           <form
             className="stack"
             onSubmit={(e) => {
@@ -422,13 +422,13 @@ export default function TreasuryControlsPage() {
                 setShowOffset(false);
                 setOAmount('');
                 setAgreementRef('');
-                toast('AR/AP set-off posted', 'success');
+                toast('Set-off posted', 'success');
               });
             }}
           >
             {submit.message && <Alert tone="danger">{submit.message}</Alert>}
             <label className="field" htmlFor="off-party">
-              <span>Dual customer/supplier party</span>
+              <span>Contact who is both customer and supplier</span>
               <select
                 id="off-party"
                 className="input"
@@ -436,7 +436,7 @@ export default function TreasuryControlsPage() {
                 value={contactId}
                 onChange={(e) => setContactId(e.target.value)}
               >
-                <option value="">Choose party</option>
+                <option value="">Choose a contact</option>
                 {dualContacts.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -446,7 +446,7 @@ export default function TreasuryControlsPage() {
             </label>
             <div className="row" style={{ gap: '0.75rem' }}>
               <label className="field" htmlFor="off-amt">
-                <span>Offset amount (₦)</span>
+                <span>Amount (₦)</span>
                 <input
                   id="off-amt"
                   className="input"
@@ -487,7 +487,7 @@ export default function TreasuryControlsPage() {
                 Cancel
               </Button>
               <Button type="submit" variant="primary" loading={submit.pending}>
-                Post offset
+                Post set-off
               </Button>
             </div>
           </form>

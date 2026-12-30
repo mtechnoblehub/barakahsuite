@@ -9,6 +9,7 @@ import {
   Skeleton,
   Stat,
   TextField,
+  plainLabel,
 } from '@barakah/ui';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -269,7 +270,7 @@ function HrReportsView() {
                     <tr key={`${r.staffNo}-${r.leaveType}-${i}`}>
                       <td className="mono">{r.staffNo}</td>
                       <td>{r.employeeName}</td>
-                      <td>{r.leaveType}</td>
+                      <td>{plainLabel(r.leaveType)}</td>
                       <td className="num-col">{r.entitled}</td>
                       <td className="num-col">{r.used}</td>
                       <td className="num-col">

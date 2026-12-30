@@ -9,6 +9,7 @@ import {
   Skeleton,
   StatusBadge,
   TextAreaField,
+  plainLabel,
 } from '@barakah/ui';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { PAGE_SIZE, Pager } from '@/components/console';
@@ -85,7 +86,7 @@ export function DisputesTab({ onError }: { onError: OnError }) {
                   setOffset(0);
                 }}
               >
-                {s.replace(/_/g, ' ')}
+                {plainLabel(s)}
               </button>
             ))}
           </div>

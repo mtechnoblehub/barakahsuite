@@ -29,6 +29,7 @@ import {
   priceFor,
   type SubState,
 } from './subscription.logic.js';
+import { formatNaira } from '../notifications/format.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 
@@ -1320,7 +1321,7 @@ export class BillingService {
           staffId,
           sub.id,
           'offline_payment_recorded',
-          `Payment of ${amount} kobo recorded by Barakah Suite staff (${number}, bank transfer)`,
+          `Payment of ${formatNaira(amount)} recorded by Barakah Suite staff (${number}, bank transfer)`,
           {
             plan: { from: null, to: target.name },
             total: { from: null, to: amount.toString() },

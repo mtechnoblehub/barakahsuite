@@ -1,5 +1,5 @@
 'use client';
-import { Badge, Button, Card, Icon, TextField, useToast } from '@barakah/ui';
+import { Badge, Button, Card, Icon, TextField, useToast, plainLabel } from '@barakah/ui';
 import { useState } from 'react';
 import { act, ApiError } from '@/lib/api';
 import { relative, when } from '@/lib/companies';
@@ -64,7 +64,7 @@ export function PeopleTab({ detail: d, reload }: { detail: CompanyDetail; reload
                     {m.locked && <Badge tone="danger">Locked</Badge>}
                     {m.twoStep && <Badge tone="success">Two-step on</Badge>}
                     {m.googleOnly && <Badge>Google</Badge>}
-                    {m.status !== 'active' && <Badge tone="neutral">{m.status}</Badge>}
+                    {m.status !== 'active' && <Badge tone="neutral">{plainLabel(m.status)}</Badge>}
                   </td>
                   {canHelp && (
                     <td className="chips">

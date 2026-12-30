@@ -12,6 +12,7 @@ import {
   Skeleton,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -138,7 +139,7 @@ export default function CrmActivitiesPage() {
                 {activities.map((a) => (
                   <tr key={a.id}>
                     <td>
-                      <Badge tone="neutral">{a.kind}</Badge>
+                      <Badge tone="neutral">{plainLabel(a.kind)}</Badge>
                     </td>
                     <td>
                       <strong>{a.subject}</strong>

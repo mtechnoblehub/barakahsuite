@@ -17,6 +17,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { ISLAMIC_FUND_TYPES } from '@barakah/contracts';
 import { useQueryClient } from '@tanstack/react-query';
@@ -339,7 +340,9 @@ export default function DonationsPage() {
                   <span>
                     <strong>{a.name}</strong> <span className="muted">· {a.fund_name}</span>
                   </span>
-                  <Badge tone={a.status === 'active' ? 'success' : 'neutral'}>{a.status}</Badge>
+                  <Badge tone={a.status === 'active' ? 'success' : 'neutral'}>
+                    {plainLabel(a.status)}
+                  </Badge>
                 </div>
                 <div className="progress" aria-hidden="true">
                   <i style={{ inlineSize: `${percentOf(a.raised_kobo, a.target_amount_kobo)}%` }} />

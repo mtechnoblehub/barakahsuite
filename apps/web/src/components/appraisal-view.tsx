@@ -12,6 +12,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, Fragment, useEffect, useState } from 'react';
@@ -606,7 +607,7 @@ export function AppraisalView({ id }: { id: string }) {
                           : 'warning'
                     }
                   >
-                    {r.status}
+                    {plainLabel(r.status)}
                   </Badge>
                   <span className="muted small">
                     {' '}
@@ -633,7 +634,7 @@ export function AppraisalView({ id }: { id: string }) {
                     APPRAISAL_STAGE_TONE[h.to as keyof typeof APPRAISAL_STAGE_TONE] ?? 'neutral'
                   }
                 >
-                  {h.to.replace('_', ' ')}
+                  {plainLabel(h.to)}
                 </Badge>
               )}
               <span className="muted small">

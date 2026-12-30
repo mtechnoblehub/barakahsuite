@@ -16,6 +16,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { CompanySelect } from '@/components/company-select';
@@ -319,7 +320,7 @@ export default function AdminSupportPage() {
                         setTOff(0);
                       }}
                     >
-                      {s.replace(/_/g, ' ')}
+                      {plainLabel(s)}
                     </button>
                   ),
                 )}
@@ -359,14 +360,14 @@ export default function AdminSupportPage() {
                         <div className="small muted">{t.subject}</div>
                       </td>
                       <td>{t.company_name}</td>
-                      <td>{t.category}</td>
+                      <td>{plainLabel(t.category)}</td>
                       <td>
                         <Badge
                           tone={
                             t.priority === 'urgent' || t.priority === 'high' ? 'danger' : 'neutral'
                           }
                         >
-                          {t.priority}
+                          {plainLabel(t.priority)}
                         </Badge>
                       </td>
                       <td>

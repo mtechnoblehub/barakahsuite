@@ -13,6 +13,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -149,7 +150,7 @@ export default function CommunityPage() {
                       )}
                     </td>
                     <td style={{ textTransform: 'capitalize' }}>{m.tier}</td>
-                    <td>{m.stage.replace(/_/g, ' ')}</td>
+                    <td>{plainLabel(m.stage)}</td>
                     <td className="num">{m.referredBusinesses}</td>
                   </tr>
                 ))}

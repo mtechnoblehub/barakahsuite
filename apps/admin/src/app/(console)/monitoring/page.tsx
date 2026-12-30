@@ -11,6 +11,7 @@ import {
   Stat,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useState } from 'react';
@@ -415,7 +416,7 @@ function Monitoring() {
                         : 'neutral'
                   }
                 >
-                  {detail.status}
+                  {plainLabel(detail.status)}
                 </Badge>
                 {detail.resolvedBy && (
                   <span className="muted small">

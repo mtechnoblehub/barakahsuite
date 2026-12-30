@@ -8,6 +8,7 @@ import {
   SelectField,
   Skeleton,
   TextField,
+  plainLabel,
 } from '@barakah/ui';
 import { useEffect, useState } from 'react';
 import { ApiError, get, qs } from '@/lib/api';
@@ -226,7 +227,7 @@ export function ActivityTab({ companyId }: { companyId: string }) {
                   <td>
                     {e.subject ?? e.kind}
                     <br />
-                    <span className="muted small">{e.kind.replace('_', ' ')}</span>
+                    <span className="muted small">{plainLabel(e.kind)}</span>
                   </td>
                   <td>
                     <Badge tone={statusTone(e.status)}>{STATUS[e.status] ?? e.status}</Badge>

@@ -12,6 +12,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { humanize, roleLabel, StaffAvatar } from '@/components/console';
@@ -482,7 +483,7 @@ export default function AdminProfilePage() {
                     <option value="">Not set</option>
                     {zones.map((z) => (
                       <option key={z} value={z}>
-                        {z.replace(/_/g, ' ')}
+                        {plainLabel(z)}
                       </option>
                     ))}
                   </SelectField>
@@ -607,7 +608,7 @@ export default function AdminProfilePage() {
                   {profile.timezone && (
                     <>
                       <dt>Time zone</dt>
-                      <dd>{profile.timezone.replace(/_/g, ' ')}</dd>
+                      <dd>{plainLabel(profile.timezone)}</dd>
                     </>
                   )}
                 </dl>

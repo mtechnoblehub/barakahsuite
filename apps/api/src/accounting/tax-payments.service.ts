@@ -8,6 +8,7 @@ import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { holding, type Method } from './sales.logic.js';
 import { bankCodeFor, fail, lagosDate, nextNumber } from './shared.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -93,7 +94,7 @@ export class TaxPaymentsService {
           throw fail(
             'INSUFFICIENT_TAX_CREDIT',
             409,
-            `Only ${net(c.key) > 0n ? net(c.key) : 0n} kobo of that credit is available`,
+            `Only ${formatNaira(net(c.key) > 0n ? net(c.key) : 0n)} of that credit is available`,
           );
       }
       const settled = amount + credits.reduce((s, c) => s + c.amount, 0n);
@@ -103,7 +104,7 @@ export class TaxPaymentsService {
         throw fail(
           'MORE_THAN_OWED',
           409,
-          `The books show ${owed > 0n ? owed : 0n} kobo of ${def.label} to pay`,
+          `The books show ${formatNaira(owed > 0n ? owed : 0n)} of ${def.label} to pay`,
         );
       const id = randomUUID();
       const number = await nextNumber(tx, a.tenantId, 'tax_payment', 'TAX-');

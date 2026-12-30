@@ -11,6 +11,7 @@ import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { fail, lagosDate, nextNumber } from './shared.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -161,7 +162,7 @@ export class TreasuryExtrasService {
         category: 'financial',
         entityType: 'cash_transfer_in_transit',
         entityId: id,
-        summary: `Cash transfer ${number} dispatched (${amount} kobo)`,
+        summary: `Cash transfer ${number} dispatched (${formatNaira(amount)})`,
       });
 
       return { id, number, status: 'in_transit' as const, dispatchEntryId: entry.id };
@@ -218,7 +219,7 @@ export class TreasuryExtrasService {
         category: 'financial',
         entityType: 'cash_transfer_in_transit',
         entityId: id,
-        summary: `Cash transfer ${t.number} received (${amount} kobo)`,
+        summary: `Cash transfer ${t.number} received (${formatNaira(amount)})`,
       });
 
       return {
@@ -280,7 +281,7 @@ export class TreasuryExtrasService {
         throw fail(
           'NOT_DUAL_PARTY',
           422,
-          `${c.name} must be both a customer and a supplier before an AR/AP offset can be recorded`,
+          `${c.name} must be both a customer and a supplier before a set-off can be recorded`,
         );
       }
 
@@ -307,7 +308,7 @@ export class TreasuryExtrasService {
         throw fail(
           'NO_MUTUAL_BALANCE',
           409,
-          `${c.name} does not have both a positive receivable (${openAr} kobo) and payable (${openAp} kobo) balance to offset`,
+          `${c.name} must owe you and be owed by you. They owe you ${formatNaira(openAr)} and you owe them ${formatNaira(openAp)}`,
         );
       }
       const maxOffset = openAr < openAp ? openAr : openAp;
@@ -315,7 +316,7 @@ export class TreasuryExtrasService {
         throw fail(
           'EXCEEDS_MUTUAL_BALANCE',
           409,
-          `Offset amount ${amount} kobo exceeds the mutual balance limit of ${maxOffset} kobo`,
+          `You can set off at most ${formatNaira(maxOffset)}, not ${formatNaira(amount)}`,
         );
       }
 
@@ -328,7 +329,7 @@ export class TreasuryExtrasService {
         sourceType: 'ar_ap_offset',
         sourceId: id,
         currency: 'NGN',
-        memo: `AR/AP set-off ${number} for ${c.name} (Ref: ${input.agreementRef})`,
+        memo: `Set-off ${number} for ${c.name} (Ref: ${input.agreementRef})`,
         postedBy: a.userId,
         journalType: 'J21',
         lines: [
@@ -361,7 +362,7 @@ export class TreasuryExtrasService {
         category: 'financial',
         entityType: 'ar_ap_offset',
         entityId: id,
-        summary: `AR/AP offset ${number} for ${c.name} (${amount} kobo, agreement ${input.agreementRef})`,
+        summary: `Set-off ${number} for ${c.name} (${formatNaira(amount)}, agreement ${input.agreementRef})`,
       });
 
       return { id, number, amountKobo: amount.toString(), entryId: entry.id };
@@ -372,14 +373,14 @@ export class TreasuryExtrasService {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const o = (await tx.query(`SELECT * FROM ar_ap_offsets WHERE id = $1 FOR UPDATE`, [id]))
         .rows[0];
-      if (!o) throw fail('OFFSET_NOT_FOUND', 404, 'AR/AP offset not found');
+      if (!o) throw fail('OFFSET_NOT_FOUND', 404, 'Set-off not found');
       if (o.status === 'reversed') {
-        throw fail('ALREADY_REVERSED', 409, 'This AR/AP offset has already been reversed');
+        throw fail('ALREADY_REVERSED', 409, 'This set-off has already been reversed');
       }
 
       const rev = await this.posting.reverse(tx, a.tenantId, o.entry_id as string, {
         entryDate: lagosDate(this.clock.now()),
-        memo: `Reversal of AR/AP offset ${o.number}: ${reason}`,
+        memo: `Reversal of Set-off ${o.number}: ${reason}`,
         postedBy: a.userId,
       });
 

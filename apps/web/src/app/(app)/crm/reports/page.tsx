@@ -12,6 +12,7 @@ import {
   Stat,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useState } from 'react';
 import { apiFile, saveFile } from '@/lib/api';
@@ -288,7 +289,7 @@ export default function CrmReportsPage() {
                 {pipeQ.data.stages.map((st) => (
                   <tr key={st.stage}>
                     <td style={{ textTransform: 'capitalize' }}>
-                      <strong>{st.stage}</strong>
+                      <strong>{plainLabel(st.stage)}</strong>
                     </td>
                     <td className="num-col">{st.count}</td>
                     <td className="num-col">

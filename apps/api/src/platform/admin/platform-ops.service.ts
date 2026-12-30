@@ -12,6 +12,7 @@ import { PlatformAuditService } from './platform-audit.service.js';
 import { PlatformDbService, type PTx } from './platform-db.service.js';
 import { csvCell } from '../../common/csv.js';
 import { paged, pageSql, type Page } from './paging.js';
+import { formatNaira } from '../../notifications/format.js';
 
 /** Who a broadcast reaches: every business not closed or deleted, narrowed by status and plan. Sending and the preview count share it. */
 const BROADCAST_AUDIENCE = `FROM tenants t
@@ -329,7 +330,7 @@ export class PlatformOpsService {
         action: 'plan.version_published',
         entityType: 'plan_version',
         entityId: versionId,
-        summary: `Published v${nextVersion} pricing for ${plan.key} (monthly=${input.monthlyPriceKobo} kobo). Existing subscribers retain prior version.`,
+        summary: `Published v${nextVersion} pricing for ${plan.key} (monthly=${formatNaira(BigInt(input.monthlyPriceKobo))}). Existing subscribers retain prior version.`,
         ip,
       });
 
@@ -442,7 +443,7 @@ export class PlatformOpsService {
           anomalies.push({
             settlementId: r.settlement_id,
             invoiceNumber: r.invoice_number,
-            reason: `Price integrity variance: paid ${paid} kobo vs catalog ${expected} kobo (${r.plan_key} v${r.plan_version})`,
+            reason: `Price integrity variance: paid ${formatNaira(paid)} vs catalog ${formatNaira(expected)} (${r.plan_key} v${r.plan_version})`,
           });
         }
       }
@@ -1180,7 +1181,7 @@ export class PlatformOpsService {
         action: 'agent.commission_recorded',
         entityType: 'agent_commission',
         entityId: ins.rows[0]!.id,
-        summary: `Recorded ${commissionKobo} kobo commission (${bps} bps on ${input.grossAmountKobo}) for ${agent.name}.`,
+        summary: `Recorded ${formatNaira(BigInt(commissionKobo))} commission (${bps} bps on ${formatNaira(BigInt(input.grossAmountKobo))}) for ${agent.name}.`,
         ip,
       });
 
@@ -1293,7 +1294,7 @@ export class PlatformOpsService {
         throw fail(
           'INSUFFICIENT_COMMISSION_BALANCE',
           409,
-          `Requested payout (${input.amountKobo} kobo) exceeds available approved commissions (${available} kobo).`,
+          `Requested payout (${formatNaira(BigInt(input.amountKobo))}) exceeds available approved commissions (${formatNaira(available)}).`,
         );
       }
 
@@ -1308,7 +1309,7 @@ export class PlatformOpsService {
         action: 'agent.payout_requested',
         entityType: 'agent_payout',
         entityId: ins.rows[0]!.id,
-        summary: `Requested payout of ${input.amountKobo} kobo for agent ${agent.name}.`,
+        summary: `Requested payout of ${formatNaira(BigInt(input.amountKobo))} for agent ${agent.name}.`,
         ip,
       });
 
@@ -1344,7 +1345,7 @@ export class PlatformOpsService {
           throw fail(
             'INSUFFICIENT_COMMISSION_BALANCE',
             409,
-            `Payout (${payout.amount_kobo} kobo) exceeds available approved commissions (${available} kobo).`,
+            `Payout (${formatNaira(payout.amount_kobo)}) exceeds available approved commissions (${formatNaira(available)}).`,
           );
         }
       }
@@ -1371,7 +1372,7 @@ export class PlatformOpsService {
         action: `agent.payout_${input.decision}`,
         entityType: 'agent_payout',
         entityId: payoutId,
-        summary: `Agent payout ${payoutId} (${payout.amount_kobo} kobo) set to ${input.decision}${input.bankReference ? ` ref=${input.bankReference}` : ''}.`,
+        summary: `Agent payout ${payoutId} (${formatNaira(payout.amount_kobo)}) set to ${input.decision}${input.bankReference ? ` ref=${input.bankReference}` : ''}.`,
         ip,
       });
 
@@ -2365,7 +2366,7 @@ export class PlatformOpsService {
         action: 'nisab.updated',
         entityType: 'zakah_nisab_rate',
         entityId: ins.rows[0]!.id,
-        summary: `Published ${input.standard} (${weightGrams}g) Nisab rate = ${nisabKobo} kobo effective ${input.effectiveDate}.`,
+        summary: `Published ${input.standard} (${weightGrams}g) Nisab rate = ${formatNaira(BigInt(nisabKobo))} effective ${input.effectiveDate}.`,
         ip,
       });
 

@@ -24,6 +24,7 @@ import {
   projectCodeStem,
   timesheetCost,
 } from './projects.logic.js';
+import { formatNaira } from '../notifications/format.js';
 
 export interface ProjectsActor {
   tenantId: string;
@@ -100,7 +101,7 @@ export class ProjectsService {
         action: 'budget_ceiling_updated',
         entityType: 'tenant',
         entityId: a.tenantId,
-        summary: `Project budget ceiling set to ${i.ceiling.toString()} kobo`,
+        summary: `Project budget ceiling set to ${formatNaira(i.ceiling)}`,
       });
       return { ceiling: i.ceiling.toString() };
     });

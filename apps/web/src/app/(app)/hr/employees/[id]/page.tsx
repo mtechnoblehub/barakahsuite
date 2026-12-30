@@ -1,5 +1,5 @@
 'use client';
-import { Alert, Badge, Button, Card, PageHead, Skeleton, Stat } from '@barakah/ui';
+import { Alert, Badge, Button, Card, PageHead, Skeleton, Stat, plainLabel } from '@barakah/ui';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
@@ -119,7 +119,7 @@ export default function EmployeeProfilePage() {
           label="Status"
           value={
             <Badge tone={x.status === 'active' ? 'success' : 'neutral'}>
-              {x.status.replace('_', ' ')}
+              {plainLabel(x.status)}
             </Badge>
           }
         />

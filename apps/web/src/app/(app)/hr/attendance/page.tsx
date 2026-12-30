@@ -12,6 +12,7 @@ import {
   Skeleton,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -255,7 +256,7 @@ export default function HrAttendancePage() {
                     </td>
                     <td>
                       <Badge tone={STATUS_TONE[r.status] ?? 'neutral'}>
-                        {r.status.replace('_', ' ')}
+                        {plainLabel(r.status)}
                       </Badge>
                     </td>
                     <td>{fmtTime(r.clockIn)}</td>
@@ -378,7 +379,9 @@ export default function HrAttendancePage() {
                       <td className="mono">{r.staffNo || '—'}</td>
                       <td>{r.workDate || '—'}</td>
                       <td>
-                        <Badge tone={r.status === 'ok' ? 'success' : 'danger'}>{r.status}</Badge>
+                        <Badge tone={r.status === 'ok' ? 'success' : 'danger'}>
+                          {plainLabel(r.status)}
+                        </Badge>
                       </td>
                       <td>{r.reason ?? 'Ready'}</td>
                     </tr>

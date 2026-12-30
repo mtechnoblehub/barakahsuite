@@ -17,6 +17,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { WAQF_ASSET_TYPES, type WaqfAssetType, type WaqfTxnType } from '@barakah/contracts';
 import { useQueryClient } from '@tanstack/react-query';
@@ -457,7 +458,7 @@ export function WaqfRegister({ embedded = false }: { embedded?: boolean }) {
             >
               {WAQF_ASSET_TYPES.map((t) => (
                 <option key={t} value={t}>
-                  {t.replace(/_/g, ' ')}
+                  {plainLabel(t)}
                 </option>
               ))}
             </SelectField>

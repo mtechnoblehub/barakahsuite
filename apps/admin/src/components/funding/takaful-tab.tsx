@@ -1,5 +1,14 @@
 'use client';
-import { Button, Card, formatNaira, Skeleton, StatusBadge, TextField, useToast } from '@barakah/ui';
+import {
+  Button,
+  Card,
+  formatNaira,
+  Skeleton,
+  StatusBadge,
+  TextField,
+  useToast,
+  plainLabel,
+} from '@barakah/ui';
 import { useCallback, useEffect, useState } from 'react';
 import { act, ApiError, get } from '@/lib/api';
 import type { TakafulPolicyAdminRow, TakafulProviderRow } from '@/lib/funding-admin';
@@ -145,7 +154,7 @@ export function TakafulTab({ onError }: { onError: (message: string | null) => v
                       <div className="small muted">{p.policy_no}</div>
                     </td>
                     <td>{p.provider_name}</td>
-                    <td>{p.coverage_type}</td>
+                    <td>{plainLabel(p.coverage_type)}</td>
                     <td className="num num-col">{formatNaira(p.contribution_kobo)}</td>
                     <td className="num num-col">{formatNaira(p.coverage_amount_kobo)}</td>
                     <td>

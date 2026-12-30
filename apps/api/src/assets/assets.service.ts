@@ -31,6 +31,7 @@ import {
   residualFromBps,
   type DepreciationMethod,
 } from './assets.logic.js';
+import { formatNaira } from '../notifications/format.js';
 
 export interface AssetsActor {
   tenantId: string;
@@ -1481,7 +1482,7 @@ export class AssetsService {
         action: i.mode === 'written_off' ? 'asset_written_off' : 'asset_disposed',
         entityType: 'fixed_asset',
         entityId: id,
-        summary: `Asset ${x.code} ${i.mode.replace('_', ' ')} (gain/loss: ${gainLoss.toString()} kobo)`,
+        summary: `Asset ${x.code} ${i.mode.replace('_', ' ')} (gain/loss: ${formatNaira(gainLoss)})`,
       });
 
       return this.getAssetIn(tx, id);
@@ -1628,7 +1629,7 @@ export class AssetsService {
         action: 'asset_maintenance_logged',
         entityType: 'fixed_asset',
         entityId: id,
-        summary: `Maintenance logged for ${cur.code}: ${i.description.trim()} (${cost.toString()} kobo${capitalise ? ', capitalised' : ''})`,
+        summary: `Maintenance logged for ${cur.code}: ${i.description.trim()} (${formatNaira(cost)}${capitalise ? ', capitalised' : ''})`,
       });
 
       return this.getAssetIn(tx, id);

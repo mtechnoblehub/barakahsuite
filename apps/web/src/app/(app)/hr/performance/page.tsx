@@ -14,6 +14,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -547,7 +548,7 @@ function Cycles() {
                               : 'warning'
                         }
                       >
-                        {c.status}
+                        {plainLabel(c.status)}
                       </Badge>
                     </td>
                     <td className="num-col">
@@ -1485,7 +1486,7 @@ function Recommendations() {
                           : 'warning'
                     }
                   >
-                    {r.status}
+                    {plainLabel(r.status)}
                   </Badge>
                   <span className="muted small">proposed by {r.proposedBy ?? '—'}</span>
                 </div>

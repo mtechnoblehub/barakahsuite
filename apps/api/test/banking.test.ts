@@ -905,7 +905,7 @@ describe('reconciling', () => {
       .set(bearer(approver.token));
     expect(fin.status).toBe(409);
     expect(fin.body.code).toBe('NOT_BALANCED');
-    expect(fin.body.detail ?? fin.body.message ?? JSON.stringify(fin.body)).toContain('100');
+    expect(fin.body.detail ?? fin.body.message ?? JSON.stringify(fin.body)).toContain('₦1.00');
     const fixed = (
       await http
         .patch(`/accounting/reconciliations/${r.id}`)

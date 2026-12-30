@@ -8,6 +8,7 @@ import {
   Skeleton,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
@@ -119,7 +120,7 @@ export default function WorkflowSettingsPage() {
               <Card key={s.docType} title={s.label}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10 }}>
                   <span className="small muted">
-                    Document key: <code>{s.docType}</code>
+                    Document key: <code>{plainLabel(s.docType)}</code>
                   </span>
                   <Badge tone={s.enabled === false ? 'neutral' : 'success'}>
                     {s.enabled === null ? 'Always required' : d.enabled ? 'Enabled' : 'Bypassed'}

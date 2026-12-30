@@ -11,6 +11,7 @@ import {
   Skeleton,
   Stat,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -449,7 +450,7 @@ export default function AdminBlogPage() {
                         {p.title}
                       </Link>
                       <div className="bl-meta">
-                        <span>{p.category}</span>
+                        <span>{plainLabel(p.category)}</span>
                         <span aria-hidden="true">·</span>
                         <span>{when}</span>
                         <span aria-hidden="true">·</span>

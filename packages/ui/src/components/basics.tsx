@@ -17,7 +17,8 @@ export function Alert({
       className={`alert alert-${tone}`}
       role={tone === 'danger' || tone === 'warning' || live ? 'alert' : 'status'}
     >
-      {children}
+      {/* one box for the message, so bold words, links and amounts stay inside the sentence */}
+      <div className="alert-text">{children}</div>
     </div>
   );
 }

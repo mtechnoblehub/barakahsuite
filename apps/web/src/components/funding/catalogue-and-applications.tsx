@@ -12,6 +12,7 @@ import {
   RowActions,
   Skeleton,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import {
   FUNDING_DISCRETION_NOTICE,
@@ -153,7 +154,7 @@ export function MyFundingApplicationsCard({
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <Badge tone={STATUS_TONE[a.status]}>{a.status.replace(/_/g, ' ')}</Badge>
+                      <Badge tone={STATUS_TONE[a.status]}>{plainLabel(a.status)}</Badge>
                       {a.materialCorrectionPending && <Badge tone="warning">Confirm change</Badge>}
                     </div>
                   </td>

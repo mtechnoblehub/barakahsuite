@@ -14,6 +14,7 @@ import {
   StatusBadge,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import Link from 'next/link';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
@@ -346,7 +347,7 @@ export default function AdminProfessionalServicesPage() {
                         <Badge tone="neutral">
                           {r.professional_type === 'accountant' ? 'Accountant' : 'Lawyer'}
                         </Badge>{' '}
-                        <strong>{r.service_type}</strong>
+                        <strong>{plainLabel(r.service_type)}</strong>
                         <div className="small muted" style={{ marginTop: 4 }}>
                           {r.description}
                         </div>

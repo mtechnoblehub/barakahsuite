@@ -14,6 +14,7 @@ import {
   Stat,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -497,7 +498,7 @@ export default function ProjectDetailPage() {
                 </select>
               </>
             ) : (
-              <Badge tone={PROJECT_STATUS_TONE[p.status]}>{p.status.replace('_', ' ')}</Badge>
+              <Badge tone={PROJECT_STATUS_TONE[p.status]}>{plainLabel(p.status)}</Badge>
             )}
             <Link href="/projects" className="btn btn-ghost">
               Back to projects
@@ -567,7 +568,7 @@ export default function ProjectDetailPage() {
                 {p.budgetLines.map((bl) => (
                   <tr key={bl.id}>
                     <td>
-                      <strong>{bl.category}</strong>
+                      <strong>{plainLabel(bl.category)}</strong>
                     </td>
                     <td className="muted">
                       {bl.accountCode ? `${bl.accountCode} — ${bl.accountName}` : 'Timesheets only'}
@@ -649,7 +650,7 @@ export default function ProjectDetailPage() {
                         </select>
                       ) : (
                         <Badge tone={t.status === 'done' ? 'success' : 'neutral'}>
-                          {t.status.replace('_', ' ')}
+                          {plainLabel(t.status)}
                         </Badge>
                       )}
                     </td>
@@ -697,7 +698,7 @@ export default function ProjectDetailPage() {
                   <tr key={ts.id}>
                     <td>{showDate(ts.workDate)}</td>
                     <td>{ts.employeeName ?? '—'}</td>
-                    <td>{ts.category}</td>
+                    <td>{plainLabel(ts.category)}</td>
                     <td className="num-col">{(ts.hoursHundredths / 100).toFixed(2)}h</td>
                     <td className="num-col">
                       <Money kobo={ts.cost} />
@@ -822,7 +823,7 @@ export default function ProjectDetailPage() {
                     <tr key={r.key}>
                       <td>
                         <Badge tone={r.docType === 'invoice' ? 'success' : 'neutral'}>
-                          {r.kind}
+                          {plainLabel(r.kind)}
                         </Badge>
                       </td>
                       <td>
@@ -832,7 +833,7 @@ export default function ProjectDetailPage() {
                       </td>
                       <td>{r.date}</td>
                       <td>
-                        <Badge tone="info">{r.status.replace('_', ' ')}</Badge>
+                        <Badge tone="info">{plainLabel(r.status)}</Badge>
                       </td>
                       <td className="num-col">
                         <Money kobo={r.amount} />

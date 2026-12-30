@@ -1,5 +1,5 @@
 'use client';
-import { Icon, Modal } from '@barakah/ui';
+import { Icon, Modal, plainLabel } from '@barakah/ui';
 import { useTranslations } from 'next-intl';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -950,7 +950,7 @@ export function CommandPalette() {
                     <span className="cmd-row-label">
                       {r.title} {r.subtitle ? `· ${r.subtitle}` : ''}
                     </span>
-                    <span className="cmd-row-group">{r.type}</span>
+                    <span className="cmd-row-group">{plainLabel(r.type)}</span>
                   </button>
                 </li>
               ))}

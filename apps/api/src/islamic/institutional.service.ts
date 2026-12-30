@@ -15,6 +15,7 @@ import { bankCodeFor, fail, naira, nextNumber } from '../accounting/shared.js';
 import { AuditService } from '../audit/audit.service.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -40,7 +41,7 @@ export class IslamicInstitutionalService {
       throw fail(
         'AAOIFI_PROFILE_REQUIRED',
         409,
-        'Switch the company accounting framework to AAOIFI in Company Settings before activating quasi-equity, investment pools or PER/IRR reserves',
+        'Change the accounting framework to AAOIFI in company settings before you use investor accounts, investment pools or their reserves',
       );
     }
   }
@@ -275,7 +276,7 @@ export class IslamicInstitutionalService {
         category: 'financial',
         entityType: 'investment_pool',
         entityId: poolId,
-        summary: `${pool.number}: ${input.kind.replace('_', ' ')} ${amount} kobo`,
+        summary: `${pool.number}: ${input.kind.replace('_', ' ')} ${formatNaira(amount)}`,
       });
       return { id, carryingKobo: next.toString(), entryId };
     });
@@ -478,7 +479,7 @@ export class IslamicInstitutionalService {
         throw fail(
           'EXCEEDS_QUASI_EQUITY_BALANCE',
           409,
-          `Redemption exceeds available quasi-equity balance of ${curBal} kobo`,
+          `The investor cannot take out more than ${formatNaira(curBal)}`,
         );
       }
 
@@ -571,7 +572,7 @@ export class IslamicInstitutionalService {
         category: 'financial',
         entityType: 'aum_custody_holding',
         entityId: id,
-        summary: `Off-balance-sheet AUM ${number} recorded for ${input.clientName}`,
+        summary: `Assets held for a client: ${number}, for ${input.clientName}`,
       });
 
       return { id, number };
@@ -583,7 +584,7 @@ export class IslamicInstitutionalService {
       const h = (
         await tx.query(`SELECT * FROM aum_custody_holdings WHERE id = $1 FOR UPDATE`, [holdingId])
       ).rows[0];
-      if (!h) throw fail('AUM_NOT_FOUND', 404, 'AUM custody holding not found');
+      if (!h) throw fail('AUM_NOT_FOUND', 404, 'That holding was not found');
 
       const amount = BigInt(input.amountKobo);
       const feeId = randomUUID();
@@ -597,7 +598,7 @@ export class IslamicInstitutionalService {
         sourceType: 'aum_fee',
         sourceId: feeId,
         currency: 'NGN',
-        memo: `AUM management fee ${h.number} (${h.client_name}): ${input.description}`,
+        memo: `Management fee ${h.number} (${h.client_name}): ${input.description}`,
         postedBy: a.userId,
         journalType: 'J28',
         lines: [

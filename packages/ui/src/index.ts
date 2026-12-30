@@ -1,4 +1,5 @@
 export * from './money';
+export { plainLabel } from './plain-label';
 export { Icon, LogoMark } from './components/icon';
 export * from './components/basics';
 export * from './components/forms';

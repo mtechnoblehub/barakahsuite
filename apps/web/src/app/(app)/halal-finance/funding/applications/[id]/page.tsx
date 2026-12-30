@@ -11,6 +11,7 @@ import {
   Skeleton,
   TextAreaField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import {
   FUNDING_DISCRETION_NOTICE,
@@ -226,7 +227,7 @@ export default function FundingApplicationDetailPage() {
         }
         actions={
           <div className="actions">
-            <Badge tone={STATUS_TONE[app.status]}>{app.status.replace(/_/g, ' ')}</Badge>
+            <Badge tone={STATUS_TONE[app.status]}>{plainLabel(app.status)}</Badge>
             {canWithdraw && (
               <Button variant="ghost" loading={withdrawing} onClick={withdrawApplication}>
                 Withdraw
@@ -387,7 +388,7 @@ export default function FundingApplicationDetailPage() {
             {events.map((ev) => (
               <li key={ev.id} style={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
                 <div>
-                  <strong>{ev.eventType.replace(/_/g, ' ')}</strong> ·{' '}
+                  <strong>{plainLabel(ev.eventType)}</strong> ·{' '}
                   <span className="small muted">{ev.actorName}</span>
                   {ev.message && <div className="small">{ev.message}</div>}
                 </div>

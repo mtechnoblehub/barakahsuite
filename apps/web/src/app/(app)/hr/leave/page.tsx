@@ -12,6 +12,7 @@ import {
   Skeleton,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -287,7 +288,9 @@ export default function HrLeavePage() {
                       {r.status === 'pending' && r.managerStatus === 'pending' ? (
                         <Badge tone="warning">With {r.managerName ?? 'line manager'}</Badge>
                       ) : (
-                        <Badge tone={STATUS_TONE[r.status] ?? 'neutral'}>{r.status}</Badge>
+                        <Badge tone={STATUS_TONE[r.status] ?? 'neutral'}>
+                          {plainLabel(r.status)}
+                        </Badge>
                       )}
                       {r.managerStatus === 'approved' && (
                         <div className="muted small">

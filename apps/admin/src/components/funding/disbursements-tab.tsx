@@ -11,6 +11,7 @@ import {
   SelectField,
   Skeleton,
   TextAreaField,
+  plainLabel,
 } from '@barakah/ui';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { PAGE_SIZE, Pager } from '@/components/console';
@@ -138,7 +139,7 @@ export function DisbursementsTab({ onError }: { onError: OnError }) {
                   setOffset(0);
                 }}
               >
-                {s.replace(/_/g, ' ')}
+                {plainLabel(s)}
               </button>
             ))}
           </div>
@@ -189,7 +190,7 @@ export function DisbursementsTab({ onError }: { onError: OnError }) {
                         : '—'}
                     </td>
                     <td>
-                      <Badge tone={APP_TONE[a.status]}>{a.status.replace(/_/g, ' ')}</Badge>
+                      <Badge tone={APP_TONE[a.status]}>{plainLabel(a.status)}</Badge>
                     </td>
                     <td className="num-col">
                       <RowActions

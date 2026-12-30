@@ -573,6 +573,18 @@ dialog.modal::backdrop {
   background: var(--success-bg);
   color: var(--success-text);
 }
+.alert-text {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.alert-text > p + .btn {
+  margin-block-start: var(--s-2);
+}
+.alert-text > ul {
+  margin-block: var(--s-1) 0;
+  padding-inline-start: var(--s-5);
+}
 .alert a.link {
   color: inherit;
   text-decoration: underline;

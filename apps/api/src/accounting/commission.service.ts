@@ -16,6 +16,7 @@ import { DbService, type Tx } from '../db/db.service.js';
 import { assertSecondPerson } from './adjustments.service.js';
 import { holding } from './sales.logic.js';
 import { bankCodeFor, ensureMapped, fail, lagosDate, nextNumber } from './shared.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -585,7 +586,7 @@ export class CommissionService {
         throw fail(
           'MORE_THAN_OWED',
           409,
-          b ? `Only ${b.due} kobo is owed to ${b.name}` : 'No commission is owed to them',
+          b ? `Only ${formatNaira(b.due)} is owed to ${b.name}` : 'No commission is owed to them',
         );
       await ensureMapped(tx, a.tenantId, [
         'COMMISSION_PAYABLE',

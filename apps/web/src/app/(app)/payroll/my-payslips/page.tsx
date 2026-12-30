@@ -10,6 +10,7 @@ import {
   PageHead,
   Skeleton,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { apiFile, saveFile } from '@/lib/api';
 import { useApi } from '@/lib/queries';
@@ -100,7 +101,7 @@ export default function MyPayslipsPage() {
                     <td className="mono">{p.runNumber}</td>
                     <td>
                       <Badge tone={p.runStatus === 'paid' ? 'success' : 'info'}>
-                        {p.runStatus}
+                        {plainLabel(p.runStatus)}
                       </Badge>
                     </td>
                     <td className="num-col">

@@ -33,6 +33,7 @@ import { InvoicePaymentsService } from './invoice-payments.service.js';
 import { membersWithPermission } from '../notifications/recipients.js';
 import { fail, lagosDate, nextBankCode, nextNumber } from './shared.js';
 import { type Actor, retryOnKeyRace } from './sales.service.js';
+import { formatNaira } from '../notifications/format.js';
 
 const mask = (n: string | null) =>
   n ? `${'*'.repeat(Math.max(0, n.length - 4))}${n.slice(-4)}` : null;
@@ -1215,7 +1216,7 @@ export class BankingService {
         throw fail(
           'NOT_BALANCED',
           409,
-          `The books and the statement still differ by ${pos.difference} kobo. Match or book the remaining lines first`,
+          `The books and the statement still differ by ${formatNaira(pos.difference)}. Match or book the remaining lines first`,
         );
       await tx.query(
         `UPDATE bank_reconciliations SET status='finished', finished_at=$2, finished_by=$3, updated_at=$2 WHERE id=$1`,

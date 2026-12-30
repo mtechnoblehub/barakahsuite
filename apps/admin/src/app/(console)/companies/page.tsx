@@ -13,6 +13,7 @@ import {
   Skeleton,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -311,7 +312,7 @@ function CompaniesList() {
                   ))}
                   {alerts.payments.map((p) => (
                     <li key={p.at + p.type}>
-                      <span>{p.type}</span>
+                      <span>{plainLabel(p.type)}</span>
                       <span className="muted small">
                         {p.status}, {when(p.at)}
                       </span>

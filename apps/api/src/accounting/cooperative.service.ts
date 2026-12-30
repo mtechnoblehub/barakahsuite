@@ -33,6 +33,7 @@ import {
   type LaterMapping,
   nextNumber,
 } from './shared.js';
+import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
@@ -528,7 +529,7 @@ export class CooperativeService {
           if (!g.rounds.some((x) => x.memberId === m.id))
             throw fail('NOT_IN_GROUP', 409, `${m.name} is not in ${g.name}`);
           if (amount > BigInt(left))
-            throw fail('TOO_MUCH', 409, `${m.name} owes ${left} kobo for round ${r.round}`);
+            throw fail('TOO_MUCH', 409, `${m.name} owes ${formatNaira(left)} for round ${r.round}`);
         }
       }
       const id = randomUUID();

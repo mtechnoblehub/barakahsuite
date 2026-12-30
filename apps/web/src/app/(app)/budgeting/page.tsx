@@ -16,6 +16,7 @@ import {
   StatusBadge,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
@@ -447,7 +448,7 @@ export default function BudgetingPage() {
                         <td>{p.end_date}</td>
                         <td>
                           <Badge tone={p.status === 'open' ? 'success' : 'neutral'}>
-                            {p.status}
+                            {plainLabel(p.status)}
                           </Badge>
                         </td>
                       </tr>

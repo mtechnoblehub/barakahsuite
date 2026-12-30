@@ -17,6 +17,7 @@ import {
   Stat,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
@@ -263,9 +264,7 @@ export default function ProjectsPage() {
                       </td>
                       <td>{p.clientName ?? 'Internal'}</td>
                       <td>
-                        <Badge tone={PROJECT_STATUS_TONE[p.status]}>
-                          {p.status.replace('_', ' ')}
-                        </Badge>{' '}
+                        <Badge tone={PROJECT_STATUS_TONE[p.status]}>{plainLabel(p.status)}</Badge>{' '}
                         {p.overBudget && <Badge tone="danger">Over budget</Badge>}
                       </td>
                       <td className="num-col">

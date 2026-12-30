@@ -5,6 +5,7 @@ import { PlatformAuditService } from '../platform/admin/platform-audit.service.j
 import type { StaffProfile } from '../platform/admin/platform-auth.service.js';
 import { PlatformDbService, type PTx } from '../platform/admin/platform-db.service.js';
 import { PartnerCommissionService } from './partner-commission.service.js';
+import { formatNaira } from '../notifications/format.js';
 
 @Injectable()
 export class AdminPartnersService {
@@ -787,7 +788,7 @@ export class AdminPartnersService {
         action: 'partner.settlement_drafted',
         entityType: 'partner_settlement_batch',
         entityId: batchId,
-        summary: `Drafted partner settlement batch ${input.periodYear}-${String(input.periodMonth).padStart(2, '0')} (${pending.length} entries, ${totalKobo.toString()} kobo).`,
+        summary: `Drafted partner settlement batch ${input.periodYear}-${String(input.periodMonth).padStart(2, '0')} (${pending.length} entries, ${formatNaira(totalKobo)}).`,
         ip,
       });
 

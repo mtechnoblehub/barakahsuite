@@ -14,6 +14,7 @@ import {
   StatusBadge,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
@@ -226,7 +227,7 @@ export default function ProfessionalServicesPage() {
                       </Badge>
                     </td>
                     <td>
-                      <strong>{r.service_type}</strong>
+                      <strong>{plainLabel(r.service_type)}</strong>
                       <div className="small muted">{r.description}</div>
                     </td>
                     <td>

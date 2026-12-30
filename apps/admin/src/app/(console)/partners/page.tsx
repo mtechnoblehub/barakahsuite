@@ -16,6 +16,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { CommunitiesTab } from '@/components/partners/communities-tab';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
@@ -840,7 +841,7 @@ export default function AdminPartnersPage() {
                           {catLabel(p.category)} ·{' '}
                           <strong style={{ textTransform: 'capitalize' }}>{p.tier}</strong>
                         </div>
-                        <div className="small muted">{p.lifecycle_status.replace('_', ' ')}</div>
+                        <div className="small muted">{plainLabel(p.lifecycle_status)}</div>
                       </td>
                       <td>
                         <StatusBadge status={p.onboarding_stage} />
@@ -1099,7 +1100,7 @@ export default function AdminPartnersPage() {
                         {r.in_use && <Badge tone="neutral">Used · locked</Badge>}
                         {r.notes && <div className="small muted">{r.notes}</div>}
                       </td>
-                      <td style={{ textTransform: 'capitalize' }}>{r.category}</td>
+                      <td style={{ textTransform: 'capitalize' }}>{plainLabel(r.category)}</td>
                       <td className="num num-col">
                         {toPct(r.l1_year1_bps)}% / {toPct(r.l1_later_bps)}%
                       </td>
@@ -1235,7 +1236,7 @@ export default function AdminPartnersPage() {
                           </div>
                         )}
                       </td>
-                      <td style={{ textTransform: 'capitalize' }}>{tk.category}</td>
+                      <td style={{ textTransform: 'capitalize' }}>{plainLabel(tk.category)}</td>
                       <td>
                         <StatusBadge status={tk.status} />
                       </td>

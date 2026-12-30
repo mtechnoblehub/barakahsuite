@@ -15,6 +15,7 @@ import {
   TextAreaField,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { PAGE_SIZE, Pager } from '@/components/console';
@@ -180,7 +181,7 @@ export default function AdminBroadcastsPage() {
                       <div className="small muted">{b.body.slice(0, 120)}</div>
                     </td>
                     <td>
-                      <Badge tone="info">{b.channel}</Badge>
+                      <Badge tone="info">{plainLabel(b.channel)}</Badge>
                       {(b.audience_filter?.status || b.audience_filter?.planKey) && (
                         <div className="small muted" style={{ marginTop: 4 }}>
                           {b.audience_filter.status ?? 'any status'} ·{' '}

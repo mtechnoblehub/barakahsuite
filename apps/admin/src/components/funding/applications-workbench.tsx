@@ -14,6 +14,7 @@ import {
   Skeleton,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -245,7 +246,7 @@ export function FundingApplicationsWorkbench() {
                 <option value="all">All active & decided</option>
                 {FUNDING_STATUSES.map((s) => (
                   <option key={s} value={s}>
-                    {s.replace(/_/g, ' ')}
+                    {plainLabel(s)}
                   </option>
                 ))}
               </SelectField>
@@ -319,9 +320,7 @@ export function FundingApplicationsWorkbench() {
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                            <Badge tone={STATUS_TONE[a.status]}>
-                              {a.status.replace(/_/g, ' ')}
-                            </Badge>
+                            <Badge tone={STATUS_TONE[a.status]}>{plainLabel(a.status)}</Badge>
                             {a.materialCorrectionPending && (
                               <Badge tone="warning">Awaiting confirmation</Badge>
                             )}
@@ -430,7 +429,7 @@ export function FundingApplicationsWorkbench() {
                                 : 'info'
                           }
                         >
-                          {r.status}
+                          {plainLabel(r.status)}
                         </Badge>
                       </td>
                       <td className="num-col">

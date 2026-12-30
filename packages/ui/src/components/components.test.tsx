@@ -43,7 +43,7 @@ describe('components', () => {
     );
     expect(screen.getByText('Partially paid')).toHaveClass('badge-warning');
     expect(screen.getByText('Overdue')).toHaveClass('badge-danger');
-    expect(screen.getByText('some new state')).toHaveClass('badge-neutral');
+    expect(screen.getByText('Some new state')).toHaveClass('badge-neutral');
   });
 
   it('money shows naira, and a negative in the danger colour with a minus sign', () => {

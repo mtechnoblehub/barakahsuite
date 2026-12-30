@@ -13,6 +13,7 @@ import {
   Stat,
   TextField,
   useToast,
+  plainLabel,
 } from '@barakah/ui';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { PAGE_SIZE, Pager } from '@/components/console';
@@ -224,14 +225,14 @@ export default function AdminZakahRemittancesPage() {
                     <td>{r.foundation_name}</td>
                     <td>{r.hijri_year} AH</td>
                     <td>
-                      <div>{r.method.replace('_', ' ')}</div>
+                      <div>{plainLabel(r.method)}</div>
                       <div className="small muted">
                         {r.evidence_reference ? `Ref: ${r.evidence_reference}` : 'No reference'}
                       </div>
                     </td>
                     <td className="num num-col">{formatNaira(r.amount_kobo)}</td>
                     <td>
-                      <Badge tone={TONE[r.status]}>{r.status.replace(/_/g, ' ')}</Badge>
+                      <Badge tone={TONE[r.status]}>{plainLabel(r.status)}</Badge>
                     </td>
                     <td>
                       {(r.status === 'pending' || r.status === 'paid_awaiting_approval') && (

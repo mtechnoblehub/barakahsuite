@@ -11,6 +11,7 @@ import {
   StatusBadge,
   TextAreaField,
   TextField,
+  plainLabel,
 } from '@barakah/ui';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { act, get } from '@/lib/api';
@@ -424,7 +425,7 @@ export function InvestmentProvidersTab({ onError }: { onError: OnError }) {
           >
             {STATUSES.map((s) => (
               <option key={s} value={s}>
-                {s.replace(/_/g, ' ')}
+                {plainLabel(s)}
               </option>
             ))}
           </SelectField>

@@ -10,6 +10,7 @@ import { CompanyOperations, type Notice } from './company-operations.js';
 import type { StaffProfile } from './platform-auth.service.js';
 import { PlatformAuditService } from './platform-audit.service.js';
 import { type PTx, PlatformDbService } from './platform-db.service.js';
+import { formatNaira } from '../../notifications/format.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 const dayOf = (d: Date) =>
@@ -263,7 +264,7 @@ export class PlatformActionsService {
       id,
       'offline_payment_recorded',
       (n) =>
-        `Recorded a bank transfer for ${n}: ${r.invoiceNumber}, ${r.planName} (${input.period}), reference ${input.bankReference}, ${r.total} kobo${r.differsFromListPrice ? ' (not the list price)' : ''}, paid until ${dayOf(r.periodEnd)}.${note ? ` Note: ${note}` : ''}`,
+        `Recorded a bank transfer for ${n}: ${r.invoiceNumber}, ${r.planName} (${input.period}), reference ${input.bankReference}, ${formatNaira(r.total)}${r.differsFromListPrice ? ' (not the list price)' : ''}, paid until ${dayOf(r.periodEnd)}.${note ? ` Note: ${note}` : ''}`,
       (o, n) => ({
         subject: 'We have received your payment',
         text: `Hello ${o.name},\n\nThank you. We have recorded your payment for ${n} (${r.invoiceNumber}). Your ${r.planName} plan now runs until ${dayOf(r.periodEnd)}.`,

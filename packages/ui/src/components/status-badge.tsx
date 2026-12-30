@@ -1,4 +1,5 @@
 'use client';
+import { plainLabel } from '../plain-label';
 import { Badge, type Tone } from './basics';
 import { type UiText, useUiText } from './ui-text';
 
@@ -31,8 +32,6 @@ export function StatusBadge({ status }: { status: string }) {
   const text = useUiText().status;
   const known = status in TONE ? (status as keyof typeof TONE) : null;
   return (
-    <Badge tone={known ? TONE[known] : 'neutral'}>
-      {known ? text[known] : status.replace(/_/g, ' ')}
-    </Badge>
+    <Badge tone={known ? TONE[known] : 'neutral'}>{known ? text[known] : plainLabel(status)}</Badge>
   );
 }

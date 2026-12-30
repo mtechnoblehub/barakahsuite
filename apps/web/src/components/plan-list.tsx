@@ -1,5 +1,5 @@
 'use client';
-import { Badge } from '@barakah/ui';
+import { Badge, plainLabel } from '@barakah/ui';
 import { showDate } from '@/lib/invoice-form';
 import type { Plan } from '@/lib/talent-types';
 
@@ -17,7 +17,7 @@ export function PlanList({ plans }: { plans: Plan[] }) {
                 p.status === 'completed' ? 'success' : p.status === 'cancelled' ? 'neutral' : 'info'
               }
             >
-              {p.status.replace('_', ' ')}
+              {plainLabel(p.status)}
             </Badge>
             <span className="muted small">
               Due {showDate(p.deadline)}
