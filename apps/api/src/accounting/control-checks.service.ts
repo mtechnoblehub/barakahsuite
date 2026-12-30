@@ -113,11 +113,14 @@ export class ControlChecksService {
           href,
         });
       };
+      const arApOffsetTotal = await one(
+        `SELECT COALESCE(SUM(amount_kobo), 0) AS v FROM ar_ap_offsets WHERE status = 'posted'`,
+      );
       add(
         'receivables',
         'What customers owe, less credit held',
         await this.books(tx, CUSTOMER_KEYS),
-        BigInt(receivables.totals.net),
+        BigInt(receivables.totals.net) - arApOffsetTotal,
         'Receivables ageing',
         '/accounting/reports?r=receivables-ageing',
       );
@@ -135,7 +138,7 @@ export class ControlChecksService {
         'payables',
         'What is owed to suppliers, less credit held',
         -(await this.books(tx, SUPPLIER_KEYS)),
-        BigInt(payables.totals.net),
+        BigInt(payables.totals.net) - arApOffsetTotal,
         'Payables ageing',
         '/accounting/reports?r=payables-ageing',
       );
@@ -433,11 +436,14 @@ export class ControlChecksService {
           ).rows[0].v,
         );
       const CONTRACTS = '/halal-finance/financing';
+      const leaseLiabilities = await one(
+        `SELECT COALESCE(SUM(carrying_liability_kobo), 0) AS v FROM lease_contracts WHERE status <> 'terminated'`,
+      );
       add(
         'financing_received',
         'Capital and debts to financiers',
         -(await this.books(tx, F.received.keys)),
-        await events('carry_delta', F.received.pairs),
+        (await events('carry_delta', F.received.pairs)) + leaseLiabilities,
         'Islamic contracts',
         CONTRACTS,
       );

@@ -1,0 +1,173 @@
+import { z } from 'zod';
+
+const kobo = z
+  .string()
+  .regex(/^\d{1,15}$/, 'Amount in kobo, digits only')
+  .refine((v) => BigInt(v) > 0n, 'Amount must be more than zero');
+const koboOrZero = z.string().regex(/^\d{1,15}$/, 'Amount in kobo, digits only');
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+
+export const ALLOCATION_DRIVERS = {
+  units: 'Units produced / handled',
+  hours: 'Labour or machine hours',
+  floor_area: 'Floor area (sqm)',
+  revenue: 'Revenue share',
+  headcount: 'Department headcount',
+  fixed_bp: 'Fixed percentage split',
+} as const;
+export type AllocationDriver = keyof typeof ALLOCATION_DRIVERS;
+export const ALLOCATION_DRIVER_KEYS = Object.keys(ALLOCATION_DRIVERS) as [
+  AllocationDriver,
+  ...AllocationDriver[],
+];
+
+/** Allocates amountKobo across basis-point weights summing to 10,000 with zero rounding drift. */
+export function allocateByBasisPoints(amountKobo: bigint, weightsBp: number[]): bigint[] {
+  const sum = weightsBp.reduce((s, w) => s + w, 0);
+  if (sum !== 10_000) throw new Error(`Allocation weights must sum to 10,000 bp (got ${sum})`);
+  const raw = weightsBp.map((w) => (amountKobo * BigInt(w)) / 10_000n);
+  const diff = amountKobo - raw.reduce((s, v) => s + v, 0n);
+  if (diff !== 0n) {
+    let maxIdx = 0;
+    for (let i = 1; i < weightsBp.length; i++) {
+      if (weightsBp[i]! > weightsBp[maxIdx]!) maxIdx = i;
+    }
+    raw[maxIdx] = raw[maxIdx]! + diff;
+  }
+  return raw;
+}
+
+/** Computes break-even revenue in kobo; flags invalid/zero contribution margin ratio per Module v2.0 §9. */
+export function computeBreakEven(
+  fixedCostsKobo: bigint,
+  netRevenueKobo: bigint,
+  variableCostsKobo: bigint,
+): {
+  valid: boolean;
+  contributionMarginRatioBp: number | null;
+  breakEvenRevenueKobo: string | null;
+  reason?: string;
+} {
+  if (netRevenueKobo <= 0n) {
+    return {
+      valid: false,
+      contributionMarginRatioBp: null,
+      breakEvenRevenueKobo: null,
+      reason: 'Net revenue must be positive to compute break-even',
+    };
+  }
+  const contribution = netRevenueKobo - variableCostsKobo;
+  if (contribution <= 0n) {
+    return {
+      valid: false,
+      contributionMarginRatioBp: 0,
+      breakEvenRevenueKobo: null,
+      reason: 'Contribution margin is zero or negative',
+    };
+  }
+  const ratioBp = Number((contribution * 10_000n) / netRevenueKobo);
+  const be = (fixedCostsKobo * netRevenueKobo + contribution / 2n) / contribution;
+  return {
+    valid: true,
+    contributionMarginRatioBp: ratioBp,
+    breakEvenRevenueKobo: be.toString(),
+  };
+}
+
+export const createAllocationProfileSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120),
+    driver: z.enum(ALLOCATION_DRIVER_KEYS),
+    sourceAccountId: z.string().uuid(),
+    targets: z
+      .array(
+        z
+          .object({
+            departmentId: z.string().uuid(),
+            label: z.string().trim().min(1).max(120),
+            weightBp: z.number().int().min(1).max(10_000),
+          })
+          .strict(),
+      )
+      .min(2)
+      .max(20),
+  })
+  .strict()
+  .refine((v) => v.targets.reduce((s, t) => s + t.weightBp, 0) === 10_000, {
+    message: 'Allocation target shares must sum to exactly 100% (10,000 basis points)',
+    path: ['targets'],
+  });
+
+export const runAllocationSchema = z
+  .object({
+    date,
+    amountKobo: kobo,
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const createLeaseSchema = z
+  .object({
+    title: z.string().trim().min(2).max(200),
+    lessorName: z.string().trim().min(2).max(200),
+    commencementDate: date,
+    termMonths: z.number().int().min(1).max(360),
+    initialValueKobo: kobo,
+    monthlyPaymentKobo: kobo,
+    notes: z.string().trim().max(1000).optional(),
+  })
+  .strict();
+
+export const leasePaymentSchema = z
+  .object({
+    date,
+    principalKobo: kobo,
+    costKobo: koboOrZero.default('0'),
+    bankAccountId: z.string().uuid().optional(),
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const leaseDepreciationSchema = z
+  .object({
+    date,
+    amountKobo: kobo,
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const createCwipSchema = z
+  .object({
+    title: z.string().trim().min(2).max(200),
+    targetAccountId: z.string().uuid(),
+    budgetKobo: kobo.optional(),
+    notes: z.string().trim().max(1000).optional(),
+  })
+  .strict();
+
+export const cwipSpendSchema = z
+  .object({
+    date,
+    amountKobo: kobo,
+    description: z.string().trim().min(3).max(300),
+    bankAccountId: z.string().uuid().optional(),
+  })
+  .strict();
+
+export const cwipCommissionSchema = z
+  .object({
+    date,
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const assetRevaluationSchema = z
+  .object({
+    kind: z.enum(['revaluation_up', 'impairment']),
+    assetAccountId: z.string().uuid(),
+    date,
+    amountKobo: kobo,
+    valuer: z.string().trim().min(2).max(200),
+    basis: z.string().trim().min(3).max(500),
+  })
+  .strict();

@@ -1,0 +1,422 @@
+'use client';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Modal,
+  Money,
+  PageHead,
+  Skeleton,
+  useToast,
+} from '@barakah/ui';
+import { useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { api } from '@/lib/api';
+import { useApi } from '@/lib/queries';
+import { useSession } from '@/lib/session';
+import { useSubmit } from '@/lib/use-submit';
+
+interface PettyCashFund {
+  id: string;
+  name: string;
+  accountCode: string;
+  accountName: string;
+  custodianName: string | null;
+  floatLimitKobo: string;
+  singleVoucherLimitKobo: string | null;
+  balanceKobo: string;
+  replenishmentNeededKobo: string;
+  isActive: boolean;
+}
+
+interface PettyCashVoucher {
+  id: string;
+  fundId: string;
+  fundName: string;
+  number: string;
+  kind: 'fund' | 'expense' | 'replenish';
+  date: string;
+  payee: string | null;
+  description: string;
+  amountKobo: string;
+  offsetAccountCode: string;
+  offsetAccountName: string;
+  status: 'posted' | 'reversed';
+}
+
+interface AccountOption {
+  id: string;
+  code: string;
+  name: string;
+  type: string;
+  isGroup?: boolean;
+  isActive?: boolean;
+}
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+export default function PettyCashPage() {
+  const { can } = useSession();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const submit = useSubmit();
+
+  const allowed = can('accounting:payment:read');
+  const canManage = can('accounting:account:edit');
+  const canPost = can('accounting:payment:create');
+
+  const q = useApi<{ funds: PettyCashFund[]; vouchers: PettyCashVoucher[] }>(
+    '/accounting/petty-cash',
+    undefined,
+    { enabled: allowed },
+  );
+  const accQ = useApi<{ accounts: AccountOption[] }>('/accounting/chart', undefined, {
+    enabled: canPost,
+  });
+
+  const [showNewFund, setShowNewFund] = useState(false);
+  const [fundName, setFundName] = useState('Head Office Petty Cash');
+  const [floatNaira, setFloatNaira] = useState('50000');
+  const [singleNaira, setSingleNaira] = useState('10000');
+
+  const [voucherFund, setVoucherFund] = useState<PettyCashFund | null>(null);
+  const [kind, setKind] = useState<'fund' | 'expense' | 'replenish'>('expense');
+  const [vDate, setVDate] = useState(today());
+  const [payee, setPayee] = useState('');
+  const [desc, setDesc] = useState('');
+  const [amountNaira, setAmountNaira] = useState('');
+  const [expenseAccountId, setExpenseAccountId] = useState('');
+
+  if (!allowed) {
+    return <Alert tone="warning">You do not have permission to view petty cash.</Alert>;
+  }
+
+  const expenseAccounts = (accQ.data?.accounts ?? []).filter(
+    (a) => !a.isGroup && a.isActive !== false && (a.type === 'expense' || a.type === 'asset'),
+  );
+
+  return (
+    <>
+      <PageHead
+        title="Petty cash imprest"
+        sub="Manage authorised petty cash floats, post expense vouchers and replenish imprest funds from the bank without duplicating expenses."
+        actions={
+          canManage ? (
+            <Button variant="primary" onClick={() => setShowNewFund(true)}>
+              New petty cash fund
+            </Button>
+          ) : undefined
+        }
+      />
+
+      {q.isPending ? (
+        <Skeleton lines={5} />
+      ) : q.isError ? (
+        <Alert tone="danger">{q.error.message}</Alert>
+      ) : q.data.funds.length === 0 ? (
+        <EmptyState title="No petty cash funds yet">
+          Create an imprest petty cash fund with an authorised float limit to get started.
+        </EmptyState>
+      ) : (
+        <div className="stack">
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+              gap: '1rem',
+            }}
+          >
+            {q.data.funds.map((f) => (
+              <Card key={f.id} title={f.name}>
+                <div className="stack">
+                  <div className="small muted">
+                    Account {f.accountCode} · {f.accountName}
+                  </div>
+                  <div>
+                    <div className="small muted">Current balance</div>
+                    <strong>
+                      <Money kobo={f.balanceKobo} />
+                    </strong>
+                  </div>
+                  <div className="row" style={{ justifyContent: 'space-between' }}>
+                    <span className="small muted">Float limit</span>
+                    <Money kobo={f.floatLimitKobo} />
+                  </div>
+                  <div className="row" style={{ justifyContent: 'space-between' }}>
+                    <span className="small muted">Replenishment needed</span>
+                    <Money kobo={f.replenishmentNeededKobo} />
+                  </div>
+                  {canPost && f.isActive && (
+                    <div className="actions">
+                      <Button
+                        small
+                        variant="primary"
+                        onClick={() => {
+                          setVoucherFund(f);
+                          setKind(BigInt(f.balanceKobo) === 0n ? 'fund' : 'expense');
+                          setAmountNaira('');
+                          setDesc('');
+                          setPayee('');
+                        }}
+                      >
+                        Post voucher
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </Card>
+            ))}
+          </div>
+
+          <Card title="Recent petty cash vouchers">
+            {q.data.vouchers.length === 0 ? (
+              <p className="muted small">No vouchers posted yet.</p>
+            ) : (
+              <div
+                className="table-wrap"
+                tabIndex={0}
+                role="region"
+                aria-label="Petty cash vouchers"
+              >
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Number</th>
+                      <th>Date</th>
+                      <th>Fund</th>
+                      <th>Type</th>
+                      <th>Description</th>
+                      <th>Account</th>
+                      <th className="num-col">Amount</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {q.data.vouchers.map((v) => (
+                      <tr key={v.id}>
+                        <td>
+                          <strong>{v.number}</strong>
+                        </td>
+                        <td>{v.date}</td>
+                        <td>{v.fundName}</td>
+                        <td>
+                          <Badge tone={v.kind === 'expense' ? 'warning' : 'info'}>{v.kind}</Badge>
+                        </td>
+                        <td>
+                          {v.description}
+                          {v.payee && <div className="muted small">Payee: {v.payee}</div>}
+                        </td>
+                        <td className="small">
+                          {v.offsetAccountCode} {v.offsetAccountName}
+                        </td>
+                        <td className="num-col">
+                          <Money kobo={v.amountKobo} />
+                        </td>
+                        <td>
+                          <Badge tone={v.status === 'posted' ? 'success' : 'neutral'}>
+                            {v.status}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {showNewFund && (
+        <Modal open title="New petty cash fund" onClose={() => setShowNewFund(false)}>
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit.run(async () => {
+                await api('/accounting/petty-cash/funds', {
+                  method: 'POST',
+                  body: {
+                    name: fundName.trim(),
+                    floatLimitKobo: String(Math.round((Number(floatNaira) || 0) * 100)),
+                    singleVoucherLimitKobo: singleNaira
+                      ? String(Math.round(Number(singleNaira) * 100))
+                      : null,
+                  },
+                });
+                await qc.invalidateQueries();
+                setShowNewFund(false);
+                toast('Petty cash fund created', 'success');
+              });
+            }}
+          >
+            {submit.message && <Alert tone="danger">{submit.message}</Alert>}
+            <label className="field" htmlFor="pc-name">
+              <span>Fund name</span>
+              <input
+                id="pc-name"
+                className="input"
+                required
+                value={fundName}
+                onChange={(e) => setFundName(e.target.value)}
+              />
+            </label>
+            <label className="field" htmlFor="pc-float">
+              <span>Imprest float limit (₦)</span>
+              <input
+                id="pc-float"
+                className="input"
+                type="number"
+                required
+                min="1"
+                step="0.01"
+                value={floatNaira}
+                onChange={(e) => setFloatNaira(e.target.value)}
+              />
+            </label>
+            <label className="field" htmlFor="pc-single">
+              <span>Single voucher limit (₦, optional)</span>
+              <input
+                id="pc-single"
+                className="input"
+                type="number"
+                min="1"
+                step="0.01"
+                value={singleNaira}
+                onChange={(e) => setSingleNaira(e.target.value)}
+              />
+            </label>
+            <div className="actions">
+              <Button type="button" variant="secondary" onClick={() => setShowNewFund(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" loading={submit.pending}>
+                Create fund
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {voucherFund && (
+        <Modal
+          open
+          title={`Post voucher · ${voucherFund.name}`}
+          onClose={() => setVoucherFund(null)}
+        >
+          <form
+            className="stack"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit.run(async () => {
+                await api(`/accounting/petty-cash/funds/${voucherFund.id}/vouchers`, {
+                  method: 'POST',
+                  body: {
+                    kind,
+                    date: vDate,
+                    payee: payee.trim() || undefined,
+                    description: desc.trim(),
+                    amountKobo: String(Math.round((Number(amountNaira) || 0) * 100)),
+                    expenseAccountId: kind === 'expense' ? expenseAccountId : undefined,
+                  },
+                });
+                await qc.invalidateQueries();
+                setVoucherFund(null);
+                toast('Petty cash voucher posted', 'success');
+              });
+            }}
+          >
+            {submit.message && <Alert tone="danger">{submit.message}</Alert>}
+            <label className="field" htmlFor="pcv-kind">
+              <span>Voucher type</span>
+              <select
+                id="pcv-kind"
+                className="input"
+                value={kind}
+                onChange={(e) => setKind(e.target.value as 'fund' | 'expense' | 'replenish')}
+              >
+                <option value="fund">Fund initial float (bank transfer)</option>
+                <option value="expense">Pay petty cash expense</option>
+                <option value="replenish">Replenish imprest float (bank transfer)</option>
+              </select>
+            </label>
+            <label className="field" htmlFor="pcv-date">
+              <span>Date</span>
+              <input
+                id="pcv-date"
+                className="input"
+                type="date"
+                required
+                value={vDate}
+                onChange={(e) => setVDate(e.target.value)}
+              />
+            </label>
+            <label className="field" htmlFor="pcv-amt">
+              <span>Amount (₦)</span>
+              <input
+                id="pcv-amt"
+                className="input"
+                type="number"
+                required
+                min="0.01"
+                step="0.01"
+                value={amountNaira}
+                onChange={(e) => setAmountNaira(e.target.value)}
+              />
+            </label>
+            {kind === 'expense' && (
+              <label className="field" htmlFor="pcv-acc">
+                <span>Expense / asset account</span>
+                <select
+                  id="pcv-acc"
+                  className="input"
+                  required
+                  value={expenseAccountId}
+                  onChange={(e) => setExpenseAccountId(e.target.value)}
+                >
+                  <option value="">Choose an account</option>
+                  {expenseAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.code} — {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label className="field" htmlFor="pcv-payee">
+              <span>Payee (optional)</span>
+              <input
+                id="pcv-payee"
+                className="input"
+                value={payee}
+                onChange={(e) => setPayee(e.target.value)}
+              />
+            </label>
+            <label className="field" htmlFor="pcv-desc">
+              <span>Description</span>
+              <input
+                id="pcv-desc"
+                className="input"
+                required
+                minLength={3}
+                value={desc}
+                onChange={(e) => setDesc(e.target.value)}
+                placeholder="e.g. Office stationery and courier dispatch"
+              />
+            </label>
+            <div className="actions">
+              <Button type="button" variant="secondary" onClick={() => setVoucherFund(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" loading={submit.pending}>
+                Post voucher
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </>
+  );
+}

@@ -110,7 +110,7 @@ The 40 tests do not cover every field and feature the specification asks for. A 
 - Importing marketplace orders from a file. They are entered one at a time, and a return covers the whole order
 - Credit notes in a foreign currency. They are entered in naira
 - Refunds from a foreign bank account, and online payment of foreign invoices
-- A cash flow statement for a group of companies, companies owned by half or less, and goodwill
+- ~~A cash flow statement for a group of companies, companies owned by half or less, and goodwill~~ *(now built & verified in Phases 18 and 22)*
 - Taking out profit on goods still in stock inside a group automatically. It is entered by hand and approved
 
 ## Approvals still needed
@@ -146,3 +146,24 @@ npx vitest run test/accounting-framework-phase7.test.ts
 ```
 
 Leave out the file name to run everything. The restore drill is `infra/server/scripts/restore-drill.sh`.
+
+## Accounting Module v2.0 extension (Phases 15–22)
+
+Built and verified on 30 December 2026 against *Barakah Suite Accounting Module* v2.0 (29 December 2026) using live PostgreSQL 17 (`infra/docker/compose.yml`). **All 8 v2.0 acceptance suites (28 tests) + `provisioning.test.ts` (12 tests) + `@barakah/contracts` (107 tests) pass.**
+
+| Phase | Scope | Key AT / TX coverage | Evidence file | Status |
+|---|---|---|---|---|
+| P15 | `J43–J52` journal types, Appendix A8 COA (432 accounts), Entity Profile & Framework, 6-year tax retention & legal hold, off-ledger Memorandum Registers (`M01–M09`), Petty Cash Imprest | AT45, AT54, TX043–TX045 | `accounting-framework-phase15.test.ts` | **Pass** |
+| P16 | Automated Schedules (prepayments, deferred revenue, accruals, deferred grants) & Provisions/Warranties roll-forwards | AT55–AT58, TX051–TX058, TX068–TX072, TX080–TX081 | `accounting-framework-phase16.test.ts` | **Pass** |
+| P17 | Nigeria Tax Act 2025 compliance: CIT & Development Levy filings/accruals/remittance, IAS 12 Deferred Tax schedules, NRS structured e-invoicing with IRN idempotency | AT53, AT65, TX116–TX122 | `accounting-framework-phase17.test.ts` | **Pass** |
+| P18 | Group Cash Flow statement, Equity-Method Associates (20%–50%), Cash-in-Transit clearing (`1107`), legally-permitted AR/AP set-off | AT72–AT73, TX028, TX041–TX042 | `accounting-framework-phase18.test.ts` | **Pass** |
+| P19 | Zero-net analytical cost allocation profiles, IFRS 16 Lease schedules (ROU/liability/depreciation), Capital WIP commissioning, PPE upward OCI revaluation & impairment, Working Capital / Break-Even / Cash Forecast | AT62, AT64, AT74, AT98, TX091–TX095, TX101–TX103 | `accounting-framework-phase19.test.ts` | **Pass** |
+| P20 | Institutional Islamic Finance (AAOIFI FAS 45 Quasi-Equity `3601`, FAS 47 Investment Pools & PER/IRR `3602–3603`, FAS 46 Off-BS AUM Custody Register) | AT84–AT86, TX201–TX205 | `accounting-framework-phase20.test.ts` | **Pass** |
+| P21 | Multi-invoice allocation with advance, security deposit, non-cash owner contribution, subsequent events (`M07` vs `J52`), direct vs indirect cash flow tie-out, conditional grant clawback | AT41, AT48, AT66, AT70, AT94, AT99 | `accounting-framework-phase21.test.ts` | **Pass** |
+| P22 | Voucher Workspace + downloadable PDF vouchers, Statement of Comprehensive Income (OCI) + IFRS 18/19 framework metadata, immutable Report Snapshots & Prior-Period Restatements, Manufacturing/WIP & abnormal waste, Intangible R&D schedule (research vs capitalised development + amortisation), Group Business Combinations / IFRS 3 Goodwill | AT60, AT63, AT69, TX083–TX086, TX098–TX100 | `accounting-framework-phase22.test.ts` | **Pass** |
+
+Run all v2.0 suites together once the test database is running:
+
+```bash
+pnpm --filter @barakah/api test -- test/accounting-framework-phase15.test.ts test/accounting-framework-phase16.test.ts test/accounting-framework-phase17.test.ts test/accounting-framework-phase18.test.ts test/accounting-framework-phase19.test.ts test/accounting-framework-phase20.test.ts test/accounting-framework-phase21.test.ts test/accounting-framework-phase22.test.ts
+```

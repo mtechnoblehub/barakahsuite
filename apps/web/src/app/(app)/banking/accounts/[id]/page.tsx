@@ -30,6 +30,7 @@ import Link from 'next/link';
 import { use, useState } from 'react';
 import { EditBankAccount } from '@/components/bank-account-edit';
 import { BankOpeningBalance } from '@/components/bank-opening-balance';
+import { SignedTextField } from '@/components/signed-input';
 import { api } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
@@ -629,15 +630,14 @@ function ReconcileSection({ id }: { id: string }) {
               onChange={(e) => setAsOf(e.target.value)}
               required
             />
-            <TextField
+            <SignedTextField
               label={`Closing balance on the statement (${money.symbol.trim()})`}
-              inputMode="decimal"
               value={balance}
-              onChange={(e) => setBalance(e.target.value)}
+              onChange={setBalance}
               required
               error={
                 balance && kobo === null
-                  ? 'Enter an amount, for example 1,250,000.00 (use - for overdrawn).'
+                  ? 'Enter an amount, for example 1,250,000.00 (tap − for overdrawn).'
                   : undefined
               }
             />

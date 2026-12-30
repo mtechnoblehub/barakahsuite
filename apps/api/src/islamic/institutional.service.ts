@@ -1,0 +1,509 @@
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable } from '@nestjs/common';
+import type {
+  createAumHoldingSchema,
+  createInvestmentPoolSchema,
+  createQuasiEquitySchema,
+  poolReserveSchema,
+  poolTransferSchema,
+  quasiEquityMovementSchema,
+  recordAumFeeSchema,
+} from '@barakah/contracts';
+import type { z } from 'zod';
+import { bankCodeFor, fail, nextNumber } from '../accounting/shared.js';
+import { AuditService } from '../audit/audit.service.js';
+import { PostingEngine } from '../core/ledger/posting.engine.js';
+import { DbService, type Tx } from '../db/db.service.js';
+
+interface Actor {
+  tenantId: string;
+  userId: string;
+}
+
+/**
+ * Institutional Islamic Finance (AAOIFI FAS 45 Quasi-Equity, FAS 46 Off-BS AUM, FAS 47 Investment Pools).
+ * Quasi-equity, investment pools and PER/IRR reserves are strictly gated to entities configured with
+ * accounting_framework = 'aaoifi' (Module v2.0 §18, AT84-AT86).
+ */
+@Injectable()
+export class IslamicInstitutionalService {
+  constructor(
+    @Inject(DbService) private readonly db: DbService,
+    @Inject(PostingEngine) private readonly posting: PostingEngine,
+    @Inject(AuditService) private readonly audit: AuditService,
+  ) {}
+
+  private async assertAaoifiProfile(tx: Tx) {
+    const s = (await tx.query(`SELECT accounting_framework FROM tenant_settings LIMIT 1`)).rows[0];
+    if (s?.accounting_framework !== 'aaoifi') {
+      throw fail(
+        'AAOIFI_PROFILE_REQUIRED',
+        409,
+        'Switch the company accounting framework to AAOIFI in Company Settings before activating quasi-equity, investment pools or PER/IRR reserves',
+      );
+    }
+  }
+
+  private async ensureAaoifiAccount(tx: Tx, code: '3601' | '3602' | '3603'): Promise<string> {
+    const acc = (await tx.query(`SELECT id, code, is_active FROM accounts WHERE code = $1`, [code]))
+      .rows[0];
+    if (!acc)
+      throw fail('ACCOUNT_MISSING', 422, `AAOIFI account ${code} is missing from the chart`);
+    if (!acc.is_active) {
+      await tx.query(`UPDATE accounts SET is_active = true WHERE id = $1`, [acc.id]);
+    }
+    return acc.code as string;
+  }
+
+  private async resolveBankCode(tx: Tx, bankAccountId?: string): Promise<string> {
+    const bankCode = await bankCodeFor(tx, 'bank_transfer', bankAccountId);
+    if (bankCode) return bankCode;
+    const def = (
+      await tx.query(
+        `SELECT a.code FROM account_mappings m
+           JOIN accounts a ON a.id = m.account_id AND a.tenant_id = m.tenant_id
+          WHERE m.key = 'BANK_DEFAULT'`,
+      )
+    ).rows[0];
+    if (!def) throw fail('BANK_ACCOUNT_MISSING', 422, 'No default bank account found');
+    return def.code as string;
+  }
+
+  overview(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [settings, pools, quasi, aum] = await Promise.all([
+        tx.query(`SELECT accounting_framework, entity_profile FROM tenant_settings LIMIT 1`),
+        tx.query(
+          `SELECT p.*, a.code AS acc_code, a.name AS acc_name
+             FROM investment_pools p
+             JOIN accounts a ON a.id = p.asset_account_id AND a.tenant_id = p.tenant_id
+            ORDER BY p.status ASC, p.created_at DESC`,
+        ),
+        tx.query(
+          `SELECT q.*, p.name AS pool_name
+             FROM quasi_equity_accounts q
+             LEFT JOIN investment_pools p ON p.id = q.pool_id AND p.tenant_id = q.tenant_id
+            ORDER BY q.status ASC, q.created_at DESC`,
+        ),
+        tx.query(
+          `SELECT h.*, h.valuation_date::text AS vd
+             FROM aum_custody_holdings h
+            ORDER BY h.status ASC, h.valuation_date DESC`,
+        ),
+      ]);
+
+      return {
+        aaoifiEnabled: settings.rows[0]?.accounting_framework === 'aaoifi',
+        accountingFramework: (settings.rows[0]?.accounting_framework as string) ?? 'ifrs_sme_2027',
+        pools: pools.rows.map((p) => ({
+          id: p.id as string,
+          number: p.number as string,
+          name: p.name as string,
+          mandate: p.mandate as 'unrestricted' | 'restricted',
+          assetAccountId: p.asset_account_id as string,
+          assetAccountCode: p.acc_code as string,
+          assetAccountName: p.acc_name as string,
+          carryingKobo: String(p.carrying_kobo),
+          perBalanceKobo: String(p.per_balance_kobo),
+          irrBalanceKobo: String(p.irr_balance_kobo),
+          shariahApprovalRef: p.shariah_approval_ref as string,
+          status: p.status as 'active' | 'closed',
+        })),
+        quasiEquityAccounts: quasi.rows.map((q) => ({
+          id: q.id as string,
+          number: q.number as string,
+          investorName: q.investor_name as string,
+          poolId: (q.pool_id as string | null) ?? null,
+          poolName: (q.pool_name as string | null) ?? null,
+          mandate: q.mandate as 'unrestricted' | 'restricted',
+          profitShareBp: Number(q.profit_share_bp),
+          balanceKobo: String(q.balance_kobo),
+          shariahRef: q.shariah_ref as string,
+          status: q.status as 'active' | 'redeemed',
+        })),
+        aumHoldings: aum.rows.map((h) => ({
+          id: h.id as string,
+          number: h.number as string,
+          clientName: h.client_name as string,
+          custodianName: h.custodian_name as string,
+          assetDescription: h.asset_description as string,
+          mandate: h.mandate as string,
+          units: String(h.units),
+          valuationKobo: String(h.valuation_kobo),
+          valuationDate: h.vd as string,
+          earnedFeesKobo: String(h.earned_fees_kobo),
+          status: h.status as 'active' | 'closed',
+        })),
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ Investment Pools (FAS 47, AT84)
+
+  createPool(a: Actor, input: z.infer<typeof createInvestmentPoolSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      await this.assertAaoifiProfile(tx);
+      const acc = (
+        await tx.query(
+          `SELECT id, type, is_active, COALESCE((flags->>'header')::boolean, false) AS is_header
+             FROM accounts WHERE id = $1`,
+          [input.assetAccountId],
+        )
+      ).rows[0];
+      if (!acc || !acc.is_active || acc.is_header || acc.type !== 'asset') {
+        throw fail('INVALID_POOL_ACCOUNT', 422, 'Investment pool must use an active asset account');
+      }
+
+      const id = randomUUID();
+      const number = await nextNumber(tx, a.tenantId, 'investment_pool', 'POOL-');
+      await tx.query(
+        `INSERT INTO investment_pools (id, tenant_id, number, name, mandate, asset_account_id, shariah_approval_ref, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          input.name,
+          input.mandate,
+          input.assetAccountId,
+          input.shariahApprovalRef,
+          input.notes ?? null,
+          a.userId,
+        ],
+      );
+      return { id, number };
+    });
+  }
+
+  transferBetweenPools(a: Actor, input: z.infer<typeof poolTransferSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      await this.assertAaoifiProfile(tx);
+      const pools = (
+        await tx.query(
+          `SELECT p.*, a.code AS acc_code
+             FROM investment_pools p
+             JOIN accounts a ON a.id = p.asset_account_id AND a.tenant_id = p.tenant_id
+            WHERE p.id IN ($1, $2) FOR UPDATE OF p`,
+          [input.sourcePoolId, input.destinationPoolId],
+        )
+      ).rows;
+      const src = pools.find((p) => p.id === input.sourcePoolId);
+      const dst = pools.find((p) => p.id === input.destinationPoolId);
+      if (!src || !dst) throw fail('POOL_NOT_FOUND', 404, 'Source or destination pool not found');
+
+      const amount = BigInt(input.amountKobo);
+      const id = randomUUID();
+      const number = await nextNumber(tx, a.tenantId, 'pool_transfer', 'PTR-');
+
+      // TX204 (J45): Dr Destination pool asset / Cr Source pool asset — conserves total value, no invented income!
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'investment_pool_transfer',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `Pool transfer ${number}: ${src.name} -> ${dst.name} (${input.valuationBasis})`,
+        postedBy: a.userId,
+        journalType: 'J45',
+        lines: [
+          { accountCode: dst.acc_code as string, debit: amount },
+          { accountCode: src.acc_code as string, credit: amount },
+        ],
+      });
+
+      const nextSrc = BigInt(src.carrying_kobo) > amount ? BigInt(src.carrying_kobo) - amount : 0n;
+      const nextDst = BigInt(dst.carrying_kobo) + amount;
+
+      await tx.query(
+        `UPDATE investment_pools SET carrying_kobo = $2, updated_at = now() WHERE id = $1`,
+        [src.id, nextSrc.toString()],
+      );
+      await tx.query(
+        `UPDATE investment_pools SET carrying_kobo = $2, updated_at = now() WHERE id = $1`,
+        [dst.id, nextDst.toString()],
+      );
+      await tx.query(
+        `INSERT INTO investment_pool_transfers
+           (id, tenant_id, number, source_pool_id, destination_pool_id, transfer_date, amount_kobo, valuation_basis, entry_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          input.sourcePoolId,
+          input.destinationPoolId,
+          input.date,
+          amount.toString(),
+          input.valuationBasis,
+          entry.id,
+          a.userId,
+        ],
+      );
+
+      return {
+        id,
+        number,
+        entryId: entry.id,
+        sourceCarryingKobo: nextSrc.toString(),
+        destinationCarryingKobo: nextDst.toString(),
+      };
+    });
+  }
+
+  allocatePoolReserve(a: Actor, poolId: string, input: z.infer<typeof poolReserveSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      await this.assertAaoifiProfile(tx);
+      const pool = (
+        await tx.query(`SELECT * FROM investment_pools WHERE id = $1 FOR UPDATE`, [poolId])
+      ).rows[0];
+      if (!pool) throw fail('POOL_NOT_FOUND', 404, 'Investment pool not found');
+
+      const srcAcc = (
+        await tx.query(
+          `SELECT id, code, is_active, COALESCE((flags->>'header')::boolean, false) AS is_header
+             FROM accounts WHERE id = $1`,
+          [input.sourceAccountId],
+        )
+      ).rows[0];
+      if (!srcAcc || !srcAcc.is_active || srcAcc.is_header) {
+        throw fail('INVALID_SOURCE_ACCOUNT', 422, 'Select an active source account');
+      }
+
+      const reserveCode = await this.ensureAaoifiAccount(
+        tx,
+        input.reserveType === 'per' ? '3602' : '3603',
+      );
+      const amount = BigInt(input.amountKobo);
+      const id = randomUUID();
+
+      // TX205 (J41): Dr Eligible pool result/fund component / Cr 3602 PER or 3603 IRR
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'investment_pool_reserve',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `${input.reserveType.toUpperCase()} allocation for ${pool.name} (${input.shariahRef})`,
+        postedBy: a.userId,
+        journalType: 'J41',
+        lines: [
+          { accountCode: srcAcc.code as string, debit: amount },
+          { accountCode: reserveCode, credit: amount },
+        ],
+      });
+
+      const col = input.reserveType === 'per' ? 'per_balance_kobo' : 'irr_balance_kobo';
+      const nextBal = BigInt(pool[col]) + amount;
+      await tx.query(`UPDATE investment_pools SET ${col} = $2, updated_at = now() WHERE id = $1`, [
+        poolId,
+        nextBal.toString(),
+      ]);
+      await tx.query(
+        `INSERT INTO investment_pool_reserves
+           (id, tenant_id, pool_id, reserve_type, allocation_date, amount_kobo, source_account_id, beneficiary_note, shariah_ref, entry_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [
+          id,
+          a.tenantId,
+          poolId,
+          input.reserveType,
+          input.date,
+          amount.toString(),
+          input.sourceAccountId,
+          input.beneficiaryNote,
+          input.shariahRef,
+          entry.id,
+          a.userId,
+        ],
+      );
+
+      return {
+        id,
+        reserveType: input.reserveType,
+        balanceKobo: nextBal.toString(),
+        entryId: entry.id,
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ Quasi-Equity (FAS 45, AT85)
+
+  createQuasiEquity(a: Actor, input: z.infer<typeof createQuasiEquitySchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      await this.assertAaoifiProfile(tx);
+      const id = randomUUID();
+      const number = await nextNumber(tx, a.tenantId, 'quasi_equity', 'QE-');
+      await tx.query(
+        `INSERT INTO quasi_equity_accounts
+           (id, tenant_id, number, investor_name, pool_id, mandate, profit_share_bp, shariah_ref, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          input.investorName,
+          input.poolId ?? null,
+          input.mandate,
+          input.profitShareBp,
+          input.shariahRef,
+          a.userId,
+        ],
+      );
+      return { id, number };
+    });
+  }
+
+  recordQuasiEquityMovement(
+    a: Actor,
+    accountId: string,
+    input: z.infer<typeof quasiEquityMovementSchema>,
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      await this.assertAaoifiProfile(tx);
+      const q = (
+        await tx.query(`SELECT * FROM quasi_equity_accounts WHERE id = $1 FOR UPDATE`, [accountId])
+      ).rows[0];
+      if (!q) throw fail('QUASI_EQUITY_NOT_FOUND', 404, 'Quasi-equity account not found');
+
+      const amount = BigInt(input.amountKobo);
+      const curBal = BigInt(q.balance_kobo);
+      if (input.kind === 'redemption' && amount > curBal) {
+        throw fail(
+          'EXCEEDS_QUASI_EQUITY_BALANCE',
+          409,
+          `Redemption exceeds available quasi-equity balance of ${curBal} kobo`,
+        );
+      }
+
+      const qeCode = await this.ensureAaoifiAccount(tx, '3601');
+      const bankCode = await this.resolveBankCode(tx, input.bankAccountId);
+      const movId = randomUUID();
+
+      // TX201 (subscription): Dr Bank / Cr 3601; TX202 (redemption): Dr 3601 / Cr Bank
+      const lines =
+        input.kind === 'subscription'
+          ? [
+              { accountCode: bankCode, debit: amount },
+              { accountCode: qeCode, credit: amount },
+            ]
+          : [
+              { accountCode: qeCode, debit: amount },
+              { accountCode: bankCode, credit: amount },
+            ];
+
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: `quasi_equity_${input.kind}`,
+        sourceId: movId,
+        currency: 'NGN',
+        memo: `Quasi-equity ${input.kind} ${q.number} (${q.investor_name})`,
+        postedBy: a.userId,
+        journalType: 'J28',
+        lines,
+      });
+
+      const nextBal = input.kind === 'subscription' ? curBal + amount : curBal - amount;
+      await tx.query(
+        `UPDATE quasi_equity_accounts
+            SET balance_kobo = $2::bigint,
+                status = CASE WHEN $2::bigint = 0 AND $3 = 'redemption' THEN 'redeemed' ELSE 'active' END,
+                updated_at = now()
+          WHERE id = $1`,
+        [accountId, nextBal.toString(), input.kind],
+      );
+      await tx.query(
+        `INSERT INTO quasi_equity_movements (id, tenant_id, account_id, kind, movement_date, amount_kobo, entry_id, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          movId,
+          a.tenantId,
+          accountId,
+          input.kind,
+          input.date,
+          amount.toString(),
+          entry.id,
+          input.notes ?? null,
+          a.userId,
+        ],
+      );
+
+      return { movementId: movId, balanceKobo: nextBal.toString(), entryId: entry.id };
+    });
+  }
+
+  // ------------------------------------------------------------------ Off-Balance-Sheet AUM (FAS 46, AT86)
+
+  createAumHolding(a: Actor, input: z.infer<typeof createAumHoldingSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      // Strictly off-balance-sheet custody record (TX203, AT86): ZERO GL entries!
+      const id = randomUUID();
+      const number = await nextNumber(tx, a.tenantId, 'aum_holding', 'AUM-');
+      await tx.query(
+        `INSERT INTO aum_custody_holdings
+           (id, tenant_id, number, client_name, custodian_name, asset_description, mandate, units, valuation_kobo, valuation_date, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          input.clientName,
+          input.custodianName,
+          input.assetDescription,
+          input.mandate,
+          input.units,
+          input.valuationKobo,
+          input.valuationDate,
+          input.notes ?? null,
+          a.userId,
+        ],
+      );
+
+      await this.audit.record(tx, {
+        module: 'islamic',
+        action: 'aum_holding_recorded',
+        category: 'financial',
+        entityType: 'aum_custody_holding',
+        entityId: id,
+        summary: `Off-balance-sheet AUM ${number} recorded for ${input.clientName}`,
+      });
+
+      return { id, number };
+    });
+  }
+
+  recordAumFee(a: Actor, holdingId: string, input: z.infer<typeof recordAumFeeSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const h = (
+        await tx.query(`SELECT * FROM aum_custody_holdings WHERE id = $1 FOR UPDATE`, [holdingId])
+      ).rows[0];
+      if (!h) throw fail('AUM_NOT_FOUND', 404, 'AUM custody holding not found');
+
+      const amount = BigInt(input.amountKobo);
+      const feeId = randomUUID();
+      const debitCode = input.receivedInCash
+        ? await this.resolveBankCode(tx, input.bankAccountId)
+        : '1206'; // Commission/fee receivable
+
+      // TX193 / TX203: Only earned operator Wakala/management fee enters the operator's GL!
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'aum_fee',
+        sourceId: feeId,
+        currency: 'NGN',
+        memo: `AUM management fee ${h.number} (${h.client_name}): ${input.description}`,
+        postedBy: a.userId,
+        journalType: 'J28',
+        lines: [
+          { accountCode: debitCode, debit: amount },
+          { accountKey: 'WAKALA_FEES', credit: amount },
+        ],
+      });
+
+      const nextFees = BigInt(h.earned_fees_kobo) + amount;
+      await tx.query(
+        `UPDATE aum_custody_holdings SET earned_fees_kobo = $2, updated_at = now() WHERE id = $1`,
+        [holdingId, nextFees.toString()],
+      );
+
+      return { feeId, earnedFeesKobo: nextFees.toString(), entryId: entry.id };
+    });
+  }
+}

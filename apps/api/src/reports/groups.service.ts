@@ -456,8 +456,10 @@ export class GroupsService {
 
   async combined(a: Actor, q: { from?: string; to?: string }) {
     this.assertWhole(a);
-    const companies = await this.companies(a.tenantId);
-    if (companies.length < 2)
+    const allLinked = await this.companies(a.tenantId);
+    const companies = allLinked.filter((c) => c.ownershipBp > 5000);
+    const associateLinks = allLinked.filter((c) => c.ownershipBp >= 2000 && c.ownershipBp <= 5000);
+    if (companies.length < 2 && associateLinks.length === 0)
       throw fail('NO_COMPANIES', 409, 'Add another company to the group first');
     const { span, yearStart, byHand } = await this.db.forTenant(a.tenantId, async (tx) => {
       const co = await this.statements.company(tx);
@@ -511,6 +513,53 @@ export class GroupsService {
     const equity = sheet.rows.find((r) => r.key === 'equity')!.amounts!;
     const plRows = [...profit.rows, ...split('profit', profit.netProfit, 'Whose profit it is')];
     const bsRows = [...sheet.rows, ...split('equity', equity, 'Whose equity it is')];
+
+    // Group Cash Flow statement across all controlled companies
+    const cfCols = await Promise.all(
+      companies.map((c) =>
+        this.statements.cashFlow(c.id, { from: span.from, to: span.to, method: 'indirect' }),
+      ),
+    );
+    const cfVal = (idx: number, key: string): bigint => {
+      const row = cfCols[idx]!.json.rows.find((r) => r.key === key);
+      return BigInt(row?.amounts?.[0] ?? '0');
+    };
+    const cfRow = (key: string, label: string, kind: 'subtotal' | 'total' | 'line'): Row => {
+      const vals = companies.map((_, i) => cfVal(i, key));
+      const total = vals.reduce((s, v) => s + v, 0n);
+      return { kind, key, label, amounts: [...vals, 0n, total] };
+    };
+    const cfRows: Row[] = [
+      { kind: 'heading', label: 'Group cash flow summary' },
+      cfRow('operating', 'Cash from operating activities', 'subtotal'),
+      cfRow('investing', 'Cash from investing activities', 'subtotal'),
+      cfRow('financing', 'Cash from financing activities', 'subtotal'),
+      cfRow('netChange', 'Net change in cash', 'subtotal'),
+      cfRow('openingCash', 'Cash at the start of the period', 'line'),
+      cfRow('closingCash', 'Cash at the end of the period', 'total'),
+    ];
+
+    // Equity-method associates (20%-50%): share of net profit without line-by-line consolidation
+    const associates = await Promise.all(
+      associateLinks.map(async (assoc) => {
+        const part = await this.read(assoc, span.from, span.to);
+        const of = new Map(part.accounts.map((x) => [x.id, x]));
+        let netProfit = 0n;
+        for (const [id, v] of part.net) {
+          const acc = of.get(id);
+          if (acc && PROFIT(acc)) netProfit -= v;
+        }
+        const share = (netProfit * BigInt(assoc.ownershipBp)) / 10_000n;
+        return {
+          companyId: assoc.id,
+          name: assoc.name,
+          ownershipBp: assoc.ownershipBp,
+          netProfitKobo: netProfit.toString(),
+          shareOfProfitKobo: share.toString(),
+        };
+      }),
+    );
+
     const json = {
       company: companies[0]!.name,
       from: span.from,
@@ -518,19 +567,29 @@ export class GroupsService {
       columns: labels,
       profitAndLoss: plRows.map(rowJson),
       balanceSheet: bsRows.map(rowJson),
+      cashFlow: cfRows.map(rowJson),
+      associates,
       balanced: sheet.difference.every((d) => d === 0n),
       differences: bs.differences,
       /** sold inside the group and not a cost of the buyer yet: it may still be in their stock */
       internalGoods: pl.internalGoods.toString(),
     };
-    const doc = (which: 'profit-and-loss' | 'balance-sheet'): TableDoc => ({
+    const doc = (which: 'profit-and-loss' | 'balance-sheet' | 'cash-flow'): TableDoc => ({
       company: companies[0]!.name,
-      title: which === 'balance-sheet' ? 'Group balance sheet' : 'Group profit and loss',
+      title:
+        which === 'balance-sheet'
+          ? 'Group balance sheet'
+          : which === 'cash-flow'
+            ? 'Group cash flow'
+            : 'Group profit and loss',
       subtitle: `${
         which === 'balance-sheet' ? `As at ${span.to}` : `${span.from} to ${span.to}`
       }. ${companies.map((c) => `${c.name} ${c.ownershipBp / 100}%`).join(', ')}. Amounts in naira`,
       slug: `group-${which}-${span.to}`,
-      ...rowDoc(which === 'balance-sheet' ? bsRows : plRows, labels),
+      ...rowDoc(
+        which === 'balance-sheet' ? bsRows : which === 'cash-flow' ? cfRows : plRows,
+        labels,
+      ),
       notes: json.balanced ? [] : ['WARNING: assets do not equal liabilities plus equity.'],
     });
     return { json, doc };

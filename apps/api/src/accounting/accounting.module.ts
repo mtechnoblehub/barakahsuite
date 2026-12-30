@@ -61,6 +61,20 @@ import { PaymentMethodsService } from './payment-methods.service.js';
 import { CurrenciesController } from './currencies.controller.js';
 import { CurrenciesService } from './currencies.service.js';
 import { RevaluationService } from './revaluation.service.js';
+import { MemorandumController } from './memorandum.controller.js';
+import { MemorandumService } from './memorandum.service.js';
+import { PettyCashController } from './petty-cash.controller.js';
+import { PettyCashService } from './petty-cash.service.js';
+import { SchedulesController } from './schedules.controller.js';
+import { SchedulesService } from './schedules.service.js';
+import { TaxComplianceController } from './tax-compliance.controller.js';
+import { TaxComplianceService } from './tax-compliance.service.js';
+import { TreasuryExtrasController } from './treasury-extras.controller.js';
+import { TreasuryExtrasService } from './treasury-extras.service.js';
+import { ManagementAccountingController } from './management-accounting.controller.js';
+import { ManagementAccountingService } from './management-accounting.service.js';
+import { V2ExtrasController } from './v2-extras.controller.js';
+import { V2ExtrasService } from './v2-extras.service.js';
 @Module({
   imports: [LedgerModule, ReportsModule, BillingModule, InventoryModule],
   controllers: [
@@ -84,6 +98,13 @@ import { RevaluationService } from './revaluation.service.js';
     SellingController,
     CooperativeController,
     CloseController,
+    MemorandumController,
+    PettyCashController,
+    SchedulesController,
+    TaxComplianceController,
+    TreasuryExtrasController,
+    ManagementAccountingController,
+    V2ExtrasController,
   ],
   providers: [
     PaymentMethodsService,
@@ -118,6 +139,13 @@ import { RevaluationService } from './revaluation.service.js';
     MarketplacesService,
     ControlChecksService,
     EntryReviewService,
+    MemorandumService,
+    PettyCashService,
+    SchedulesService,
+    TaxComplianceService,
+    TreasuryExtrasService,
+    ManagementAccountingService,
+    V2ExtrasService,
     OldGapsService,
     PeriodsService,
     JournalTemplatesService,

@@ -21,6 +21,7 @@ import { api, ApiError } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
 import { useSubmit } from '@/lib/use-submit';
+import { SignedTextField } from '@/components/signed-input';
 
 interface Opening {
   amount: string;
@@ -147,11 +148,10 @@ function CorrectForm({
         The current opening entry is reversed and the new amount is posted, so your books show both.
         Put a minus sign in front if the account was overdrawn; 0 removes the opening balance.
       </p>
-      <TextField
+      <SignedTextField
         label={`Opening balance (${money.symbol.trim()})`}
-        inputMode="decimal"
         value={amount}
-        onChange={(e) => setAmount(e.target.value)}
+        onChange={setAmount}
         error={kobo === null ? 'Enter an amount, such as 125,000.50' : field('amount')}
       />
       <TextField

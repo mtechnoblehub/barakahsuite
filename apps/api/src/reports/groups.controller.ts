@@ -33,7 +33,7 @@ const query = z
   .object({
     from: day.optional(),
     to: day.optional(),
-    statement: z.enum(['profit-and-loss', 'balance-sheet']).default('profit-and-loss'),
+    statement: z.enum(['profit-and-loss', 'balance-sheet', 'cash-flow']).default('profit-and-loss'),
     format: z.enum(['json', 'xlsx', 'pdf']).optional(),
   })
   .strict();

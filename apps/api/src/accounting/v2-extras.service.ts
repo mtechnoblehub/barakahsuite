@@ -1,0 +1,753 @@
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable } from '@nestjs/common';
+import PDFDocument from 'pdfkit';
+import {
+  ACCOUNTING_FRAMEWORKS,
+  JOURNAL_TYPES,
+  VOUCHER_CATEGORIES,
+  type AccountingFramework,
+  type JournalType,
+  type VoucherCategory,
+  type completeProductionSchema,
+  type createAcquisitionSchema,
+  type createIntangibleProjectSchema,
+  type createProductionBatchSchema,
+  type createSnapshotSchema,
+  type intangibleAmortiseSchema,
+  type intangibleSpendSchema,
+  type productionOverheadSchema,
+  type restateSnapshotSchema,
+  computeGoodwill,
+} from '@barakah/contracts';
+import type { z } from 'zod';
+import { AuditService } from '../audit/audit.service.js';
+import { PostingEngine } from '../core/ledger/posting.engine.js';
+import { DbService, type Tx } from '../db/db.service.js';
+import { StatementsService } from '../reports/statements.service.js';
+import { bankCodeFor, fail, nextNumber } from './shared.js';
+
+interface Actor {
+  tenantId: string;
+  userId: string;
+}
+
+const VOUCHER_TYPES_BY_CATEGORY: Record<VoucherCategory, JournalType[]> = {
+  receipt: ['J07', 'J09'],
+  payment: ['J08', 'J10'],
+  contra: ['J11'],
+  journal: ['J01', 'J19', 'J20', 'J21', 'J44', 'J47', 'J49', 'J51', 'J52'],
+  credit_debit: ['J04', 'J06'],
+  revaluation: ['J24', 'J46'],
+  write_off: ['J40'],
+  period_close: ['J23'],
+  opening: ['J02', 'J48'],
+};
+
+function categoryForJournalType(jt: string): VoucherCategory {
+  for (const [cat, codes] of Object.entries(VOUCHER_TYPES_BY_CATEGORY)) {
+    if (codes.includes(jt as JournalType)) return cat as VoucherCategory;
+  }
+  return 'journal';
+}
+
+function formatKoboNaira(kobo: bigint): string {
+  const neg = kobo < 0n;
+  const abs = neg ? -kobo : kobo;
+  const whole = abs / 100n;
+  const dec = String(abs % 100n).padStart(2, '0');
+  return `${neg ? '-' : ''}NGN ${whole.toLocaleString('en-US')}.${dec}`;
+}
+
+/**
+ * Accounting Module v2.0 Completion (Phase 22):
+ * Voucher Workspace + PDF vouchers, OCI Statement, Report Snapshots & Restatements (AT69),
+ * Manufacturing/WIP batches (AT60), Intangible R&D schedule (AT63), and Group Goodwill (IFRS 3).
+ */
+@Injectable()
+export class V2ExtrasService {
+  constructor(
+    @Inject(DbService) private readonly db: DbService,
+    @Inject(PostingEngine) private readonly posting: PostingEngine,
+    @Inject(StatementsService) private readonly statements: StatementsService,
+    @Inject(AuditService) private readonly audit: AuditService,
+  ) {}
+
+  private async accountByCode(tx: Tx, code: string) {
+    const r = (
+      await tx.query(
+        `SELECT id, code, name FROM accounts
+          WHERE code = $1 AND is_active AND NOT COALESCE((flags->>'header')::boolean, false)`,
+        [code],
+      )
+    ).rows[0];
+    if (!r) throw fail('ACCOUNT_MISSING', 422, `Required account ${code} is not active`);
+    return r as { id: string; code: string; name: string };
+  }
+
+  private async resolveBankCode(tx: Tx, bankAccountId?: string): Promise<string> {
+    const bankCode = await bankCodeFor(tx, 'bank_transfer', bankAccountId);
+    if (bankCode) return bankCode;
+    const def = (
+      await tx.query(
+        `SELECT a.code FROM account_mappings m
+           JOIN accounts a ON a.id = m.account_id AND a.tenant_id = m.tenant_id
+          WHERE m.key = 'BANK_DEFAULT'`,
+      )
+    ).rows[0];
+    if (!def) throw fail('BANK_ACCOUNT_MISSING', 422, 'No default bank account found');
+    return def.code as string;
+  }
+
+  // ------------------------------------------------------------------ Voucher Workspace & PDF (§4)
+
+  listVouchers(tenantId: string, category?: VoucherCategory) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const types = category ? VOUCHER_TYPES_BY_CATEGORY[category] : null;
+      const rows = (
+        await tx.query(
+          `SELECT je.id, je.entry_no, je.entry_date::text AS d, je.memo, je.source_type,
+                  COALESCE(je.journal_type, default_journal_type(je.source_type, je.reversal_of_id IS NOT NULL)) AS jt,
+                  u.name AS posted_by_name,
+                  COALESCE(SUM(jl.debit), 0) AS total_kobo
+             FROM journal_entries je
+             JOIN journal_lines jl ON jl.entry_id = je.id AND jl.tenant_id = je.tenant_id
+             LEFT JOIN users u ON u.id = je.posted_by
+            WHERE ($1::text[] IS NULL OR COALESCE(je.journal_type, default_journal_type(je.source_type, je.reversal_of_id IS NOT NULL)) = ANY($1::text[]))
+            GROUP BY je.id, u.name
+            ORDER BY je.entry_date DESC, je.entry_no DESC
+            LIMIT 100`,
+          [types],
+        )
+      ).rows;
+
+      return {
+        categories: VOUCHER_CATEGORIES,
+        vouchers: rows.map((r) => {
+          const jt = r.jt as JournalType;
+          const cat = categoryForJournalType(jt);
+          return {
+            entryId: r.id as string,
+            entryNo: Number(r.entry_no),
+            voucherNumber: `VCH-${String(r.entry_no).padStart(6, '0')}`,
+            date: r.d as string,
+            journalType: jt,
+            journalTypeLabel: JOURNAL_TYPES[jt] ?? jt,
+            category: cat,
+            categoryLabel: VOUCHER_CATEGORIES[cat],
+            memo: r.memo as string,
+            totalKobo: String(r.total_kobo),
+            postedBy: (r.posted_by_name as string | null) ?? null,
+          };
+        }),
+      };
+    });
+  }
+
+  async voucherPdf(
+    tenantId: string,
+    entryId: string,
+  ): Promise<{ filename: string; buffer: Buffer }> {
+    const data = await this.db.forTenant(tenantId, async (tx) => {
+      const tenant = (await tx.query(`SELECT name FROM tenants WHERE id = $1`, [tenantId])).rows[0];
+      const je = (
+        await tx.query(
+          `SELECT je.id, je.entry_no, je.entry_date::text AS d, je.memo, je.source_type, je.posted_at,
+                  COALESCE(je.journal_type, default_journal_type(je.source_type, je.reversal_of_id IS NOT NULL)) AS jt,
+                  u.name AS posted_by_name
+             FROM journal_entries je
+             LEFT JOIN users u ON u.id = je.posted_by
+            WHERE je.id = $1`,
+          [entryId],
+        )
+      ).rows[0];
+      if (!je) throw fail('VOUCHER_NOT_FOUND', 404, 'Posted journal voucher not found');
+
+      const lines = (
+        await tx.query(
+          `SELECT a.code, a.name, jl.debit, jl.credit, jl.memo
+             FROM journal_lines jl
+             JOIN accounts a ON a.id = jl.account_id AND a.tenant_id = jl.tenant_id
+            WHERE jl.entry_id = $1
+            ORDER BY jl.debit DESC, a.code ASC`,
+          [entryId],
+        )
+      ).rows;
+
+      return { company: (tenant?.name as string) ?? 'Company', je, lines };
+    });
+
+    const jt = data.je.jt as JournalType;
+    const cat = categoryForJournalType(jt);
+    const vchNo = `VCH-${String(data.je.entry_no).padStart(6, '0')}`;
+
+    const buffer = await new Promise<Buffer>((resolve, reject) => {
+      const doc = new PDFDocument({ size: 'A4', margin: 48 });
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      doc.fontSize(16).text(data.company, { align: 'left' });
+      doc.fontSize(12).text(`${VOUCHER_CATEGORIES[cat]} (${vchNo})`, { align: 'left' });
+      doc.moveDown(0.5);
+      doc
+        .fontSize(9)
+        .text(
+          `Date: ${data.je.d}   |   Journal Type: ${jt} (${JOURNAL_TYPES[jt] ?? jt})   |   Posted By: ${data.je.posted_by_name ?? 'System'}`,
+        );
+      doc.text(`Narration: ${data.je.memo}`);
+      doc.moveDown(1);
+
+      let totalDr = 0n;
+      let totalCr = 0n;
+      doc
+        .fontSize(9)
+        .text('Account                                       Debit                 Credit');
+      doc
+        .moveTo(48, doc.y + 2)
+        .lineTo(545, doc.y + 2)
+        .stroke();
+      doc.moveDown(0.5);
+
+      for (const l of data.lines) {
+        const dr = BigInt(l.debit);
+        const cr = BigInt(l.credit);
+        totalDr += dr;
+        totalCr += cr;
+        doc.text(
+          `${String(l.code).padEnd(8)} ${String(l.name).slice(0, 32).padEnd(34)} ${dr > 0n ? formatKoboNaira(dr).padStart(18) : ''.padStart(18)} ${cr > 0n ? formatKoboNaira(cr).padStart(18) : ''.padStart(18)}`,
+        );
+      }
+
+      doc.moveDown(0.5);
+      doc.moveTo(48, doc.y).lineTo(545, doc.y).stroke();
+      doc.moveDown(0.4);
+      doc.text(
+        `TOTAL${' '.repeat(38)} ${formatKoboNaira(totalDr).padStart(18)} ${formatKoboNaira(totalCr).padStart(18)}`,
+      );
+      doc.moveDown(2);
+      doc
+        .fontSize(8)
+        .fillColor('#555555')
+        .text(
+          'Voucher evidence only — the authoritative financial record is the immutable posted General Ledger.',
+        );
+      doc.end();
+    });
+
+    return { filename: `${vchNo}.pdf`, buffer };
+  }
+
+  // ------------------------------------------------------------------ OCI Statement (§14, IFRS 18/19)
+
+  async ociStatement(tenantId: string, q: { from?: string; to?: string }) {
+    const pl = await this.statements.profitAndLoss(tenantId, q);
+    return this.db.forTenant(tenantId, async (tx) => {
+      const settings = (
+        await tx.query(`SELECT entity_profile, accounting_framework FROM tenant_settings LIMIT 1`)
+      ).rows[0];
+      const fw = (settings?.accounting_framework as AccountingFramework) ?? 'ifrs_sme_2027';
+
+      const from = pl.json.from;
+      const to = pl.json.to;
+      const ociRows = (
+        await tx.query(
+          `SELECT a.code, a.name, COALESCE(SUM(jl.credit - jl.debit), 0) AS net_credit
+             FROM journal_lines jl
+             JOIN journal_entries je ON je.id = jl.entry_id AND je.tenant_id = jl.tenant_id
+             JOIN accounts a ON a.id = jl.account_id AND a.tenant_id = jl.tenant_id
+            WHERE a.code IN ('3110', '3111', '3113', '3114')
+              AND je.entry_date >= $1::date AND je.entry_date <= $2::date
+            GROUP BY a.code, a.name
+            ORDER BY a.code ASC`,
+          [from, to],
+        )
+      ).rows;
+
+      const netProfitRow = pl.json.rows.find((r) => r.key === 'netProfit');
+      const netProfitKobo = BigInt(netProfitRow?.amounts?.[0] ?? '0');
+      const ociItems = ociRows.map((r) => ({
+        code: r.code as string,
+        name: r.name as string,
+        amountKobo: String(r.net_credit),
+      }));
+      const totalOciKobo = ociItems.reduce((s, x) => s + BigInt(x.amountKobo), 0n);
+      const totalComprehensiveIncomeKobo = netProfitKobo + totalOciKobo;
+
+      return {
+        from,
+        to,
+        entityProfile: (settings?.entity_profile as string) ?? 'limited_company',
+        accountingFramework: fw,
+        frameworkLabel: ACCOUNTING_FRAMEWORKS[fw] ?? fw,
+        netProfitKobo: netProfitKobo.toString(),
+        otherComprehensiveIncome: ociItems,
+        totalOciKobo: totalOciKobo.toString(),
+        totalComprehensiveIncomeKobo: totalComprehensiveIncomeKobo.toString(),
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ Report Snapshots & Restatements (AT69)
+
+  async createSnapshot(a: Actor, input: z.infer<typeof createSnapshotSchema>) {
+    const payload =
+      input.statementType === 'oci'
+        ? await this.ociStatement(a.tenantId, { from: input.fromDate, to: input.asOfDate })
+        : input.statementType === 'balance_sheet'
+          ? (await this.statements.balanceSheet(a.tenantId, { asOf: input.asOfDate })).json
+          : input.statementType === 'cash_flow'
+            ? (
+                await this.statements.cashFlow(a.tenantId, {
+                  from: input.fromDate,
+                  to: input.asOfDate,
+                })
+              ).json
+            : input.statementType === 'trial_balance'
+              ? (
+                  await this.statements.trialBalance(a.tenantId, {
+                    from: input.fromDate,
+                    asOf: input.asOfDate,
+                  })
+                ).json
+              : (
+                  await this.statements.profitAndLoss(a.tenantId, {
+                    from: input.fromDate,
+                    to: input.asOfDate,
+                  })
+                ).json;
+
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const fw =
+        ((await tx.query(`SELECT accounting_framework FROM tenant_settings LIMIT 1`)).rows[0]
+          ?.accounting_framework as string) ?? 'ifrs_sme_2027';
+      const id = randomUUID();
+      const number = await nextNumber(tx, a.tenantId, 'report_snapshot', 'SNAP-');
+      await tx.query(
+        `INSERT INTO report_snapshots
+           (id, tenant_id, number, statement_type, period_label, from_date, as_of_date, accounting_framework, version, payload, signed_off_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1,$9::jsonb,$10)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          input.statementType,
+          input.periodLabel,
+          input.fromDate ?? null,
+          input.asOfDate,
+          fw,
+          JSON.stringify(payload),
+          a.userId,
+        ],
+      );
+      return { id, number, version: 1, status: 'signed_off' as const };
+    });
+  }
+
+  async restateSnapshot(
+    a: Actor,
+    originalId: string,
+    input: z.infer<typeof restateSnapshotSchema>,
+  ) {
+    const orig = await this.db.forTenant(a.tenantId, async (tx) => {
+      const r = (
+        await tx.query(
+          `SELECT *, from_date::text AS fd, as_of_date::text AS ad FROM report_snapshots WHERE id = $1`,
+          [originalId],
+        )
+      ).rows[0];
+      if (!r)
+        throw fail('SNAPSHOT_NOT_FOUND', 404, 'Original signed-off report snapshot not found');
+      return r;
+    });
+
+    const freshPayload =
+      orig.statement_type === 'oci'
+        ? await this.ociStatement(a.tenantId, { from: orig.fd ?? undefined, to: orig.ad })
+        : orig.statement_type === 'balance_sheet'
+          ? (await this.statements.balanceSheet(a.tenantId, { asOf: orig.ad })).json
+          : orig.statement_type === 'cash_flow'
+            ? (
+                await this.statements.cashFlow(a.tenantId, {
+                  from: orig.fd ?? undefined,
+                  to: orig.ad,
+                })
+              ).json
+            : orig.statement_type === 'trial_balance'
+              ? (
+                  await this.statements.trialBalance(a.tenantId, {
+                    from: orig.fd ?? undefined,
+                    asOf: orig.ad,
+                  })
+                ).json
+              : (
+                  await this.statements.profitAndLoss(a.tenantId, {
+                    from: orig.fd ?? undefined,
+                    to: orig.ad,
+                  })
+                ).json;
+
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const newId = randomUUID();
+      const nextVersion = Number(orig.version) + 1;
+      const number = await nextNumber(tx, a.tenantId, 'report_snapshot', 'SNAP-');
+
+      // Preserve original signed report unchanged, mark its status as 'restated', and link new version!
+      await tx.query(`UPDATE report_snapshots SET status = 'restated' WHERE id = $1`, [originalId]);
+      await tx.query(
+        `INSERT INTO report_snapshots
+           (id, tenant_id, number, statement_type, period_label, from_date, as_of_date, accounting_framework,
+            version, restates_id, restatement_reason, payload, signed_off_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13)`,
+        [
+          newId,
+          a.tenantId,
+          number,
+          orig.statement_type,
+          orig.period_label,
+          orig.fd ?? null,
+          orig.ad,
+          orig.accounting_framework,
+          nextVersion,
+          originalId,
+          input.reason,
+          JSON.stringify(freshPayload),
+          a.userId,
+        ],
+      );
+
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'report_restated',
+        category: 'financial',
+        entityType: 'report_snapshot',
+        entityId: newId,
+        summary: `Restated ${orig.number} as ${number} (v${nextVersion}): ${input.reason}`,
+      });
+
+      return { id: newId, number, version: nextVersion, restatesId: originalId };
+    });
+  }
+
+  // ------------------------------------------------------------------ Manufacturing / WIP (AT60, TX083-TX086)
+
+  createProductionBatch(a: Actor, input: z.infer<typeof createProductionBatchSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const wip = await this.accountByCode(tx, '1303');
+      const raw = await this.accountByCode(tx, '1302');
+      const id = randomUUID();
+      const number = await nextNumber(tx, a.tenantId, 'production_batch', 'PRD-');
+      const amt = BigInt(input.rawMaterialsKobo);
+
+      // TX083 (J14): Dr 1303 WIP / Cr 1302 Raw materials
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'production_materials',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `Raw materials issued to ${number} (${input.productName})`,
+        postedBy: a.userId,
+        journalType: 'J14',
+        lines: [
+          { accountCode: wip.code, debit: amt },
+          { accountCode: raw.code, credit: amt },
+        ],
+      });
+
+      await tx.query(
+        `INSERT INTO production_batches (id, tenant_id, number, product_name, start_date, raw_materials_kobo, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          input.productName,
+          input.date,
+          amt.toString(),
+          input.notes ?? null,
+          a.userId,
+        ],
+      );
+
+      return { id, number, entryId: entry.id };
+    });
+  }
+
+  allocateProductionOverhead(
+    a: Actor,
+    batchId: string,
+    input: z.infer<typeof productionOverheadSchema>,
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const b = (
+        await tx.query(`SELECT * FROM production_batches WHERE id = $1 FOR UPDATE`, [batchId])
+      ).rows[0];
+      if (!b) throw fail('BATCH_NOT_FOUND', 404, 'Production batch not found');
+      if (b.status !== 'in_progress')
+        throw fail('BATCH_CLOSED', 409, 'Production batch is already completed');
+
+      const wip = await this.accountByCode(tx, '1303');
+      const clearing = await this.accountByCode(tx, '1311');
+      const amt = BigInt(input.amountKobo);
+
+      // TX084 (J14): Dr 1303 WIP / Cr 1311 Production overhead allocated clearing
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'production_overhead',
+        sourceId: randomUUID(),
+        currency: 'NGN',
+        memo: `Overhead allocated to ${b.number}: ${input.description}`,
+        postedBy: a.userId,
+        journalType: 'J14',
+        lines: [
+          { accountCode: wip.code, debit: amt },
+          { accountCode: clearing.code, credit: amt },
+        ],
+      });
+
+      const nextOh = BigInt(b.overhead_kobo) + amt;
+      await tx.query(
+        `UPDATE production_batches SET overhead_kobo = $2, updated_at = now() WHERE id = $1`,
+        [batchId, nextOh.toString()],
+      );
+      return { batchId, overheadKobo: nextOh.toString(), entryId: entry.id };
+    });
+  }
+
+  completeProductionBatch(
+    a: Actor,
+    batchId: string,
+    input: z.infer<typeof completeProductionSchema>,
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const b = (
+        await tx.query(`SELECT * FROM production_batches WHERE id = $1 FOR UPDATE`, [batchId])
+      ).rows[0];
+      if (!b) throw fail('BATCH_NOT_FOUND', 404, 'Production batch not found');
+      if (b.status !== 'in_progress')
+        throw fail('BATCH_CLOSED', 409, 'Production batch is already completed');
+
+      const totalWip = BigInt(b.raw_materials_kobo) + BigInt(b.overhead_kobo);
+      const waste = BigInt(input.abnormalWasteKobo ?? '0');
+      if (waste > totalWip) {
+        throw fail('WASTE_EXCEEDS_WIP', 422, 'Abnormal waste cannot exceed total WIP cost');
+      }
+      const goodOutput = totalWip - waste;
+
+      const wip = await this.accountByCode(tx, '1303');
+      const finished = await this.accountByCode(tx, '1304');
+      const wasteAcc = await this.accountByCode(tx, '5206');
+
+      // TX085 + TX086 (J14): Dr 1304 Finished goods + Dr 5206 Abnormal waste / Cr 1303 WIP
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'production_complete',
+        sourceId: batchId,
+        currency: 'NGN',
+        memo: `Completed production ${b.number} (${b.product_name})`,
+        postedBy: a.userId,
+        journalType: 'J14',
+        lines: [
+          ...(goodOutput > 0n ? [{ accountCode: finished.code, debit: goodOutput }] : []),
+          ...(waste > 0n ? [{ accountCode: wasteAcc.code, debit: waste }] : []),
+          { accountCode: wip.code, credit: totalWip },
+        ],
+      });
+
+      await tx.query(
+        `UPDATE production_batches
+            SET status = 'completed', completed_date = $2, finished_goods_kobo = $3, abnormal_waste_kobo = $4, updated_at = now()
+          WHERE id = $1`,
+        [batchId, input.date, goodOutput.toString(), waste.toString()],
+      );
+
+      return {
+        batchId,
+        finishedGoodsKobo: goodOutput.toString(),
+        abnormalWasteKobo: waste.toString(),
+        entryId: entry.id,
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ Intangible R&D Schedule (AT63, TX098-TX100)
+
+  createIntangibleProject(a: Actor, input: z.infer<typeof createIntangibleProjectSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const id = randomUUID();
+      const number = await nextNumber(tx, a.tenantId, 'intangible_project', 'INT-');
+      await tx.query(
+        `INSERT INTO intangible_projects
+           (id, tenant_id, number, title, phase, criteria_met, criteria_evidence, useful_life_months, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          input.title,
+          input.phase,
+          input.criteriaMet,
+          input.criteriaEvidence ?? null,
+          input.usefulLifeMonths ?? null,
+          a.userId,
+        ],
+      );
+      return { id, number, phase: input.phase, criteriaMet: input.criteriaMet };
+    });
+  }
+
+  recordIntangibleSpend(a: Actor, projectId: string, input: z.infer<typeof intangibleSpendSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const p = (
+        await tx.query(`SELECT * FROM intangible_projects WHERE id = $1 FOR UPDATE`, [projectId])
+      ).rows[0];
+      if (!p) throw fail('PROJECT_NOT_FOUND', 404, 'Intangible project not found');
+
+      const bankCode = await this.resolveBankCode(tx, input.bankAccountId);
+      const amt = BigInt(input.amountKobo);
+      // AT63: Only capitalise to 1609 when in 'development' AND recognition criteria are attested; otherwise expense to 6408!
+      const capitalise = p.phase === 'development' && p.criteria_met === true;
+      const debitAcc = await this.accountByCode(tx, capitalise ? '1609' : '6408');
+
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'intangible_spend',
+        sourceId: randomUUID(),
+        currency: 'NGN',
+        memo: `${p.number} (${capitalise ? 'capitalised development' : 'expensed R&D'}): ${input.description}`,
+        postedBy: a.userId,
+        journalType: capitalise ? 'J16' : 'J10',
+        lines: [
+          { accountCode: debitAcc.code, debit: amt },
+          { accountCode: bankCode, credit: amt },
+        ],
+      });
+
+      if (capitalise) {
+        await tx.query(
+          `UPDATE intangible_projects SET capitalised_kobo = capitalised_kobo + $2::bigint, updated_at = now() WHERE id = $1`,
+          [projectId, amt.toString()],
+        );
+      } else {
+        await tx.query(
+          `UPDATE intangible_projects SET expensed_kobo = expensed_kobo + $2::bigint, updated_at = now() WHERE id = $1`,
+          [projectId, amt.toString()],
+        );
+      }
+
+      return { projectId, capitalised: capitalise, amountKobo: amt.toString(), entryId: entry.id };
+    });
+  }
+
+  amortiseIntangible(a: Actor, projectId: string, input: z.infer<typeof intangibleAmortiseSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const p = (
+        await tx.query(`SELECT * FROM intangible_projects WHERE id = $1 FOR UPDATE`, [projectId])
+      ).rows[0];
+      if (!p) throw fail('PROJECT_NOT_FOUND', 404, 'Intangible project not found');
+      const remaining = BigInt(p.capitalised_kobo) - BigInt(p.amortised_kobo);
+      const amt = BigInt(input.amountKobo);
+      if (amt > remaining) {
+        throw fail(
+          'EXCEEDS_CARRYING',
+          409,
+          `Amortisation exceeds remaining carrying value of ${remaining} kobo`,
+        );
+      }
+
+      const expAcc = await this.accountByCode(tx, '6502');
+      const accumAcc = await this.accountByCode(tx, '1610');
+
+      // TX099 (J17): Dr 6502 Amortisation / Cr 1610 Accumulated development amortisation
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'intangible_amortisation',
+        sourceId: randomUUID(),
+        currency: 'NGN',
+        memo: `Development amortisation ${p.number}: ${p.title}`,
+        postedBy: a.userId,
+        journalType: 'J17',
+        lines: [
+          { accountCode: expAcc.code, debit: amt },
+          { accountCode: accumAcc.code, credit: amt },
+        ],
+      });
+
+      await tx.query(
+        `UPDATE intangible_projects SET amortised_kobo = amortised_kobo + $2::bigint, phase = 'in_use', updated_at = now() WHERE id = $1`,
+        [projectId, amt.toString()],
+      );
+      return {
+        projectId,
+        amortisedKobo: (BigInt(p.amortised_kobo) + amt).toString(),
+        entryId: entry.id,
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ Group Acquisitions & Goodwill (IFRS 3)
+
+  recordAcquisition(a: Actor, input: z.infer<typeof createAcquisitionSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const { goodwillKobo, bargainPurchaseKobo } = computeGoodwill(
+        BigInt(input.considerationKobo),
+        BigInt(input.nciKobo),
+        BigInt(input.netAssetsFvKobo),
+      );
+      const id = randomUUID();
+      const number = await nextNumber(tx, a.tenantId, 'group_acquisition', 'ACQ-');
+
+      await tx.query(
+        `INSERT INTO group_acquisitions
+           (id, tenant_id, number, subsidiary_name, acquisition_date, ownership_bp,
+            consideration_kobo, nci_kobo, net_assets_fv_kobo, goodwill_kobo, bargain_purchase_kobo, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          input.subsidiaryName,
+          input.acquisitionDate,
+          input.ownershipBp,
+          input.considerationKobo,
+          input.nciKobo,
+          input.netAssetsFvKobo,
+          goodwillKobo.toString(),
+          bargainPurchaseKobo.toString(),
+          input.notes ?? null,
+          a.userId,
+        ],
+      );
+
+      return {
+        id,
+        number,
+        goodwillKobo: goodwillKobo.toString(),
+        bargainPurchaseKobo: bargainPurchaseKobo.toString(),
+      };
+    });
+  }
+
+  overview(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [snapshots, batches, intangibles, acquisitions] = await Promise.all([
+        tx.query(
+          `SELECT id, number, statement_type, period_label, as_of_date::text AS ad, accounting_framework, version, restates_id, restatement_reason, status, signed_off_at FROM report_snapshots ORDER BY signed_off_at DESC LIMIT 50`,
+        ),
+        tx.query(
+          `SELECT *, start_date::text AS sd, completed_date::text AS cd FROM production_batches ORDER BY start_date DESC LIMIT 50`,
+        ),
+        tx.query(`SELECT * FROM intangible_projects ORDER BY created_at DESC LIMIT 50`),
+        tx.query(
+          `SELECT *, acquisition_date::text AS ad FROM group_acquisitions ORDER BY acquisition_date DESC LIMIT 50`,
+        ),
+      ]);
+      return {
+        snapshots: snapshots.rows,
+        productionBatches: batches.rows,
+        intangibleProjects: intangibles.rows,
+        groupAcquisitions: acquisitions.rows,
+      };
+    });
+  }
+}

@@ -7,11 +7,14 @@ const id = z.string().uuid();
 export const groupJoinSchema = z
   .object({
     code: z.string().trim().min(40).max(200),
-    /** the share of the company that is owned; only one that is controlled is added in full */
+    /** 5001-10000 (>50%): consolidated subsidiary; 2000-5000 (20%-50%): equity-method associate */
     ownershipBp: z
       .number()
       .int()
-      .min(5001, 'Only a company you own more than half of is added in full')
+      .min(
+        2000,
+        'Ownership must be at least 20% (2000 bp) for an associate or >50% for a subsidiary',
+      )
       .max(10_000),
   })
   .strict();

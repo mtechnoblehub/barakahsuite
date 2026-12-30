@@ -140,12 +140,19 @@ export function AppShell({ children }: { children: ReactNode }) {
           t.querySelectorAll('th').forEach((h) => {
             if (h.getAttribute('role') !== 'columnheader') h.setAttribute('role', 'columnheader');
           });
-          t.querySelectorAll('tbody tr').forEach((tr) =>
-            [...tr.children].forEach((td, i) => {
+          t.querySelectorAll('tbody tr').forEach((tr) => {
+            const isTotal = tr.classList.contains('report-total');
+            let col = 0;
+            [...tr.children].forEach((cell) => {
+              const td = cell as HTMLTableCellElement;
               if (td.getAttribute('role') !== 'cell') td.setAttribute('role', 'cell');
-              if (!td.hasAttribute('data-label')) td.setAttribute('data-label', heads[i] ?? '');
-            }),
-          );
+              const span = Math.max(1, td.colSpan || 1);
+              if (!td.hasAttribute('data-label')) {
+                td.setAttribute('data-label', isTotal || span > 1 ? '' : (heads[col] ?? ''));
+              }
+              col += span;
+            });
+          });
         });
     };
     let rafId: number | null = null;

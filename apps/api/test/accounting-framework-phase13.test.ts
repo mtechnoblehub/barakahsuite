@@ -101,7 +101,7 @@ describe('a group of companies', () => {
     const code = await makeCode(child);
     await join(child, code).expect(422);
     await join(parent, `${code.slice(0, -4)}AAAA`).expect(404);
-    await join(parent, code, 5000).expect(422);
+    await join(parent, code, 1999).expect(422);
     await join(parent, code).expect(201);
     await join(await company('Third'), code).expect(404);
     await join(parent, await makeCode(child)).expect(409);

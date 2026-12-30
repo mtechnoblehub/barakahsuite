@@ -1,0 +1,418 @@
+import { randomUUID } from 'node:crypto';
+import { Inject, Injectable } from '@nestjs/common';
+import type {
+  pettyCashFundSchema,
+  pettyCashVoucherSchema,
+  updatePettyCashFundSchema,
+} from '@barakah/contracts';
+import type { z } from 'zod';
+import { AuditService } from '../audit/audit.service.js';
+import { Clock } from '../common/clock.js';
+import { PostingEngine } from '../core/ledger/posting.engine.js';
+import { DbService, type Tx } from '../db/db.service.js';
+import { bankCodeFor, fail, lagosDate, nextNumber } from './shared.js';
+
+interface Actor {
+  tenantId: string;
+  userId: string;
+}
+
+/** Petty cash imprest floats, expense vouchers and replenishment transfers (TX043-TX045). */
+@Injectable()
+export class PettyCashService {
+  constructor(
+    @Inject(DbService) private readonly db: DbService,
+    @Inject(PostingEngine) private readonly posting: PostingEngine,
+    @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(Clock) private readonly clock: Clock,
+  ) {}
+
+  private async accountBalance(tx: Tx, accountId: string): Promise<bigint> {
+    const r = await tx.query(
+      `SELECT COALESCE(SUM(debit - credit), 0) AS bal FROM journal_lines WHERE account_id = $1`,
+      [accountId],
+    );
+    return BigInt(r.rows[0]?.bal ?? '0');
+  }
+
+  private async defaultPettyCashAccount(tx: Tx): Promise<string> {
+    const mapped = await tx.query(
+      `SELECT account_id FROM account_mappings WHERE key = 'PETTY_CASH'`,
+    );
+    if (mapped.rows[0]) return mapped.rows[0].account_id as string;
+    const byCode = await tx.query(
+      `SELECT id FROM accounts WHERE code = '1102' AND is_active AND NOT COALESCE((flags->>'header')::boolean, false)`,
+    );
+    if (byCode.rows[0]) return byCode.rows[0].id as string;
+    const fallback = await tx.query(`SELECT account_id FROM account_mappings WHERE key = 'CASH'`);
+    if (fallback.rows[0]) return fallback.rows[0].account_id as string;
+    throw fail(
+      'PETTY_CASH_ACCOUNT_MISSING',
+      422,
+      'No petty cash account is set up in the chart of accounts',
+    );
+  }
+
+  overview(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const funds = (
+        await tx.query(
+          `SELECT f.*, a.code AS account_code, a.name AS account_name, u.name AS custodian_name,
+                  COALESCE((SELECT SUM(l.debit - l.credit) FROM journal_lines l WHERE l.account_id = f.account_id), 0) AS balance_kobo
+             FROM petty_cash_funds f
+             JOIN accounts a ON a.id = f.account_id AND a.tenant_id = f.tenant_id
+             LEFT JOIN users u ON u.id = f.custodian_id
+            ORDER BY f.is_active DESC, f.created_at ASC`,
+        )
+      ).rows;
+
+      const vouchers = (
+        await tx.query(
+          `SELECT v.*, v.voucher_date::text AS d, f.name AS fund_name,
+                  oa.code AS offset_code, oa.name AS offset_name
+             FROM petty_cash_vouchers v
+             JOIN petty_cash_funds f ON f.id = v.fund_id AND f.tenant_id = v.tenant_id
+             JOIN accounts oa ON oa.id = v.offset_account_id AND oa.tenant_id = v.tenant_id
+            ORDER BY v.voucher_date DESC, v.created_at DESC
+            LIMIT 100`,
+        )
+      ).rows;
+
+      return {
+        funds: funds.map((f) => {
+          const bal = BigInt(f.balance_kobo ?? '0');
+          const limit = BigInt(f.float_limit_kobo);
+          const toReplenish = limit > bal ? limit - bal : 0n;
+          return {
+            id: f.id as string,
+            name: f.name as string,
+            accountId: f.account_id as string,
+            accountCode: f.account_code as string,
+            accountName: f.account_name as string,
+            custodianId: (f.custodian_id as string | null) ?? null,
+            custodianName: (f.custodian_name as string | null) ?? null,
+            floatLimitKobo: String(f.float_limit_kobo),
+            singleVoucherLimitKobo: f.single_voucher_limit_kobo
+              ? String(f.single_voucher_limit_kobo)
+              : null,
+            balanceKobo: bal.toString(),
+            replenishmentNeededKobo: toReplenish.toString(),
+            isActive: f.is_active === true,
+          };
+        }),
+        vouchers: vouchers.map((v) => ({
+          id: v.id as string,
+          fundId: v.fund_id as string,
+          fundName: v.fund_name as string,
+          number: v.number as string,
+          kind: v.kind as 'fund' | 'expense' | 'replenish',
+          date: v.d as string,
+          payee: (v.payee as string | null) ?? null,
+          description: v.description as string,
+          amountKobo: String(v.amount_kobo),
+          offsetAccountId: v.offset_account_id as string,
+          offsetAccountCode: v.offset_code as string,
+          offsetAccountName: v.offset_name as string,
+          reference: (v.reference as string | null) ?? null,
+          status: v.status as 'posted' | 'reversed',
+          entryId: v.entry_id as string,
+        })),
+      };
+    });
+  }
+
+  async createFund(a: Actor, input: z.infer<typeof pettyCashFundSchema>) {
+    const id = await this.db.forTenant(a.tenantId, async (tx) => {
+      const accountId = input.accountId ?? (await this.defaultPettyCashAccount(tx));
+      const acc = (
+        await tx.query(
+          `SELECT id, type, is_active, COALESCE((flags->>'header')::boolean, false) AS is_header
+             FROM accounts WHERE id = $1`,
+          [accountId],
+        )
+      ).rows[0];
+      if (!acc || !acc.is_active || acc.is_header || acc.type !== 'asset') {
+        throw fail(
+          'INVALID_PETTY_CASH_ACCOUNT',
+          422,
+          'Petty cash fund must use an active asset account',
+        );
+      }
+
+      const fundId = randomUUID();
+      await tx.query(
+        `INSERT INTO petty_cash_funds
+           (id, tenant_id, name, account_id, custodian_id, float_limit_kobo, single_voucher_limit_kobo, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          fundId,
+          a.tenantId,
+          input.name,
+          accountId,
+          input.custodianId ?? null,
+          input.floatLimitKobo,
+          input.singleVoucherLimitKobo ?? null,
+          a.userId,
+        ],
+      );
+
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'petty_cash_fund_created',
+        category: 'financial',
+        entityType: 'petty_cash_fund',
+        entityId: fundId,
+        summary: `Petty cash fund created: ${input.name}`,
+      });
+
+      return fundId;
+    });
+    const list = await this.overview(a.tenantId);
+    return list.funds.find((f) => f.id === id)!;
+  }
+
+  updateFund(a: Actor, id: string, input: z.infer<typeof updatePettyCashFundSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const cur = (await tx.query(`SELECT * FROM petty_cash_funds WHERE id = $1 FOR UPDATE`, [id]))
+        .rows[0];
+      if (!cur) throw fail('PETTY_CASH_FUND_NOT_FOUND', 404, 'Petty cash fund not found');
+
+      const nextFloat = BigInt(input.floatLimitKobo ?? cur.float_limit_kobo);
+      const nextSingle =
+        input.singleVoucherLimitKobo === undefined
+          ? cur.single_voucher_limit_kobo
+            ? BigInt(cur.single_voucher_limit_kobo)
+            : null
+          : input.singleVoucherLimitKobo === null
+            ? null
+            : BigInt(input.singleVoucherLimitKobo);
+      if (nextSingle !== null && nextSingle > nextFloat) {
+        throw fail('INVALID_LIMIT', 422, 'Single voucher limit cannot exceed the float limit');
+      }
+
+      await tx.query(
+        `UPDATE petty_cash_funds
+            SET name = COALESCE($2, name),
+                custodian_id = CASE WHEN $3::boolean THEN $4 ELSE custodian_id END,
+                float_limit_kobo = $5,
+                single_voucher_limit_kobo = $6,
+                is_active = COALESCE($7, is_active),
+                updated_at = now()
+          WHERE id = $1`,
+        [
+          id,
+          input.name ?? null,
+          input.custodianId !== undefined,
+          input.custodianId ?? null,
+          nextFloat.toString(),
+          nextSingle ? nextSingle.toString() : null,
+          input.isActive ?? null,
+        ],
+      );
+
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'petty_cash_fund_updated',
+        category: 'financial',
+        entityType: 'petty_cash_fund',
+        entityId: id,
+        summary: `Petty cash fund updated: ${input.name ?? cur.name}`,
+      });
+
+      return { id, updated: true };
+    });
+  }
+
+  postVoucher(a: Actor, fundId: string, input: z.infer<typeof pettyCashVoucherSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+        `petty-cash:${a.tenantId}:${fundId}`,
+      ]);
+      const fund = (
+        await tx.query(
+          `SELECT f.*, a.code AS account_code
+             FROM petty_cash_funds f
+             JOIN accounts a ON a.id = f.account_id AND a.tenant_id = f.tenant_id
+            WHERE f.id = $1 FOR UPDATE OF f`,
+          [fundId],
+        )
+      ).rows[0];
+      if (!fund) throw fail('PETTY_CASH_FUND_NOT_FOUND', 404, 'Petty cash fund not found');
+      if (!fund.is_active)
+        throw fail('PETTY_CASH_FUND_INACTIVE', 409, 'This petty cash fund is inactive');
+
+      const amount = BigInt(input.amountKobo);
+      const balance = await this.accountBalance(tx, fund.account_id as string);
+      const floatLimit = BigInt(fund.float_limit_kobo);
+      const singleLimit = fund.single_voucher_limit_kobo
+        ? BigInt(fund.single_voucher_limit_kobo)
+        : null;
+
+      const id = randomUUID();
+      const number = await nextNumber(tx, a.tenantId, 'petty_cash_voucher', 'PCV-');
+
+      let offsetAccountId: string;
+      let entryId: string;
+
+      if (input.kind === 'expense') {
+        if (singleLimit !== null && amount > singleLimit) {
+          throw fail(
+            'EXCEEDS_VOUCHER_LIMIT',
+            422,
+            `Amount exceeds the single voucher limit of ${singleLimit} kobo`,
+          );
+        }
+        if (amount > balance) {
+          throw fail(
+            'INSUFFICIENT_PETTY_CASH',
+            409,
+            `Petty cash balance is ${balance} kobo, which is not enough for ${amount} kobo`,
+          );
+        }
+        const expAcc = (
+          await tx.query(
+            `SELECT id, code, type, is_active, COALESCE((flags->>'header')::boolean, false) AS is_header
+               FROM accounts WHERE id = $1`,
+            [input.expenseAccountId],
+          )
+        ).rows[0];
+        if (
+          !expAcc ||
+          !expAcc.is_active ||
+          expAcc.is_header ||
+          !['expense', 'asset'].includes(expAcc.type as string)
+        ) {
+          throw fail('INVALID_EXPENSE_ACCOUNT', 422, 'Choose an active expense or asset account');
+        }
+        offsetAccountId = expAcc.id as string;
+
+        const entry = await this.posting.post(tx, a.tenantId, {
+          entryDate: input.date,
+          sourceType: 'petty_cash_voucher',
+          sourceId: id,
+          currency: 'NGN',
+          memo: `Petty cash ${number}: ${input.description}`,
+          postedBy: a.userId,
+          journalType: 'J08',
+          lines: [
+            { accountCode: expAcc.code as string, debit: amount },
+            { accountCode: fund.account_code as string, credit: amount },
+          ],
+        });
+        entryId = entry.id;
+      } else {
+        // 'fund' (TX043) or 'replenish' (TX045): transfer from bank to petty cash, never exceeding imprest float
+        if (balance + amount > floatLimit) {
+          throw fail(
+            'EXCEEDS_FLOAT_LIMIT',
+            409,
+            `Transfer would raise petty cash to ${balance + amount} kobo, above the float limit of ${floatLimit} kobo`,
+          );
+        }
+        const bankCode = await bankCodeFor(tx, 'bank_transfer', input.bankAccountId);
+        const bankAcc = bankCode
+          ? (await tx.query(`SELECT id, code FROM accounts WHERE code = $1`, [bankCode])).rows[0]
+          : (
+              await tx.query(
+                `SELECT a.id, a.code FROM account_mappings m
+                   JOIN accounts a ON a.id = m.account_id AND a.tenant_id = m.tenant_id
+                  WHERE m.key = 'BANK_DEFAULT'`,
+              )
+            ).rows[0];
+        if (!bankAcc)
+          throw fail('BANK_ACCOUNT_MISSING', 422, 'No bank account found for petty cash transfer');
+        offsetAccountId = bankAcc.id as string;
+
+        const entry = await this.posting.post(tx, a.tenantId, {
+          entryDate: input.date,
+          sourceType: 'petty_cash_voucher',
+          sourceId: id,
+          currency: 'NGN',
+          memo: `Petty cash ${input.kind} ${number}: ${input.description}`,
+          postedBy: a.userId,
+          journalType: 'J11',
+          lines: [
+            { accountCode: fund.account_code as string, debit: amount },
+            { accountCode: bankAcc.code as string, credit: amount },
+          ],
+        });
+        entryId = entry.id;
+      }
+
+      await tx.query(
+        `INSERT INTO petty_cash_vouchers
+           (id, tenant_id, fund_id, number, kind, voucher_date, payee, description, amount_kobo,
+            offset_account_id, bank_account_id, reference, entry_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        [
+          id,
+          a.tenantId,
+          fundId,
+          number,
+          input.kind,
+          input.date,
+          input.payee ?? null,
+          input.description,
+          amount.toString(),
+          offsetAccountId,
+          input.bankAccountId ?? null,
+          input.reference ?? null,
+          entryId,
+          a.userId,
+        ],
+      );
+
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: `petty_cash_${input.kind}`,
+        category: 'financial',
+        entityType: 'petty_cash_voucher',
+        entityId: id,
+        summary: `Petty cash ${input.kind} ${number}: ${input.description}`,
+        changes: { amountKobo: { from: null, to: amount.toString() } },
+      });
+
+      return { id, number, kind: input.kind, amountKobo: amount.toString(), entryId };
+    });
+  }
+
+  reverseVoucher(a: Actor, id: string, reason: string) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const v = (await tx.query(`SELECT * FROM petty_cash_vouchers WHERE id = $1 FOR UPDATE`, [id]))
+        .rows[0];
+      if (!v) throw fail('VOUCHER_NOT_FOUND', 404, 'Petty cash voucher not found');
+      if (v.status === 'reversed') {
+        throw fail('ALREADY_REVERSED', 409, 'This petty cash voucher has already been reversed');
+      }
+
+      const rev = await this.posting.reverse(tx, a.tenantId, v.entry_id as string, {
+        entryDate: lagosDate(this.clock.now()),
+        memo: `Reversal of petty cash voucher ${v.number}: ${reason}`,
+        postedBy: a.userId,
+      });
+
+      await tx.query(
+        `UPDATE petty_cash_vouchers
+            SET status = 'reversed', reversal_entry_id = $2, reversal_reason = $3
+          WHERE id = $1`,
+        [id, rev.id, reason],
+      );
+
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'petty_cash_voucher_reversed',
+        category: 'financial',
+        entityType: 'petty_cash_voucher',
+        entityId: id,
+        summary: `Petty cash voucher ${v.number} reversed: ${reason}`,
+      });
+
+      return {
+        id,
+        number: v.number as string,
+        status: 'reversed' as const,
+        reversalEntryId: rev.id,
+      };
+    });
+  }
+}

@@ -7,6 +7,7 @@ import { lagosToday, showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
 import type { Item, StockHistory } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
+import { SignedTextField } from '@/components/signed-input';
 
 export const stockText = (milli: string | null | undefined): string => {
   if (milli === null || milli === undefined) return '—';
@@ -87,12 +88,12 @@ export function StockModal({
           {canAdjust && item.trackStock && (
             <form onSubmit={save} noValidate>
               <div className="form-grid">
-                <TextField
+                <SignedTextField
                   label={`Add or remove${item.unit ? ` (${item.unit})` : ''}`}
-                  inputMode="decimal"
                   value={qty}
-                  onChange={(e) => setQty(e.target.value)}
-                  hint="5 adds five. -2 removes two."
+                  onChange={setQty}
+                  placeholder="e.g. 5 or -2"
+                  hint="5 adds five. Tap − or type -2 to remove two."
                 />
                 <TextField
                   label="Date"

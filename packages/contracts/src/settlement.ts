@@ -57,6 +57,11 @@ export const TAXES = {
     key: 'INCOME_TAX_PAYABLE',
     credits: ['WHT_RECEIVABLE'],
   },
+  development_levy: {
+    label: 'Development levy',
+    key: 'DEV_LEVY_PAYABLE',
+    credits: [],
+  },
 } as const;
 export type Tax = keyof typeof TAXES;
 export const TAX_KEYS = Object.keys(TAXES) as [Tax, ...Tax[]];

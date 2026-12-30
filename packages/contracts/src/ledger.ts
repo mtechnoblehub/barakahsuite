@@ -250,6 +250,23 @@ export const ACCOUNT_MAPPING_KEYS = {
   FX_GAIN: m('Exchange gains', 'income'),
   FX_LOSS: m('Exchange losses', 'expense'),
   FX_OPEN_BALANCES: m('Exchange differences on unpaid invoices and bills', 'asset', true),
+  PETTY_CASH: m('Petty cash imprest float', 'asset'),
+  CASH_IN_TRANSIT: m('Cash transfers in transit', 'asset'),
+  DEV_LEVY_PAYABLE: m('Applicable development levy payable', 'liability'),
+  DEV_LEVY_EXPENSE: m('Applicable development levy expense', 'expense'),
+  WARRANTY_PROVISION: m('Warranty provision', 'liability'),
+  WARRANTY_EXPENSE: m('Warranty expense', 'expense'),
+  DEFERRED_GRANT_LIABILITY: m('Deferred or conditional grant liability', 'liability'),
+  DIVIDEND_PAYABLE: m('Approved dividend payable', 'liability'),
+  SECURITY_DEPOSIT_RECEIVED: m('Refundable security deposits received', 'liability'),
+  EMPLOYEE_BENEFIT_PAYABLE: m('Accrued employee leave and termination benefits', 'liability'),
+  EMPLOYEE_BENEFIT_EXPENSE: m('Employee benefit expense', 'expense'),
+  ROUNDING_DIFFERENCE: m('Approved currency rounding difference', 'expense'),
+  QUASI_EQUITY: m('Qualifying quasi-equity (AAOIFI)', 'equity'),
+  PROFIT_EQUALISATION_RESERVE: m('Profit equalisation reserve (AAOIFI)', 'equity'),
+  INVESTMENT_RISK_RESERVE: m('Investment risk reserve (AAOIFI)', 'equity'),
+  TRANSLATION_RESERVE: m('Foreign operation translation reserve', 'equity'),
+  NCI_EQUITY: m('Non-controlling interests (group)', 'equity'),
 } satisfies Record<string, MappingDef>;
 export type AccountMappingKey = keyof typeof ACCOUNT_MAPPING_KEYS;
 
@@ -297,6 +314,16 @@ export const JOURNAL_TYPES = {
   J40: 'Impairment',
   J41: 'Fund allocation/adjustment',
   J42: 'Consolidation/elimination',
+  J43: 'Payment return/recall and chargeback',
+  J44: 'Provision recognition, utilisation and release',
+  J45: 'Restricted fund transfer and release',
+  J46: 'Asset or investment revaluation and OCI',
+  J47: 'Deferred revenue recognition and contract adjustments',
+  J48: 'Opening balance migration adjustments',
+  J49: 'Grant recognition and release',
+  J50: 'Purification and Shariah audit adjustment',
+  J51: 'Non-cash contributions/exchanges',
+  J52: 'Post-reporting-period approved adjustment',
 } as const;
 export type JournalType = keyof typeof JOURNAL_TYPES;
 export const JOURNAL_TYPE_CODES = Object.keys(JOURNAL_TYPES) as [JournalType, ...JournalType[]];

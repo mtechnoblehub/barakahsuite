@@ -20,6 +20,7 @@ import { lagosToday } from '@/lib/invoice-form';
 import type { InventoryItem, Uom, Warehouse } from '@/lib/inventory-types';
 import { useApi } from '@/lib/queries';
 import { useSubmit } from '@/lib/use-submit';
+import { SignedInput } from '@/components/signed-input';
 
 interface LineDraft {
   itemId: string;
@@ -321,14 +322,24 @@ export default function NewStockEntryPage() {
                       </select>
                     </td>
                     <td className="num-col">
-                      <input
-                        className="input"
-                        aria-label={`Quantity on line ${idx + 1}`}
-                        inputMode="decimal"
-                        value={l.quantity}
-                        onChange={(e) => updateLine(idx, { quantity: e.target.value })}
-                        required
-                      />
+                      {kind === 'adjustment' ? (
+                        <SignedInput
+                          ariaLabel={`Quantity on line ${idx + 1}`}
+                          value={l.quantity}
+                          onChange={(v) => updateLine(idx, { quantity: v })}
+                          placeholder="e.g. 5 or -2"
+                          required
+                        />
+                      ) : (
+                        <input
+                          className="input"
+                          aria-label={`Quantity on line ${idx + 1}`}
+                          inputMode="decimal"
+                          value={l.quantity}
+                          onChange={(e) => updateLine(idx, { quantity: e.target.value })}
+                          required
+                        />
+                      )}
                     </td>
                     {needsUnitCost && (
                       <td className="num-col">

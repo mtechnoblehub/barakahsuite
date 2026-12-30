@@ -1199,6 +1199,7 @@ export class OrgService {
       const s = (
         await tx.query(
           `SELECT negative_stock_policy, accounting_method, costing_method, require_two_factor, journal_evidence_required, ai_drafts_enabled,
+                  entity_profile, accounting_framework, tax_retention_years, legal_hold, legal_hold_reason, legal_hold_set_at,
                   session_idle_minutes, session_max_hours, allowed_sign_in FROM tenant_settings`,
         )
       ).rows[0];
@@ -1211,6 +1212,12 @@ export class OrgService {
         aiDraftsAvailable:
           this.env.AI_PROVIDER === 'claude' ||
           (this.env.AI_PROVIDER === 'fake' && this.env.NODE_ENV !== 'production'),
+        entityProfile: s.entity_profile as string,
+        accountingFramework: s.accounting_framework as string,
+        taxRetentionYears: Number(s.tax_retention_years ?? 6),
+        legalHold: s.legal_hold === true,
+        legalHoldReason: (s.legal_hold_reason as string | null) ?? null,
+        legalHoldSetAt: s.legal_hold_set_at ? new Date(s.legal_hold_set_at).toISOString() : null,
         requireTwoFactor: s.require_two_factor === true,
         sessionIdleMinutes: (s.session_idle_minutes as number | null) ?? null,
         sessionMaxHours: (s.session_max_hours as number | null) ?? null,
@@ -1285,6 +1292,11 @@ export class OrgService {
     costingMethod?: 'weighted_average' | 'fifo' | 'lifo' | 'fefo';
     journalEvidenceRequired?: boolean;
     aiDraftsEnabled?: boolean;
+    entityProfile?: string;
+    accountingFramework?: string;
+    taxRetentionYears?: number;
+    legalHold?: boolean;
+    legalHoldReason?: string | null;
     requireTwoFactor?: boolean;
     sessionIdleMinutes?: number | null;
     sessionMaxHours?: number | null;
@@ -1378,6 +1390,84 @@ export class OrgService {
               aiDraftsEnabled: { from: !input.aiDraftsEnabled, to: input.aiDraftsEnabled },
             },
           });
+      }
+      if (
+        input.entityProfile !== undefined ||
+        input.accountingFramework !== undefined ||
+        input.taxRetentionYears !== undefined ||
+        input.legalHold !== undefined ||
+        input.legalHoldReason !== undefined
+      ) {
+        const cur = (
+          await tx.query(
+            `SELECT entity_profile, accounting_framework, tax_retention_years, legal_hold, legal_hold_reason
+               FROM tenant_settings FOR UPDATE`,
+          )
+        ).rows[0];
+        const sets: string[] = [];
+        const args: unknown[] = [];
+        const changes: Record<string, { from: unknown; to: unknown }> = {};
+        if (input.entityProfile !== undefined && input.entityProfile !== cur.entity_profile) {
+          args.push(input.entityProfile);
+          sets.push(`entity_profile=$${args.length}`);
+          changes.entityProfile = { from: cur.entity_profile, to: input.entityProfile };
+        }
+        if (
+          input.accountingFramework !== undefined &&
+          input.accountingFramework !== cur.accounting_framework
+        ) {
+          args.push(input.accountingFramework);
+          sets.push(`accounting_framework=$${args.length}`);
+          changes.accountingFramework = {
+            from: cur.accounting_framework,
+            to: input.accountingFramework,
+          };
+        }
+        if (
+          input.taxRetentionYears !== undefined &&
+          input.taxRetentionYears !== Number(cur.tax_retention_years)
+        ) {
+          args.push(input.taxRetentionYears);
+          sets.push(`tax_retention_years=$${args.length}`);
+          changes.taxRetentionYears = {
+            from: Number(cur.tax_retention_years),
+            to: input.taxRetentionYears,
+          };
+        }
+        if (input.legalHold !== undefined && input.legalHold !== cur.legal_hold) {
+          if (input.legalHold && !(input.legalHoldReason ?? cur.legal_hold_reason)) {
+            throw new DomainError(
+              'LEGAL_HOLD_REASON_REQUIRED',
+              422,
+              'Provide a reason when placing a legal hold on accounting records',
+            );
+          }
+          args.push(input.legalHold);
+          sets.push(`legal_hold=$${args.length}`);
+          args.push(input.legalHold ? a.userId : null);
+          sets.push(`legal_hold_set_by=$${args.length}`);
+          sets.push(input.legalHold ? `legal_hold_set_at=now()` : `legal_hold_set_at=NULL`);
+          changes.legalHold = { from: cur.legal_hold, to: input.legalHold };
+        }
+        if (
+          input.legalHoldReason !== undefined &&
+          input.legalHoldReason !== cur.legal_hold_reason
+        ) {
+          args.push(input.legalHoldReason);
+          sets.push(`legal_hold_reason=$${args.length}`);
+          changes.legalHoldReason = { from: cur.legal_hold_reason, to: input.legalHoldReason };
+        }
+        if (sets.length) {
+          await tx.query(`UPDATE tenant_settings SET ${sets.join(', ')}, updated_at=now()`, args);
+          await this.audit.record(tx, {
+            module: 'org',
+            action: 'setting_changed',
+            category: 'financial',
+            entityType: 'tenant_settings',
+            summary: 'Accounting profile, framework or retention policy changed',
+            changes,
+          });
+        }
       }
       if (input.costingMethod) {
         const was = (await tx.query(`SELECT costing_method FROM tenant_settings FOR UPDATE`))

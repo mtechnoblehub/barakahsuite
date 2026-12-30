@@ -11,6 +11,8 @@ import { IslamicController } from './islamic.controller.js';
 import { IslamicExtensionsService } from './islamic-extensions.service.js';
 import { IslamicService } from './islamic.service.js';
 import { PublicAppealsController } from './public-appeals.controller.js';
+import { IslamicInstitutionalController } from './institutional.controller.js';
+import { IslamicInstitutionalService } from './institutional.service.js';
 
 @Module({
   imports: [LedgerModule],
@@ -20,6 +22,7 @@ import { PublicAppealsController } from './public-appeals.controller.js';
     FinancingController,
     FoundationController,
     PublicAppealsController,
+    IslamicInstitutionalController,
   ],
   providers: [
     IslamicService,
@@ -28,6 +31,7 @@ import { PublicAppealsController } from './public-appeals.controller.js';
     FoundationItemsService,
     FundAccountingService,
     FinancingService,
+    IslamicInstitutionalService,
   ],
   exports: [IslamicService, IslamicExtensionsService],
 })

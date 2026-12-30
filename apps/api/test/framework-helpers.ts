@@ -111,6 +111,27 @@ export const accountId = (c: Co, where: string) =>
     async (tx) =>
       (await tx.query(`SELECT id FROM accounts WHERE ${where} LIMIT 1`)).rows[0].id as string,
   );
+/** Balance of one account by its UUID, debit positive. */
+export const accBalance = (c: Co, id: string) =>
+  P.asBusiness(c.id, async (tx) =>
+    BigInt(
+      (
+        await tx.query(
+          `SELECT COALESCE(SUM(debit - credit), 0)::text AS net FROM journal_lines WHERE account_id = $1`,
+          [id],
+        )
+      ).rows[0].net,
+    ),
+  );
+/** Creates a manual journal, submits + approves its workflow, and posts it. */
+export async function postJournal(c: Co, body: Record<string, unknown>) {
+  const draft = (await P.post(c.token, '/accounting/journals', body).expect(201)).body;
+  if (draft.workflowId) {
+    await P.post(c.token, `/workflow/instances/${draft.workflowId}/submit`, {}).expect(200);
+    await P.post(c.token, `/workflow/instances/${draft.workflowId}/approve`, {}).expect(200);
+  }
+  return (await P.post(c.token, `/accounting/journals/${draft.id}/post`, {}).expect(200)).body;
+}
 let billNo = 0;
 export async function bill(c: Co, contactId: string, line: object) {
   const d = await P.post(c.token, '/accounting/bills', {
