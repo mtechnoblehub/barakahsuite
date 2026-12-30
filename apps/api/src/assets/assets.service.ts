@@ -739,6 +739,90 @@ export class AssetsService {
     }
   }
 
+  /** An asset the business built itself, whose cost is in the books already. */
+  async registerBuilt(
+    tx: Tx,
+    a: AssetsActor,
+    i: {
+      accountId: string;
+      categoryId?: string;
+      code: string;
+      name: string;
+      cost: bigint;
+      date: string;
+      usefulLifeMonths?: number;
+      residual?: bigint;
+      entryId: string;
+      notes: string;
+    },
+  ): Promise<{ id: string; code: string }> {
+    await this.ensureDefaultCategories(tx, a.tenantId);
+    const fits = (
+      await tx.query(
+        `SELECT c.* FROM asset_categories c
+          WHERE c.is_active AND ($2::uuid IS NULL OR c.id = $2)
+            AND COALESCE(c.asset_account_id, (SELECT m.account_id FROM account_mappings m
+                  WHERE m.key = CASE WHEN c.asset_class = 'intangible' THEN 'INTANGIBLE_COST' ELSE 'FIXED_ASSET_COST' END)) = $1
+          ORDER BY c.name`,
+        [i.accountId, i.categoryId ?? null],
+      )
+    ).rows;
+    if (!fits.length)
+      throw fail(
+        'NO_ASSET_CATEGORY',
+        422,
+        i.categoryId
+          ? 'That asset category uses a different account from this project'
+          : 'No asset category uses the account of this project. Add one under Assets first, so it can be depreciated',
+      );
+    if (fits.length > 1)
+      throw fail(
+        'CATEGORY_REQUIRED',
+        422,
+        `Choose the asset category: ${fits.map((c) => c.name).join(', ')}`,
+      );
+    const cat = fits[0]!;
+    const residual = i.residual ?? residualFromBps(i.cost, Number(cat.residual_value_bps));
+    if (residual > i.cost)
+      throw fail('INVALID_RESIDUAL', 422, 'Residual value cannot exceed the cost');
+    const id = randomUUID();
+    const code = i.code.trim().toUpperCase();
+    if (
+      (await tx.query(`SELECT 1 FROM fixed_assets WHERE lower(btrim(code)) = lower($1)`, [code]))
+        .rowCount
+    )
+      throw fail('DUPLICATE_ASSET_CODE', 409, 'Another fixed asset already uses this code');
+    await tx.query(
+      `INSERT INTO fixed_assets
+         (id, tenant_id, code, name, category_id, purchase_date, capitalisation_date, purchase_cost, residual_value,
+          useful_life_months, depreciation_method, capitalisation_journal_id, notes, created_by, acquisition_type)
+       VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13,'built')`,
+      [
+        id,
+        a.tenantId,
+        code,
+        i.name,
+        cat.id,
+        i.date,
+        i.cost.toString(),
+        residual.toString(),
+        i.usefulLifeMonths ?? Number(cat.useful_life_months),
+        cat.depreciation_method,
+        i.entryId,
+        i.notes,
+        a.userId,
+      ],
+    );
+    await this.audit.record(tx, {
+      module: 'assets',
+      action: 'asset_created',
+      entityType: 'fixed_asset',
+      entityId: id,
+      summary: `Fixed asset ${code} (${i.name}) registered. ${i.notes}`,
+    });
+    return { id, code };
+  }
+
   async updateAsset(a: AssetsActor, id: string, i: z.infer<typeof updateFixedAssetSchema>) {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const cur = (await tx.query(`SELECT * FROM fixed_assets WHERE id=$1 FOR UPDATE`, [id]))

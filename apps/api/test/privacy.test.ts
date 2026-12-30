@@ -120,6 +120,20 @@ describe('deleting your account [SEC-10]', () => {
       `UPDATE users SET deletion_due_at = now() - interval '1 minute' WHERE lower(email) = lower($1)`,
       [email],
     );
+    // a legal hold on the business keeps who did what until it is lifted
+    const hold = (legalHold: boolean) =>
+      P.http
+        .patch('/org/settings')
+        .set(auth(owner))
+        .send({ legalHold, legalHoldReason: legalHold ? 'Court case' : null })
+        .expect(204);
+    await hold(true);
+    await P.app.get(PrivacyService).anonymiseDue();
+    const held = await admin.query(`SELECT name FROM users WHERE lower(email) = lower($1)`, [
+      email,
+    ]);
+    expect(held.rowCount).toBe(1);
+    await hold(false);
     const out = await P.app.get(PrivacyService).anonymiseDue();
     expect(out.anonymised).toBeGreaterThanOrEqual(1);
 

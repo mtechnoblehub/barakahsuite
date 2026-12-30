@@ -1199,7 +1199,7 @@ export class OrgService {
       const s = (
         await tx.query(
           `SELECT negative_stock_policy, accounting_method, costing_method, require_two_factor, journal_evidence_required, ai_drafts_enabled,
-                  entity_profile, accounting_framework, tax_retention_years, legal_hold, legal_hold_reason, legal_hold_set_at,
+                  entity_profile, accounting_framework, tax_retention_years, legal_hold, legal_hold_reason, legal_hold_set_at, tax_id,
                   session_idle_minutes, session_max_hours, allowed_sign_in FROM tenant_settings`,
         )
       ).rows[0];
@@ -1218,6 +1218,7 @@ export class OrgService {
         legalHold: s.legal_hold === true,
         legalHoldReason: (s.legal_hold_reason as string | null) ?? null,
         legalHoldSetAt: s.legal_hold_set_at ? new Date(s.legal_hold_set_at).toISOString() : null,
+        companyTaxId: (s.tax_id as string | null) ?? null,
         requireTwoFactor: s.require_two_factor === true,
         sessionIdleMinutes: (s.session_idle_minutes as number | null) ?? null,
         sessionMaxHours: (s.session_max_hours as number | null) ?? null,
@@ -1297,6 +1298,7 @@ export class OrgService {
     taxRetentionYears?: number;
     legalHold?: boolean;
     legalHoldReason?: string | null;
+    companyTaxId?: string | null;
     requireTwoFactor?: boolean;
     sessionIdleMinutes?: number | null;
     sessionMaxHours?: number | null;
@@ -1396,11 +1398,12 @@ export class OrgService {
         input.accountingFramework !== undefined ||
         input.taxRetentionYears !== undefined ||
         input.legalHold !== undefined ||
-        input.legalHoldReason !== undefined
+        input.legalHoldReason !== undefined ||
+        input.companyTaxId !== undefined
       ) {
         const cur = (
           await tx.query(
-            `SELECT entity_profile, accounting_framework, tax_retention_years, legal_hold, legal_hold_reason
+            `SELECT entity_profile, accounting_framework, tax_retention_years, legal_hold, legal_hold_reason, tax_id
                FROM tenant_settings FOR UPDATE`,
           )
         ).rows[0];
@@ -1456,6 +1459,11 @@ export class OrgService {
           args.push(input.legalHoldReason);
           sets.push(`legal_hold_reason=$${args.length}`);
           changes.legalHoldReason = { from: cur.legal_hold_reason, to: input.legalHoldReason };
+        }
+        if (input.companyTaxId !== undefined && input.companyTaxId !== cur.tax_id) {
+          args.push(input.companyTaxId);
+          sets.push(`tax_id=$${args.length}`);
+          changes.companyTaxId = { from: cur.tax_id, to: input.companyTaxId };
         }
         if (sets.length) {
           await tx.query(`UPDATE tenant_settings SET ${sets.join(', ')}, updated_at=now()`, args);

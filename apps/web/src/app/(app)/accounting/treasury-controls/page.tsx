@@ -13,6 +13,7 @@ import {
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { ActionForm, type FormAction, reverseAction } from '@/components/action-form';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -64,6 +65,7 @@ export default function TreasuryControlsPage() {
   const allowed = can('accounting:payment:read');
   const canCreate = can('accounting:payment:create');
   const canApprove = can('accounting:payment:approve');
+  const [action, setAction] = useState<FormAction | null>(null);
 
   const q = useApi<TreasuryExtrasResponse>('/accounting/treasury/extras', undefined, {
     enabled: allowed,
@@ -197,6 +199,25 @@ export default function TreasuryControlsPage() {
                               Confirm receipt
                             </Button>
                           )}
+                          {t.status === 'in_transit' && canApprove && (
+                            <Button
+                              small
+                              variant="ghost"
+                              onClick={() =>
+                                setAction({
+                                  ...reverseAction(
+                                    `Cancel ${t.number}`,
+                                    `/accounting/treasury/transit-transfers/${t.id}/cancel`,
+                                    `The money goes back to ${t.sourceBankName}.`,
+                                    `${t.number} cancelled`,
+                                  ),
+                                  submit: 'Cancel transfer',
+                                })
+                              }
+                            >
+                              Cancel
+                            </Button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -223,6 +244,9 @@ export default function TreasuryControlsPage() {
                       <th>Agreement reference</th>
                       <th className="num-col">Amount</th>
                       <th>Status</th>
+                      <th>
+                        <span className="visually-hidden">Action</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -241,6 +265,26 @@ export default function TreasuryControlsPage() {
                           <Badge tone={o.status === 'posted' ? 'success' : 'neutral'}>
                             {o.status}
                           </Badge>
+                        </td>
+                        <td>
+                          {o.status === 'posted' && canApprove && (
+                            <Button
+                              small
+                              variant="ghost"
+                              onClick={() =>
+                                setAction(
+                                  reverseAction(
+                                    `Reverse ${o.number}`,
+                                    `/accounting/treasury/ar-ap-offsets/${o.id}/reverse`,
+                                    `What ${o.contactName} owes, and what you owe them, are both restored.`,
+                                    `${o.number} reversed`,
+                                  ),
+                                )
+                              }
+                            >
+                              Reverse
+                            </Button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -449,6 +493,7 @@ export default function TreasuryControlsPage() {
           </form>
         </Modal>
       )}
+      {action && <ActionForm key={action.path} action={action} onClose={() => setAction(null)} />}
     </>
   );
 }

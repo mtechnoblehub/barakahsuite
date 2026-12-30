@@ -154,9 +154,14 @@ export const cwipSpendSchema = z
   })
   .strict();
 
+/** The finished project becomes an asset in the register. Left out, the category is the one that uses its account. */
 export const cwipCommissionSchema = z
   .object({
     date,
+    categoryId: z.string().uuid().optional(),
+    assetCode: z.string().trim().min(2).max(60).optional(),
+    usefulLifeMonths: z.number().int().min(1).max(600).optional(),
+    residualValueKobo: koboOrZero.optional(),
     notes: z.string().trim().max(500).optional(),
   })
   .strict();

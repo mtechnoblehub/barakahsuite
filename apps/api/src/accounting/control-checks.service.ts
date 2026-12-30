@@ -78,6 +78,18 @@ export class ControlChecksService {
     return BigInt(r.rows[0].net);
   }
 
+  /** What investment pools hold in these accounts, less what another register already counts. */
+  private async pools(tx: Tx, keys: readonly string[]) {
+    const r = await tx.query(
+      `SELECT COALESCE(SUM(p.carrying_kobo - COALESCE((SELECT SUM(m.amount_kobo) FROM investment_pool_movements m
+                                                        WHERE m.pool_id = p.id AND m.kind = 'already_held'), 0)), 0) AS net
+         FROM investment_pools p
+        WHERE p.asset_account_id IN (SELECT account_id FROM account_mappings WHERE key = ANY($1::text[]))`,
+      [keys],
+    );
+    return BigInt(r.rows[0].net);
+  }
+
   async run(tenantId: string): Promise<{ checks: ControlCheck[]; differences: number }> {
     // Funds, loans and members belong to no branch, so one branch's books cannot be set beside them.
     const scope = currentContext()?.branchScope;
@@ -169,7 +181,11 @@ export class ControlChecksService {
           `asset_account_id FROM asset_categories WHERE asset_account_id IS NOT NULL`,
         ),
         await one(
-          `SELECT SUM(purchase_cost) AS v FROM fixed_assets WHERE status IN ('active','under_maintenance')`,
+          `SELECT COALESCE((SELECT SUM(purchase_cost) FROM fixed_assets WHERE status IN ('active','under_maintenance')), 0)
+                + COALESCE((SELECT SUM(r.amount_kobo) FROM asset_revaluations r
+                             WHERE r.kind = 'revaluation_up' AND (
+                                   r.asset_account_id IN (SELECT asset_account_id FROM asset_categories WHERE asset_account_id IS NOT NULL)
+                                OR r.asset_account_id IN (SELECT account_id FROM account_mappings WHERE key IN ('FIXED_ASSET_COST', 'INTANGIBLE_COST')))), 0) AS v`,
         ),
         'Asset register',
         '/assets',
@@ -451,16 +467,16 @@ export class ControlChecksService {
         'financing_provided',
         'Money placed or owed to us under Islamic contracts',
         await this.books(tx, F.provided.keys),
-        await events('carry_delta', F.provided.pairs),
-        'Islamic contracts',
+        (await events('carry_delta', F.provided.pairs)) + (await this.pools(tx, F.provided.keys)),
+        'Islamic contracts and investment pools',
         CONTRACTS,
       );
       add(
         'financing_assets',
         'Goods and assets held for Islamic contracts',
         await this.books(tx, F.assets.keys),
-        await events('asset_delta', F.assets.pairs),
-        'Islamic contracts',
+        (await events('asset_delta', F.assets.pairs)) + (await this.pools(tx, F.assets.keys)),
+        'Islamic contracts and investment pools',
         CONTRACTS,
       );
       add(

@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { use } from 'react';
 import { CreditRefund } from '@/components/credit-refund';
+import { UseCredit } from '@/components/use-credit';
 import { DeleteDraft } from '@/components/confirm';
 import { api } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
@@ -174,6 +175,14 @@ export default function SupplierCreditNotePage({ params }: { params: Promise<{ i
               </div>
             </dl>
           </Card>
+          {!draft && (
+            <UseCredit
+              source="supplier_credit_note"
+              id={c.id}
+              left={c.unapplied}
+              party={c.contact}
+            />
+          )}
           {!draft && (
             <CreditRefund
               sourceType="supplier_credit_note"

@@ -12,6 +12,7 @@ import {
   createAumHoldingSchema,
   createInvestmentPoolSchema,
   createQuasiEquitySchema,
+  poolMovementSchema,
   poolReserveSchema,
   poolTransferSchema,
   quasiEquityMovementSchema,
@@ -54,6 +55,15 @@ export class IslamicInstitutionalController {
     @Body(new ZodValidationPipe(poolTransferSchema)) body: z.infer<typeof poolTransferSchema>,
   ) {
     return this.svc.transferBetweenPools(actor(), body);
+  }
+
+  @Post('pools/:id/movements')
+  @RequirePermission('islamic:financing:approve')
+  recordPoolMovement(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(poolMovementSchema)) body: z.infer<typeof poolMovementSchema>,
+  ) {
+    return this.svc.recordPoolMovement(actor(), id, body);
   }
 
   @Post('pools/:id/reserves')

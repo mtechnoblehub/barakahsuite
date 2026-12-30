@@ -232,6 +232,10 @@ export class PrivacyService implements OnApplicationBootstrap, OnModuleDestroy {
                 AND (deletion_due_at <= $1
                   OR (email_verified_at IS NULL
                     AND unverified_removed_at <= $1::timestamptz - make_interval(days => $2)))
+                -- who did what is part of the records a legal hold keeps; they are erased once it is lifted
+                AND NOT EXISTS (
+                  SELECT 1 FROM tenant_users tu JOIN tenant_settings s ON s.tenant_id = tu.tenant_id
+                   WHERE tu.user_id = users.id AND s.legal_hold)
               LIMIT 200`,
             [this.clock.now().toISOString(), RESTORE_DAYS],
           ),

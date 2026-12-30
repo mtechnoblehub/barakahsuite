@@ -22,6 +22,8 @@ import {
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { PostingRequests, savedMessage, type MaybeRequested } from '@/components/posting-requests';
+import { ActionForm, type FormAction, reverseAction } from '@/components/action-form';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -108,6 +110,7 @@ export default function AccountingSchedulesPage() {
     enabled: canCreate || canApprove,
   });
 
+  const [action, setAction] = useState<FormAction | null>(null);
   const [showNewSchedule, setShowNewSchedule] = useState(false);
   const [schedKind, setSchedKind] = useState<ScheduleKind>('prepayment');
   const [schedTitle, setSchedTitle] = useState('');
@@ -178,6 +181,7 @@ export default function AccountingSchedulesPage() {
           </div>
         }
       />
+      <PostingRequests kinds={['provision', 'provision_movement']} />
 
       {q.isPending ? (
         <Skeleton lines={5} />
@@ -289,6 +293,24 @@ export default function AccountingSchedulesPage() {
                                     }
                                   >
                                     Post
+                                  </Button>
+                                )}
+                                {l.status === 'posted' && canApprove && (
+                                  <Button
+                                    small
+                                    variant="ghost"
+                                    onClick={() =>
+                                      setAction(
+                                        reverseAction(
+                                          `Reverse period #${l.periodIndex}`,
+                                          `/accounting/schedules/${s.id}/lines/${l.id}/reverse`,
+                                          `${s.title}: an opposite entry is posted in your books.`,
+                                          `Period #${l.periodIndex} reversed`,
+                                        ),
+                                      )
+                                    }
+                                  >
+                                    Reverse
                                   </Button>
                                 )}
                               </td>
@@ -536,7 +558,7 @@ export default function AccountingSchedulesPage() {
             onSubmit={(e) => {
               e.preventDefault();
               void submit.run(async () => {
-                await api('/accounting/provisions', {
+                const r = await api<MaybeRequested>('/accounting/provisions', {
                   method: 'POST',
                   body: {
                     kind: provKind,
@@ -551,7 +573,7 @@ export default function AccountingSchedulesPage() {
                 setShowNewProv(false);
                 setProvTitle('');
                 setProvAmount('');
-                toast('Provision recognised', 'success');
+                toast(savedMessage(r, 'Provision recognised'), 'success');
               });
             }}
           >
@@ -668,18 +690,21 @@ export default function AccountingSchedulesPage() {
             onSubmit={(e) => {
               e.preventDefault();
               void submit.run(async () => {
-                await api(`/accounting/provisions/${moveProv.id}/movements`, {
-                  method: 'POST',
-                  body: {
-                    kind: moveKind,
-                    date: moveDate,
-                    amountKobo: String(Math.round((Number(moveAmount) || 0) * 100)),
-                    description: moveDesc.trim(),
+                const r = await api<MaybeRequested>(
+                  `/accounting/provisions/${moveProv.id}/movements`,
+                  {
+                    method: 'POST',
+                    body: {
+                      kind: moveKind,
+                      date: moveDate,
+                      amountKobo: String(Math.round((Number(moveAmount) || 0) * 100)),
+                      description: moveDesc.trim(),
+                    },
                   },
-                });
+                );
                 await qc.invalidateQueries();
                 setMoveProv(null);
-                toast('Provision updated', 'success');
+                toast(savedMessage(r, 'Provision updated'), 'success');
               });
             }}
           >
@@ -748,6 +773,7 @@ export default function AccountingSchedulesPage() {
           </form>
         </Modal>
       )}
+      {action && <ActionForm key={action.path} action={action} onClose={() => setAction(null)} />}
     </>
   );
 }

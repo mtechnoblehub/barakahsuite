@@ -5,6 +5,7 @@ import {
   toMilli,
   type inventoryImportSchema,
   type inventoryItemSchema,
+  type JournalType,
   type itemGroupSchema,
   type stockEntrySchema,
   type uomConversionSchema,
@@ -1079,526 +1080,536 @@ export class InventoryService {
     i: z.infer<typeof stockEntrySchema>,
     idempotencyKey?: string,
   ) {
+    return this.db.forTenant(a.tenantId, (tx) =>
+      this.createStockEntryIn(tx, a, i, { idempotencyKey }),
+    );
+  }
+
+  /** The same, as part of something larger: a production batch takes its materials out this way. */
+  async createStockEntryIn(
+    tx: Tx,
+    a: InventoryActor,
+    i: z.infer<typeof stockEntrySchema>,
+    { idempotencyKey, journalType }: { idempotencyKey?: string; journalType?: JournalType } = {},
+  ) {
     if (i.entryDate > this.today()) {
       throw fail('FUTURE_DATE', 422, 'A stock entry cannot be dated in the future');
     }
+    if (idempotencyKey) {
+      const hit = await tx.query(
+        `SELECT id FROM stock_entries WHERE idempotency_key = $1 AND created_by = $2 LIMIT 1`,
+        [idempotencyKey, a.userId],
+      );
+      if (hit.rows[0]) return this.getStockEntryIn(tx, hit.rows[0].id as string);
+    }
 
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      if (idempotencyKey) {
-        const hit = await tx.query(
-          `SELECT id FROM stock_entries WHERE idempotency_key = $1 AND created_by = $2 LIMIT 1`,
-          [idempotencyKey, a.userId],
-        );
-        if (hit.rows[0]) return this.getStockEntryIn(tx, hit.rows[0].id as string);
-      }
+    const warehouseId = await this.resolveWarehouse(tx, a.tenantId, i.warehouseId);
+    const toWarehouseId =
+      i.kind === 'transfer' ? await this.resolveWarehouse(tx, a.tenantId, i.toWarehouseId) : null;
+    if (i.kind === 'transfer' && toWarehouseId === warehouseId) {
+      throw fail('SAME_WAREHOUSE', 422, 'Source and destination warehouses must be different');
+    }
 
-      const warehouseId = await this.resolveWarehouse(tx, a.tenantId, i.warehouseId);
-      const toWarehouseId =
-        i.kind === 'transfer' ? await this.resolveWarehouse(tx, a.tenantId, i.toWarehouseId) : null;
-      if (i.kind === 'transfer' && toWarehouseId === warehouseId) {
-        throw fail('SAME_WAREHOUSE', 422, 'Source and destination warehouses must be different');
-      }
+    // Validate all items and compute base quantities in thousandths.
+    const resolvedLines: Array<{
+      lineNo: number;
+      itemId: string;
+      itemName: string;
+      itemUnit: string | null;
+      itemCostPrice: bigint;
+      uomId: string | null;
+      qtyMilli: bigint;
+      baseQtyMilli: bigint;
+      inputUnitCost?: bigint;
+      note?: string;
+    }> = [];
 
-      // Validate all items and compute base quantities in thousandths.
-      const resolvedLines: Array<{
-        lineNo: number;
-        itemId: string;
-        itemName: string;
-        itemUnit: string | null;
-        itemCostPrice: bigint;
-        uomId: string | null;
-        qtyMilli: bigint;
-        baseQtyMilli: bigint;
-        inputUnitCost?: bigint;
-        note?: string;
-      }> = [];
-
-      for (let idx = 0; idx < i.lines.length; idx++) {
-        const l = i.lines[idx]!;
-        const it = (
-          await tx.query(
-            `SELECT id, name, unit, uom_id, item_type, track_stock, cost_price, is_active
+    for (let idx = 0; idx < i.lines.length; idx++) {
+      const l = i.lines[idx]!;
+      const it = (
+        await tx.query(
+          `SELECT id, name, unit, uom_id, item_type, track_stock, cost_price, is_active
                FROM items WHERE id=$1`,
-            [l.itemId],
-          )
-        ).rows[0];
-        if (!it) throw fail('ITEM_NOT_FOUND', 404, `Item on line ${idx + 1} not found`);
-        if (!it.is_active) throw fail('ITEM_INACTIVE', 409, `Item "${it.name}" is inactive`);
-        if (!it.track_stock || it.item_type === 'service') {
-          throw fail(
-            'NOT_STOCK_ITEM',
-            409,
-            `Item "${it.name}" is a ${it.item_type} item and cannot be moved in stock entries`,
-          );
-        }
+          [l.itemId],
+        )
+      ).rows[0];
+      if (!it) throw fail('ITEM_NOT_FOUND', 404, `Item on line ${idx + 1} not found`);
+      if (!it.is_active) throw fail('ITEM_INACTIVE', 409, `Item "${it.name}" is inactive`);
+      if (!it.track_stock || it.item_type === 'service') {
+        throw fail(
+          'NOT_STOCK_ITEM',
+          409,
+          `Item "${it.name}" is a ${it.item_type} item and cannot be moved in stock entries`,
+        );
+      }
 
-        const isNeg = l.quantity.startsWith('-');
-        const absMilli = toMilli(l.quantity.replace('-', ''));
-        if (absMilli === 0n)
-          throw fail('ZERO_QUANTITY', 422, `Line ${idx + 1} quantity cannot be zero`);
-        if (isNeg && i.kind !== 'adjustment') {
-          throw fail(
-            'NEGATIVE_QUANTITY',
-            422,
-            `Line ${idx + 1} quantity must be positive for a ${i.kind}`,
-          );
-        }
-        const signedQty = isNeg ? -absMilli : absMilli;
-        // Pack dates belong to stock coming in; on anything going out they would describe nothing.
-        const incoming =
-          i.kind === 'receipt' || i.kind === 'opening' || (i.kind === 'adjustment' && !isNeg);
-        if ((l.manufactureDate || l.expiryDate) && !incoming)
-          throw fail(
-            'DATES_ON_OUTGOING',
-            422,
-            `Line ${idx + 1}: manufacturing and expiry dates are recorded only when stock comes in`,
-          );
-        const factor = l.uomId
-          ? await this.resolveConversionFactor(tx, l.itemId, l.uomId, it.uom_id as string | null)
-          : 1000n;
-        const baseQty =
-          signedQty < 0n
-            ? -convertUomQuantity(-signedQty, factor)
-            : convertUomQuantity(signedQty, factor);
+      const isNeg = l.quantity.startsWith('-');
+      const absMilli = toMilli(l.quantity.replace('-', ''));
+      if (absMilli === 0n)
+        throw fail('ZERO_QUANTITY', 422, `Line ${idx + 1} quantity cannot be zero`);
+      if (isNeg && i.kind !== 'adjustment') {
+        throw fail(
+          'NEGATIVE_QUANTITY',
+          422,
+          `Line ${idx + 1} quantity must be positive for a ${i.kind}`,
+        );
+      }
+      const signedQty = isNeg ? -absMilli : absMilli;
+      // Pack dates belong to stock coming in; on anything going out they would describe nothing.
+      const incoming =
+        i.kind === 'receipt' || i.kind === 'opening' || (i.kind === 'adjustment' && !isNeg);
+      if ((l.manufactureDate || l.expiryDate) && !incoming)
+        throw fail(
+          'DATES_ON_OUTGOING',
+          422,
+          `Line ${idx + 1}: manufacturing and expiry dates are recorded only when stock comes in`,
+        );
+      const factor = l.uomId
+        ? await this.resolveConversionFactor(tx, l.itemId, l.uomId, it.uom_id as string | null)
+        : 1000n;
+      const baseQty =
+        signedQty < 0n
+          ? -convertUomQuantity(-signedQty, factor)
+          : convertUomQuantity(signedQty, factor);
 
-        resolvedLines.push({
-          lineNo: idx + 1,
+      resolvedLines.push({
+        lineNo: idx + 1,
+        itemId: l.itemId,
+        itemName: it.name as string,
+        itemUnit: (it.unit as string | null) ?? null,
+        itemCostPrice: BigInt(it.cost_price ?? 0),
+        uomId: l.uomId ?? null,
+        qtyMilli: signedQty,
+        baseQtyMilli: baseQty,
+        inputUnitCost: l.unitCost !== undefined ? BigInt(l.unitCost) : undefined,
+        note: l.note,
+      });
+    }
+
+    const lockKeys = new Map<string, { itemId: string; warehouseId: string }>();
+    for (const l of resolvedLines) {
+      lockKeys.set(`${l.itemId}:${warehouseId}`, { itemId: l.itemId, warehouseId });
+      if (toWarehouseId) {
+        lockKeys.set(`${l.itemId}:${toWarehouseId}`, {
           itemId: l.itemId,
-          itemName: it.name as string,
-          itemUnit: (it.unit as string | null) ?? null,
-          itemCostPrice: BigInt(it.cost_price ?? 0),
-          uomId: l.uomId ?? null,
-          qtyMilli: signedQty,
-          baseQtyMilli: baseQty,
-          inputUnitCost: l.unitCost !== undefined ? BigInt(l.unitCost) : undefined,
+          warehouseId: toWarehouseId,
+        });
+      }
+    }
+    const sortedLocks = [...lockKeys.values()].sort((x, y) =>
+      x.itemId !== y.itemId
+        ? x.itemId.localeCompare(y.itemId)
+        : x.warehouseId.localeCompare(y.warehouseId),
+    );
+    const balances = new Map<string, StockBalanceState>();
+    for (const k of sortedLocks) {
+      balances.set(
+        `${k.itemId}:${k.warehouseId}`,
+        await this.lockBalance(tx, a.tenantId, k.itemId, k.warehouseId),
+      );
+    }
+
+    // Capture pre-entry total on-hand per item for low-stock transition detection.
+    const uniqueItemIds = [...new Set(resolvedLines.map((l) => l.itemId))];
+    const prevTotals = new Map<string, bigint>();
+    const totRows = await acrossBranches(tx, () =>
+      tx.query(
+        `SELECT item_id, COALESCE(SUM(quantity_milli), 0) AS q FROM stock_balances WHERE item_id = ANY($1::uuid[]) GROUP BY item_id`,
+        [uniqueItemIds],
+      ),
+    );
+    for (const r of totRows.rows) prevTotals.set(r.item_id as string, BigInt(r.q));
+
+    const negPolicy = await this.policy(tx);
+    const method = await costingMethod(tx);
+    const entryId = randomUUID();
+    const number = await nextNumber(tx, a.tenantId, 'stock_entry', 'SE-');
+
+    // Execute movements and accumulate net inventory value change for the ledger.
+    let totalInventoryDelta = 0n;
+    const lineRecords: Array<{
+      id: string;
+      lineNo: number;
+      itemId: string;
+      uomId: string | null;
+      qtyMilli: bigint;
+      baseQtyMilli: bigint;
+      unitCost: bigint;
+      value: bigint;
+      note?: string;
+    }> = [];
+    const movementInserts: Array<{
+      itemId: string;
+      warehouseId: string;
+      qtyMilli: bigint;
+      kind: string;
+      unitCost: bigint;
+      value: bigint;
+      balanceQtyMilli: bigint;
+      note?: string;
+    }> = [];
+
+    for (const l of resolvedLines) {
+      const srcKey = `${l.itemId}:${warehouseId}`;
+      const curSrc = balances.get(srcKey) ?? ZERO_BAL;
+
+      if (i.kind === 'transfer' && toWarehouseId) {
+        const dstKey = `${l.itemId}:${toWarehouseId}`;
+        const curDst = balances.get(dstKey) ?? ZERO_BAL;
+        if (negPolicy === 'block' && curSrc.quantityMilli - l.baseQtyMilli < 0n) {
+          throw fail(
+            'INSUFFICIENT_STOCK',
+            409,
+            `Not enough ${l.itemName} in source warehouse: ${fmt(curSrc.quantityMilli)}${l.itemUnit ? ` ${l.itemUnit}` : ''} available`,
+          );
+        }
+        if (negPolicy === 'block')
+          await this.assertThereSince(
+            tx,
+            { itemId: l.itemId, warehouseId, date: i.entryDate },
+            curSrc.quantityMilli,
+            l.baseQtyMilli,
+            { name: l.itemName, unit: l.itemUnit },
+          );
+        const taken = await takeLayers(tx, l.itemId, warehouseId, l.baseQtyMilli, method);
+        const out = issueFromLayers(curSrc, l.baseQtyMilli, taken, method, l.itemCostPrice);
+        // the destination receives exactly the value that left, so total stock value is unchanged
+        const transferValue = -out.valueDelta;
+        const nextDestQty = curDst.quantityMilli + l.baseQtyMilli;
+        const nextDestValue = curDst.value + transferValue;
+        const into = {
+          unitCost: out.unitCost,
+          valueDelta: transferValue,
+          next: {
+            quantityMilli: nextDestQty,
+            avgCost:
+              nextDestQty > 0n && nextDestValue > 0n
+                ? divHalfUp(nextDestValue * 1000n, nextDestQty)
+                : out.unitCost,
+            value: nextDestValue,
+          },
+        };
+        balances.set(srcKey, out.next);
+        balances.set(dstKey, into.next);
+        // the same batches, with their costs and expiry dates, now sit in the other warehouse
+        const lineId = randomUUID();
+        for (const part of taken.parts)
+          await addLayer(tx, {
+            tenantId: a.tenantId,
+            itemId: l.itemId,
+            warehouseId: toWarehouseId,
+            date: i.entryDate,
+            qtyMilli: part.qtyMilli,
+            unitCost: part.unitCost,
+            expiryDate: part.expiryDate,
+            sourceType: 'stock_entry_line',
+            sourceId: lineId,
+          });
+        await addLayer(tx, {
+          tenantId: a.tenantId,
+          itemId: l.itemId,
+          warehouseId: toWarehouseId,
+          date: i.entryDate,
+          qtyMilli: l.baseQtyMilli - taken.qtyMilli,
+          unitCost: out.unitCost,
+          sourceType: 'stock_entry_line',
+          sourceId: lineId,
+        });
+        lineRecords.push({
+          id: lineId,
+          lineNo: l.lineNo,
+          itemId: l.itemId,
+          uomId: l.uomId,
+          qtyMilli: l.qtyMilli,
+          baseQtyMilli: l.baseQtyMilli,
+          unitCost: out.unitCost,
+          value: -out.valueDelta,
           note: l.note,
         });
-      }
-
-      const lockKeys = new Map<string, { itemId: string; warehouseId: string }>();
-      for (const l of resolvedLines) {
-        lockKeys.set(`${l.itemId}:${warehouseId}`, { itemId: l.itemId, warehouseId });
-        if (toWarehouseId) {
-          lockKeys.set(`${l.itemId}:${toWarehouseId}`, {
+        movementInserts.push(
+          {
+            itemId: l.itemId,
+            warehouseId,
+            qtyMilli: -l.baseQtyMilli,
+            kind: 'transfer_out',
+            unitCost: out.unitCost,
+            value: out.valueDelta,
+            balanceQtyMilli: out.next.quantityMilli,
+            note: l.note ?? i.note,
+          },
+          {
             itemId: l.itemId,
             warehouseId: toWarehouseId,
-          });
+            qtyMilli: l.baseQtyMilli,
+            kind: 'transfer_in',
+            unitCost: into.unitCost,
+            value: into.valueDelta,
+            balanceQtyMilli: into.next.quantityMilli,
+            note: l.note ?? i.note,
+          },
+        );
+      } else if (
+        i.kind === 'receipt' ||
+        i.kind === 'opening' ||
+        (i.kind === 'adjustment' && l.baseQtyMilli > 0n)
+      ) {
+        const unitCost =
+          l.inputUnitCost ?? (curSrc.avgCost > 0n ? curSrc.avgCost : l.itemCostPrice);
+        const moved = applyReceipt(curSrc, l.baseQtyMilli, unitCost);
+        balances.set(srcKey, moved.next);
+        totalInventoryDelta += moved.valueDelta;
+        const lineId = randomUUID();
+        await addLayer(tx, {
+          tenantId: a.tenantId,
+          itemId: l.itemId,
+          warehouseId,
+          date: i.entryDate,
+          // stock that only fills a shortfall below zero is already gone
+          qtyMilli:
+            curSrc.quantityMilli < 0n
+              ? moved.next.quantityMilli > 0n
+                ? moved.next.quantityMilli
+                : 0n
+              : l.baseQtyMilli,
+          unitCost: moved.unitCost,
+          expiryDate: i.lines[l.lineNo - 1]?.expiryDate ?? null,
+          sourceType: 'stock_entry_line',
+          sourceId: lineId,
+        });
+        lineRecords.push({
+          id: lineId,
+          lineNo: l.lineNo,
+          itemId: l.itemId,
+          uomId: l.uomId,
+          qtyMilli: l.qtyMilli,
+          baseQtyMilli: l.baseQtyMilli,
+          unitCost: moved.unitCost,
+          value: moved.valueDelta,
+          note: l.note,
+        });
+        movementInserts.push({
+          itemId: l.itemId,
+          warehouseId,
+          qtyMilli: l.baseQtyMilli,
+          kind: i.kind,
+          unitCost: moved.unitCost,
+          value: moved.valueDelta,
+          balanceQtyMilli: moved.next.quantityMilli,
+          note: l.note ?? i.note,
+        });
+      } else {
+        // issue or negative adjustment
+        const outQty = l.baseQtyMilli < 0n ? -l.baseQtyMilli : l.baseQtyMilli;
+        if (negPolicy === 'block' && curSrc.quantityMilli - outQty < 0n) {
+          throw fail(
+            'INSUFFICIENT_STOCK',
+            409,
+            `Not enough ${l.itemName} in stock: ${fmt(curSrc.quantityMilli)}${l.itemUnit ? ` ${l.itemUnit}` : ''} available`,
+          );
         }
+        if (negPolicy === 'block')
+          await this.assertThereSince(
+            tx,
+            { itemId: l.itemId, warehouseId, date: i.entryDate },
+            curSrc.quantityMilli,
+            outQty,
+            { name: l.itemName, unit: l.itemUnit },
+          );
+        const taken = await takeLayers(tx, l.itemId, warehouseId, outQty, method);
+        const moved = issueFromLayers(curSrc, outQty, taken, method, l.itemCostPrice);
+        balances.set(srcKey, moved.next);
+        totalInventoryDelta += moved.valueDelta;
+        lineRecords.push({
+          id: randomUUID(),
+          lineNo: l.lineNo,
+          itemId: l.itemId,
+          uomId: l.uomId,
+          qtyMilli: l.qtyMilli,
+          baseQtyMilli: -outQty,
+          unitCost: moved.unitCost,
+          value: moved.valueDelta,
+          note: l.note,
+        });
+        movementInserts.push({
+          itemId: l.itemId,
+          warehouseId,
+          qtyMilli: -outQty,
+          kind: i.kind,
+          unitCost: moved.unitCost,
+          value: moved.valueDelta,
+          balanceQtyMilli: moved.next.quantityMilli,
+          note: l.note ?? i.note,
+        });
       }
-      const sortedLocks = [...lockKeys.values()].sort((x, y) =>
-        x.itemId !== y.itemId
-          ? x.itemId.localeCompare(y.itemId)
-          : x.warehouseId.localeCompare(y.warehouseId),
-      );
-      const balances = new Map<string, StockBalanceState>();
-      for (const k of sortedLocks) {
-        balances.set(
-          `${k.itemId}:${k.warehouseId}`,
-          await this.lockBalance(tx, a.tenantId, k.itemId, k.warehouseId),
+    }
+
+    const branchId = await this.warehouseBranch(tx, warehouseId);
+    const toBranchId = toWarehouseId ? await this.warehouseBranch(tx, toWarehouseId) : null;
+    // Post to ledger if total inventory value changed (transfers have delta = 0).
+    let journalEntryId: string | null = null;
+    const sent = lineRecords.reduce((t, l) => t + (l.value < 0n ? -l.value : l.value), 0n);
+    if (i.kind === 'transfer' && branchId !== toBranchId && sent > 0n) {
+      // the company holds the same stock, but one branch now holds less of it and the other more
+      const moved = await this.posting.post(tx, a.tenantId, {
+        entryDate: i.entryDate,
+        sourceType: 'stock_entry',
+        sourceId: entryId,
+        branchId: branchId ?? undefined,
+        currency: 'NGN',
+        memo: `Stock sent to another branch ${number}${i.note ? `: ${i.note}` : ''}`,
+        postedBy: a.userId,
+        lines: [
+          { accountKey: 'INVENTORY', debit: sent, branchId: toBranchId ?? undefined },
+          { accountKey: 'INVENTORY', credit: sent, branchId: branchId ?? undefined },
+        ],
+      });
+      journalEntryId = moved.id;
+    }
+    if (totalInventoryDelta !== 0n) {
+      if (!i.contraAccountId) {
+        throw fail(
+          'ACCOUNT_REQUIRED',
+          422,
+          'Choose the ledger account for this stock entry (for example Owner’s capital for opening stock, or an expense account for issues and losses)',
         );
       }
-
-      // Capture pre-entry total on-hand per item for low-stock transition detection.
-      const uniqueItemIds = [...new Set(resolvedLines.map((l) => l.itemId))];
-      const prevTotals = new Map<string, bigint>();
-      const totRows = await acrossBranches(tx, () =>
-        tx.query(
-          `SELECT item_id, COALESCE(SUM(quantity_milli), 0) AS q FROM stock_balances WHERE item_id = ANY($1::uuid[]) GROUP BY item_id`,
-          [uniqueItemIds],
-        ),
-      );
-      for (const r of totRows.rows) prevTotals.set(r.item_id as string, BigInt(r.q));
-
-      const negPolicy = await this.policy(tx);
-      const method = await costingMethod(tx);
-      const entryId = randomUUID();
-      const number = await nextNumber(tx, a.tenantId, 'stock_entry', 'SE-');
-
-      // Execute movements and accumulate net inventory value change for the ledger.
-      let totalInventoryDelta = 0n;
-      const lineRecords: Array<{
-        id: string;
-        lineNo: number;
-        itemId: string;
-        uomId: string | null;
-        qtyMilli: bigint;
-        baseQtyMilli: bigint;
-        unitCost: bigint;
-        value: bigint;
-        note?: string;
-      }> = [];
-      const movementInserts: Array<{
-        itemId: string;
-        warehouseId: string;
-        qtyMilli: bigint;
-        kind: string;
-        unitCost: bigint;
-        value: bigint;
-        balanceQtyMilli: bigint;
-        note?: string;
-      }> = [];
-
-      for (const l of resolvedLines) {
-        const srcKey = `${l.itemId}:${warehouseId}`;
-        const curSrc = balances.get(srcKey) ?? ZERO_BAL;
-
-        if (i.kind === 'transfer' && toWarehouseId) {
-          const dstKey = `${l.itemId}:${toWarehouseId}`;
-          const curDst = balances.get(dstKey) ?? ZERO_BAL;
-          if (negPolicy === 'block' && curSrc.quantityMilli - l.baseQtyMilli < 0n) {
-            throw fail(
-              'INSUFFICIENT_STOCK',
-              409,
-              `Not enough ${l.itemName} in source warehouse: ${fmt(curSrc.quantityMilli)}${l.itemUnit ? ` ${l.itemUnit}` : ''} available`,
-            );
-          }
-          if (negPolicy === 'block')
-            await this.assertThereSince(
-              tx,
-              { itemId: l.itemId, warehouseId, date: i.entryDate },
-              curSrc.quantityMilli,
-              l.baseQtyMilli,
-              { name: l.itemName, unit: l.itemUnit },
-            );
-          const taken = await takeLayers(tx, l.itemId, warehouseId, l.baseQtyMilli, method);
-          const out = issueFromLayers(curSrc, l.baseQtyMilli, taken, method, l.itemCostPrice);
-          // the destination receives exactly the value that left, so total stock value is unchanged
-          const transferValue = -out.valueDelta;
-          const nextDestQty = curDst.quantityMilli + l.baseQtyMilli;
-          const nextDestValue = curDst.value + transferValue;
-          const into = {
-            unitCost: out.unitCost,
-            valueDelta: transferValue,
-            next: {
-              quantityMilli: nextDestQty,
-              avgCost:
-                nextDestQty > 0n && nextDestValue > 0n
-                  ? divHalfUp(nextDestValue * 1000n, nextDestQty)
-                  : out.unitCost,
-              value: nextDestValue,
-            },
-          };
-          balances.set(srcKey, out.next);
-          balances.set(dstKey, into.next);
-          // the same batches, with their costs and expiry dates, now sit in the other warehouse
-          const lineId = randomUUID();
-          for (const part of taken.parts)
-            await addLayer(tx, {
-              tenantId: a.tenantId,
-              itemId: l.itemId,
-              warehouseId: toWarehouseId,
-              date: i.entryDate,
-              qtyMilli: part.qtyMilli,
-              unitCost: part.unitCost,
-              expiryDate: part.expiryDate,
-              sourceType: 'stock_entry_line',
-              sourceId: lineId,
-            });
-          await addLayer(tx, {
-            tenantId: a.tenantId,
-            itemId: l.itemId,
-            warehouseId: toWarehouseId,
-            date: i.entryDate,
-            qtyMilli: l.baseQtyMilli - taken.qtyMilli,
-            unitCost: out.unitCost,
-            sourceType: 'stock_entry_line',
-            sourceId: lineId,
-          });
-          lineRecords.push({
-            id: lineId,
-            lineNo: l.lineNo,
-            itemId: l.itemId,
-            uomId: l.uomId,
-            qtyMilli: l.qtyMilli,
-            baseQtyMilli: l.baseQtyMilli,
-            unitCost: out.unitCost,
-            value: -out.valueDelta,
-            note: l.note,
-          });
-          movementInserts.push(
-            {
-              itemId: l.itemId,
-              warehouseId,
-              qtyMilli: -l.baseQtyMilli,
-              kind: 'transfer_out',
-              unitCost: out.unitCost,
-              value: out.valueDelta,
-              balanceQtyMilli: out.next.quantityMilli,
-              note: l.note ?? i.note,
-            },
-            {
-              itemId: l.itemId,
-              warehouseId: toWarehouseId,
-              qtyMilli: l.baseQtyMilli,
-              kind: 'transfer_in',
-              unitCost: into.unitCost,
-              value: into.valueDelta,
-              balanceQtyMilli: into.next.quantityMilli,
-              note: l.note ?? i.note,
-            },
-          );
-        } else if (
-          i.kind === 'receipt' ||
-          i.kind === 'opening' ||
-          (i.kind === 'adjustment' && l.baseQtyMilli > 0n)
-        ) {
-          const unitCost =
-            l.inputUnitCost ?? (curSrc.avgCost > 0n ? curSrc.avgCost : l.itemCostPrice);
-          const moved = applyReceipt(curSrc, l.baseQtyMilli, unitCost);
-          balances.set(srcKey, moved.next);
-          totalInventoryDelta += moved.valueDelta;
-          const lineId = randomUUID();
-          await addLayer(tx, {
-            tenantId: a.tenantId,
-            itemId: l.itemId,
-            warehouseId,
-            date: i.entryDate,
-            // stock that only fills a shortfall below zero is already gone
-            qtyMilli:
-              curSrc.quantityMilli < 0n
-                ? moved.next.quantityMilli > 0n
-                  ? moved.next.quantityMilli
-                  : 0n
-                : l.baseQtyMilli,
-            unitCost: moved.unitCost,
-            expiryDate: i.lines[l.lineNo - 1]?.expiryDate ?? null,
-            sourceType: 'stock_entry_line',
-            sourceId: lineId,
-          });
-          lineRecords.push({
-            id: lineId,
-            lineNo: l.lineNo,
-            itemId: l.itemId,
-            uomId: l.uomId,
-            qtyMilli: l.qtyMilli,
-            baseQtyMilli: l.baseQtyMilli,
-            unitCost: moved.unitCost,
-            value: moved.valueDelta,
-            note: l.note,
-          });
-          movementInserts.push({
-            itemId: l.itemId,
-            warehouseId,
-            qtyMilli: l.baseQtyMilli,
-            kind: i.kind,
-            unitCost: moved.unitCost,
-            value: moved.valueDelta,
-            balanceQtyMilli: moved.next.quantityMilli,
-            note: l.note ?? i.note,
-          });
-        } else {
-          // issue or negative adjustment
-          const outQty = l.baseQtyMilli < 0n ? -l.baseQtyMilli : l.baseQtyMilli;
-          if (negPolicy === 'block' && curSrc.quantityMilli - outQty < 0n) {
-            throw fail(
-              'INSUFFICIENT_STOCK',
-              409,
-              `Not enough ${l.itemName} in stock: ${fmt(curSrc.quantityMilli)}${l.itemUnit ? ` ${l.itemUnit}` : ''} available`,
-            );
-          }
-          if (negPolicy === 'block')
-            await this.assertThereSince(
-              tx,
-              { itemId: l.itemId, warehouseId, date: i.entryDate },
-              curSrc.quantityMilli,
-              outQty,
-              { name: l.itemName, unit: l.itemUnit },
-            );
-          const taken = await takeLayers(tx, l.itemId, warehouseId, outQty, method);
-          const moved = issueFromLayers(curSrc, outQty, taken, method, l.itemCostPrice);
-          balances.set(srcKey, moved.next);
-          totalInventoryDelta += moved.valueDelta;
-          lineRecords.push({
-            id: randomUUID(),
-            lineNo: l.lineNo,
-            itemId: l.itemId,
-            uomId: l.uomId,
-            qtyMilli: l.qtyMilli,
-            baseQtyMilli: -outQty,
-            unitCost: moved.unitCost,
-            value: moved.valueDelta,
-            note: l.note,
-          });
-          movementInserts.push({
-            itemId: l.itemId,
-            warehouseId,
-            qtyMilli: -outQty,
-            kind: i.kind,
-            unitCost: moved.unitCost,
-            value: moved.valueDelta,
-            balanceQtyMilli: moved.next.quantityMilli,
-            note: l.note ?? i.note,
-          });
-        }
+      const acc = (
+        await tx.query(`SELECT code, type, is_active FROM accounts WHERE id=$1`, [
+          i.contraAccountId,
+        ])
+      ).rows[0];
+      if (!acc || !acc.is_active) {
+        throw fail('INVALID_ACCOUNT', 422, 'Choose an active ledger account');
       }
+      const absVal = totalInventoryDelta > 0n ? totalInventoryDelta : -totalInventoryDelta;
+      const posted = await this.posting.post(tx, a.tenantId, {
+        entryDate: i.entryDate,
+        sourceType: 'stock_entry',
+        sourceId: entryId,
+        branchId: branchId ?? undefined,
+        currency: 'NGN',
+        memo: `Stock ${i.kind} ${number}${i.note ? `: ${i.note}` : ''}`,
+        journalType,
+        postedBy: a.userId,
+        lines:
+          totalInventoryDelta > 0n
+            ? [
+                { accountKey: 'INVENTORY', debit: absVal },
+                { accountCode: acc.code as string, credit: absVal },
+              ]
+            : [
+                { accountCode: acc.code as string, debit: absVal },
+                { accountKey: 'INVENTORY', credit: absVal },
+              ],
+      });
+      journalEntryId = posted.id;
+    }
 
-      const branchId = await this.warehouseBranch(tx, warehouseId);
-      const toBranchId = toWarehouseId ? await this.warehouseBranch(tx, toWarehouseId) : null;
-      // Post to ledger if total inventory value changed (transfers have delta = 0).
-      let journalEntryId: string | null = null;
-      const sent = lineRecords.reduce((t, l) => t + (l.value < 0n ? -l.value : l.value), 0n);
-      if (i.kind === 'transfer' && branchId !== toBranchId && sent > 0n) {
-        // the company holds the same stock, but one branch now holds less of it and the other more
-        const moved = await this.posting.post(tx, a.tenantId, {
-          entryDate: i.entryDate,
-          sourceType: 'stock_entry',
-          sourceId: entryId,
-          branchId: branchId ?? undefined,
-          currency: 'NGN',
-          memo: `Stock sent to another branch ${number}${i.note ? `: ${i.note}` : ''}`,
-          postedBy: a.userId,
-          lines: [
-            { accountKey: 'INVENTORY', debit: sent, branchId: toBranchId ?? undefined },
-            { accountKey: 'INVENTORY', credit: sent, branchId: branchId ?? undefined },
-          ],
-        });
-        journalEntryId = moved.id;
-      }
-      if (totalInventoryDelta !== 0n) {
-        if (!i.contraAccountId) {
-          throw fail(
-            'ACCOUNT_REQUIRED',
-            422,
-            'Choose the ledger account for this stock entry (for example Owner’s capital for opening stock, or an expense account for issues and losses)',
-          );
-        }
-        const acc = (
-          await tx.query(`SELECT code, type, is_active FROM accounts WHERE id=$1`, [
-            i.contraAccountId,
-          ])
-        ).rows[0];
-        if (!acc || !acc.is_active) {
-          throw fail('INVALID_ACCOUNT', 422, 'Choose an active ledger account');
-        }
-        const absVal = totalInventoryDelta > 0n ? totalInventoryDelta : -totalInventoryDelta;
-        const posted = await this.posting.post(tx, a.tenantId, {
-          entryDate: i.entryDate,
-          sourceType: 'stock_entry',
-          sourceId: entryId,
-          branchId: branchId ?? undefined,
-          currency: 'NGN',
-          memo: `Stock ${i.kind} ${number}${i.note ? `: ${i.note}` : ''}`,
-          postedBy: a.userId,
-          lines:
-            totalInventoryDelta > 0n
-              ? [
-                  { accountKey: 'INVENTORY', debit: absVal },
-                  { accountCode: acc.code as string, credit: absVal },
-                ]
-              : [
-                  { accountCode: acc.code as string, debit: absVal },
-                  { accountKey: 'INVENTORY', credit: absVal },
-                ],
-        });
-        journalEntryId = posted.id;
-      }
-
-      // Persist stock entry, lines, updated balances, and movements.
-      await tx.query(
-        `INSERT INTO stock_entries
+    // Persist stock entry, lines, updated balances, and movements.
+    await tx.query(
+      `INSERT INTO stock_entries
            (id, tenant_id, number, kind, entry_date, warehouse_id, to_warehouse_id, contra_account_id, journal_entry_id, reference, idempotency_key, note, created_by, branch_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-        [
-          entryId,
-          a.tenantId,
-          number,
-          i.kind,
-          i.entryDate,
-          warehouseId,
-          toWarehouseId,
-          i.contraAccountId ?? null,
-          journalEntryId,
-          i.reference ?? null,
-          idempotencyKey ?? null,
-          i.note ?? null,
-          a.userId,
-          branchId,
-        ],
-      );
+      [
+        entryId,
+        a.tenantId,
+        number,
+        i.kind,
+        i.entryDate,
+        warehouseId,
+        toWarehouseId,
+        i.contraAccountId ?? null,
+        journalEntryId,
+        i.reference ?? null,
+        idempotencyKey ?? null,
+        i.note ?? null,
+        a.userId,
+        branchId,
+      ],
+    );
 
-      for (const lr of lineRecords) {
-        await tx.query(
-          `INSERT INTO stock_entry_lines
+    for (const lr of lineRecords) {
+      await tx.query(
+        `INSERT INTO stock_entry_lines
              (id, tenant_id, stock_entry_id, line_no, item_id, uom_id, quantity_milli, base_quantity_milli, unit_cost, value, note,
               manufacture_date, expiry_date)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-          [
-            lr.id,
-            a.tenantId,
-            entryId,
-            lr.lineNo,
-            lr.itemId,
-            lr.uomId,
-            lr.qtyMilli.toString(),
-            lr.baseQtyMilli.toString(),
-            lr.unitCost.toString(),
-            lr.value.toString(),
-            lr.note ?? null,
-            i.lines[lr.lineNo - 1]?.manufactureDate ?? null,
-            i.lines[lr.lineNo - 1]?.expiryDate ?? null,
-          ],
-        );
-      }
+        [
+          lr.id,
+          a.tenantId,
+          entryId,
+          lr.lineNo,
+          lr.itemId,
+          lr.uomId,
+          lr.qtyMilli.toString(),
+          lr.baseQtyMilli.toString(),
+          lr.unitCost.toString(),
+          lr.value.toString(),
+          lr.note ?? null,
+          i.lines[lr.lineNo - 1]?.manufactureDate ?? null,
+          i.lines[lr.lineNo - 1]?.expiryDate ?? null,
+        ],
+      );
+    }
 
-      for (const k of sortedLocks) {
-        const next = balances.get(`${k.itemId}:${k.warehouseId}`)!;
-        await this.saveBalance(tx, k.itemId, k.warehouseId, next);
-      }
+    for (const k of sortedLocks) {
+      const next = balances.get(`${k.itemId}:${k.warehouseId}`)!;
+      await this.saveBalance(tx, k.itemId, k.warehouseId, next);
+    }
 
-      for (const m of movementInserts) {
-        await tx.query(
-          `INSERT INTO stock_movements
+    for (const m of movementInserts) {
+      await tx.query(
+        `INSERT INTO stock_movements
              (id, tenant_id, item_id, warehouse_id, movement_date, quantity_milli, kind,
               unit_cost, value, balance_qty_milli, source_type, source_id, entry_id, note, created_by)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'stock_entry',$11,$12,$13,$14)`,
-          [
-            randomUUID(),
-            a.tenantId,
-            m.itemId,
-            m.warehouseId,
-            i.entryDate,
-            m.qtyMilli.toString(),
-            m.kind,
-            m.unitCost.toString(),
-            m.value.toString(),
-            m.balanceQtyMilli.toString(),
-            entryId,
-            journalEntryId,
-            m.note ?? null,
-            a.userId,
-          ],
-        );
-      }
-
-      // Check low-stock alerts for any item whose total decreased.
-      const nextTotRows = await acrossBranches(tx, () =>
-        tx.query(
-          `SELECT item_id, COALESCE(SUM(quantity_milli), 0) AS q FROM stock_balances WHERE item_id = ANY($1::uuid[]) GROUP BY item_id`,
-          [uniqueItemIds],
-        ),
-      );
-      for (const r of nextTotRows.rows) {
-        const itemId = r.item_id as string;
-        await this.checkLowStockAlert(
-          tx,
+        [
+          randomUUID(),
           a.tenantId,
-          itemId,
-          prevTotals.get(itemId) ?? 0n,
-          BigInt(r.q),
-        );
-      }
+          m.itemId,
+          m.warehouseId,
+          i.entryDate,
+          m.qtyMilli.toString(),
+          m.kind,
+          m.unitCost.toString(),
+          m.value.toString(),
+          m.balanceQtyMilli.toString(),
+          entryId,
+          journalEntryId,
+          m.note ?? null,
+          a.userId,
+        ],
+      );
+    }
 
-      await this.audit.record(tx, {
-        module: 'inventory',
-        action: `stock_${i.kind}`,
-        category: 'financial',
-        entityType: 'stock_entry',
-        entityId: entryId,
-        summary: `Stock ${i.kind} ${number} recorded (${resolvedLines.length} line${resolvedLines.length === 1 ? '' : 's'})`,
-      });
+    // Check low-stock alerts for any item whose total decreased.
+    const nextTotRows = await acrossBranches(tx, () =>
+      tx.query(
+        `SELECT item_id, COALESCE(SUM(quantity_milli), 0) AS q FROM stock_balances WHERE item_id = ANY($1::uuid[]) GROUP BY item_id`,
+        [uniqueItemIds],
+      ),
+    );
+    for (const r of nextTotRows.rows) {
+      const itemId = r.item_id as string;
+      await this.checkLowStockAlert(
+        tx,
+        a.tenantId,
+        itemId,
+        prevTotals.get(itemId) ?? 0n,
+        BigInt(r.q),
+      );
+    }
 
-      return this.getStockEntryIn(tx, entryId);
+    await this.audit.record(tx, {
+      module: 'inventory',
+      action: `stock_${i.kind}`,
+      category: 'financial',
+      entityType: 'stock_entry',
+      entityId: entryId,
+      summary: `Stock ${i.kind} ${number} recorded (${resolvedLines.length} line${resolvedLines.length === 1 ? '' : 's'})`,
     });
+
+    return this.getStockEntryIn(tx, entryId);
   }
 
   async listStockEntries(

@@ -9,6 +9,7 @@ import {
   type JournalType,
   type VoucherCategory,
   type completeProductionSchema,
+  type linkAcquisitionSchema,
   type createAcquisitionSchema,
   type createIntangibleProjectSchema,
   type createProductionBatchSchema,
@@ -18,12 +19,15 @@ import {
   type productionOverheadSchema,
   type restateSnapshotSchema,
   computeGoodwill,
+  toMilli,
 } from '@barakah/contracts';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
+import { InventoryService, type InventoryActor } from '../inventory/inventory.service.js';
 import { StatementsService } from '../reports/statements.service.js';
+import { PostingRequestsService } from './posting-requests.service.js';
 import { bankCodeFor, fail, nextNumber } from './shared.js';
 
 interface Actor {
@@ -70,7 +74,18 @@ export class V2ExtrasService {
     @Inject(PostingEngine) private readonly posting: PostingEngine,
     @Inject(StatementsService) private readonly statements: StatementsService,
     @Inject(AuditService) private readonly audit: AuditService,
-  ) {}
+    @Inject(InventoryService) private readonly inventory: InventoryService,
+    @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
+  ) {
+    this.requests.handle('acquisition', (tx, a, i: z.infer<typeof createAcquisitionSchema>) =>
+      this.recordAcquisitionIn(tx, a, i),
+    );
+    this.requests.handle(
+      'acquisition_link',
+      (tx, a, p: { id: string; input: z.infer<typeof linkAcquisitionSchema> }) =>
+        this.linkAcquisitionIn(tx, a, p.id, p.input),
+    );
+  }
 
   private async accountByCode(tx: Tx, code: string) {
     const r = (
@@ -431,46 +446,69 @@ export class V2ExtrasService {
 
   // ------------------------------------------------------------------ Manufacturing / WIP (AT60, TX083-TX086)
 
-  createProductionBatch(a: Actor, input: z.infer<typeof createProductionBatchSchema>) {
+  /** Materials leave stock at what they cost, so a batch can only use what the business has. */
+  createProductionBatch(a: InventoryActor, input: z.infer<typeof createProductionBatchSchema>) {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const wip = await this.accountByCode(tx, '1303');
-      const raw = await this.accountByCode(tx, '1302');
+      const product = await this.producedItem(tx, input.productItemId);
       const id = randomUUID();
       const number = await nextNumber(tx, a.tenantId, 'production_batch', 'PRD-');
-      const amt = BigInt(input.rawMaterialsKobo);
 
-      // TX083 (J14): Dr 1303 WIP / Cr 1302 Raw materials
-      const entry = await this.posting.post(tx, a.tenantId, {
-        entryDate: input.date,
-        sourceType: 'production_materials',
-        sourceId: id,
-        currency: 'NGN',
-        memo: `Raw materials issued to ${number} (${input.productName})`,
-        postedBy: a.userId,
-        journalType: 'J14',
-        lines: [
-          { accountCode: wip.code, debit: amt },
-          { accountCode: raw.code, credit: amt },
-        ],
-      });
+      // TX083 (J14): Dr 1303 WIP / Cr stock
+      const issue = await this.inventory.createStockEntryIn(
+        tx,
+        a,
+        {
+          kind: 'issue',
+          entryDate: input.date,
+          warehouseId: input.warehouseId,
+          contraAccountId: wip.id,
+          reference: number,
+          note: `Materials for ${number} (${product.name})`,
+          lines: input.materials,
+        },
+        { journalType: 'J14' },
+      );
+      const cost = issue.lines.reduce((t, l) => t - BigInt(l.value), 0n);
+      if (cost <= 0n)
+        throw fail(
+          'MATERIALS_WITHOUT_COST',
+          422,
+          'These materials have no cost in stock. Record what they cost first',
+        );
 
       await tx.query(
-        `INSERT INTO production_batches (id, tenant_id, number, product_name, start_date, raw_materials_kobo, notes, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        `INSERT INTO production_batches (id, tenant_id, number, product_name, product_item_id, materials_stock_entry_id, start_date, raw_materials_kobo, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
         [
           id,
           a.tenantId,
           number,
-          input.productName,
+          product.name,
+          product.id,
+          issue.id,
           input.date,
-          amt.toString(),
+          cost.toString(),
           input.notes ?? null,
           a.userId,
         ],
       );
 
-      return { id, number, entryId: entry.id };
+      return { id, number, rawMaterialsKobo: cost.toString(), entryId: issue.journalEntryId };
     });
+  }
+
+  private async producedItem(tx: Tx, id: string) {
+    const it = (
+      await tx.query(
+        `SELECT id, name, track_stock, is_active, item_type FROM items WHERE id = $1`,
+        [id],
+      )
+    ).rows[0];
+    if (!it) throw fail('ITEM_NOT_FOUND', 404, 'The item this batch makes was not found');
+    if (!it.is_active || !it.track_stock || it.item_type === 'service')
+      throw fail('NOT_STOCK_ITEM', 409, `${it.name} is not an active stock item`);
+    return it as { id: string; name: string };
   }
 
   allocateProductionOverhead(
@@ -515,7 +553,7 @@ export class V2ExtrasService {
   }
 
   completeProductionBatch(
-    a: Actor,
+    a: InventoryActor,
     batchId: string,
     input: z.infer<typeof completeProductionSchema>,
   ) {
@@ -535,37 +573,85 @@ export class V2ExtrasService {
       const goodOutput = totalWip - waste;
 
       const wip = await this.accountByCode(tx, '1303');
-      const finished = await this.accountByCode(tx, '1304');
-      const wasteAcc = await this.accountByCode(tx, '5206');
+      // TX085 (J14): Dr stock / Cr 1303 WIP
+      let received: { id: string; journalEntryId: string | null } | null = null;
+      let quantityMilli: bigint | null = null;
+      let intoStock = 0n;
+      if (goodOutput > 0n) {
+        const itemId = (b.product_item_id as string | null) ?? input.productItemId;
+        if (!itemId) throw fail('PRODUCT_REQUIRED', 422, 'Choose the stock item this batch made');
+        if (!input.finishedQuantity)
+          throw fail('QUANTITY_REQUIRED', 422, 'Enter how many good units came out');
+        const product = await this.producedItem(tx, itemId);
+        quantityMilli = toMilli(input.finishedQuantity);
+        const entry = await this.inventory.createStockEntryIn(
+          tx,
+          a,
+          {
+            kind: 'receipt',
+            entryDate: input.date,
+            warehouseId: input.warehouseId,
+            contraAccountId: wip.id,
+            reference: b.number as string,
+            note: `Made in ${b.number} (${product.name})`,
+            lines: [
+              {
+                itemId,
+                quantity: input.finishedQuantity,
+                // rounded down to a whole kobo each; what that leaves over is written off below
+                unitCost: String((goodOutput * 1000n) / quantityMilli),
+              },
+            ],
+          },
+          { journalType: 'J14' },
+        );
+        received = entry;
+        intoStock = entry.lines.reduce((t, l) => t + BigInt(l.value), 0n);
+      }
 
-      // TX085 + TX086 (J14): Dr 1304 Finished goods + Dr 5206 Abnormal waste / Cr 1303 WIP
-      const entry = await this.posting.post(tx, a.tenantId, {
-        entryDate: input.date,
-        sourceType: 'production_complete',
-        sourceId: batchId,
-        currency: 'NGN',
-        memo: `Completed production ${b.number} (${b.product_name})`,
-        postedBy: a.userId,
-        journalType: 'J14',
-        lines: [
-          ...(goodOutput > 0n ? [{ accountCode: finished.code, debit: goodOutput }] : []),
-          ...(waste > 0n ? [{ accountCode: wasteAcc.code, debit: waste }] : []),
-          { accountCode: wip.code, credit: totalWip },
-        ],
-      });
+      // TX086 (J14): Dr 5206 Abnormal waste / Cr 1303 WIP
+      const writtenOff = totalWip - intoStock;
+      const entry =
+        writtenOff > 0n
+          ? await this.posting.post(tx, a.tenantId, {
+              entryDate: input.date,
+              sourceType: 'production_complete',
+              sourceId: batchId,
+              currency: 'NGN',
+              memo: `${waste > 0n ? 'Abnormal waste' : 'Rounding'} in ${b.number} (${b.product_name})`,
+              postedBy: a.userId,
+              journalType: 'J14',
+              lines: [
+                {
+                  accountCode: (await this.accountByCode(tx, '5206')).code,
+                  debit: writtenOff,
+                },
+                { accountCode: wip.code, credit: writtenOff },
+              ],
+            })
+          : null;
 
       await tx.query(
         `UPDATE production_batches
-            SET status = 'completed', completed_date = $2, finished_goods_kobo = $3, abnormal_waste_kobo = $4, updated_at = now()
+            SET status = 'completed', completed_date = $2, finished_goods_kobo = $3, abnormal_waste_kobo = $4,
+                finished_stock_entry_id = $5, finished_quantity_milli = $6, product_item_id = COALESCE(product_item_id, $7), updated_at = now()
           WHERE id = $1`,
-        [batchId, input.date, goodOutput.toString(), waste.toString()],
+        [
+          batchId,
+          input.date,
+          intoStock.toString(),
+          waste.toString(),
+          received?.id ?? null,
+          quantityMilli?.toString() ?? null,
+          input.productItemId ?? null,
+        ],
       );
 
       return {
         batchId,
-        finishedGoodsKobo: goodOutput.toString(),
+        finishedGoodsKobo: intoStock.toString(),
         abnormalWasteKobo: waste.toString(),
-        entryId: entry.id,
+        entryId: received?.journalEntryId ?? entry?.id ?? null,
       };
     });
   }
@@ -688,44 +774,136 @@ export class V2ExtrasService {
   // ------------------------------------------------------------------ Group Acquisitions & Goodwill (IFRS 3)
 
   recordAcquisition(a: Actor, input: z.infer<typeof createAcquisitionSchema>) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      const { goodwillKobo, bargainPurchaseKobo } = computeGoodwill(
-        BigInt(input.considerationKobo),
-        BigInt(input.nciKobo),
-        BigInt(input.netAssetsFvKobo),
-      );
-      const id = randomUUID();
-      const number = await nextNumber(tx, a.tenantId, 'group_acquisition', 'ACQ-');
-
-      await tx.query(
-        `INSERT INTO group_acquisitions
-           (id, tenant_id, number, subsidiary_name, acquisition_date, ownership_bp,
-            consideration_kobo, nci_kobo, net_assets_fv_kobo, goodwill_kobo, bargain_purchase_kobo, notes, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-        [
-          id,
-          a.tenantId,
-          number,
-          input.subsidiaryName,
-          input.acquisitionDate,
-          input.ownershipBp,
-          input.considerationKobo,
-          input.nciKobo,
-          input.netAssetsFvKobo,
-          goodwillKobo.toString(),
-          bargainPurchaseKobo.toString(),
-          input.notes ?? null,
-          a.userId,
-        ],
-      );
-
-      return {
-        id,
-        number,
-        goodwillKobo: goodwillKobo.toString(),
-        bargainPurchaseKobo: bargainPurchaseKobo.toString(),
-      };
+    return this.requests.submit(a, 'acquisition', input, {
+      title: input.subsidiaryName,
+      amount: BigInt(input.considerationKobo),
     });
+  }
+
+  linkAcquisition(a: Actor, id: string, input: z.infer<typeof linkAcquisitionSchema>) {
+    return this.requests.submit(
+      a,
+      'acquisition_link',
+      { id, input },
+      { title: 'Goodwill of a company already recorded', amount: 0n },
+    );
+  }
+
+  private async linkAcquisitionIn(
+    tx: Tx,
+    a: Actor,
+    id: string,
+    input: z.infer<typeof linkAcquisitionSchema>,
+  ) {
+    const q = (
+      await tx.query(
+        `SELECT *, acquisition_date::text AS ad FROM group_acquisitions WHERE id = $1 FOR UPDATE`,
+        [id],
+      )
+    ).rows[0];
+    if (!q) throw fail('ACQUISITION_NOT_FOUND', 404, 'Acquisition not found');
+    if (q.company_id)
+      throw fail('ALREADY_LINKED', 409, `${q.number} is in the group statements already`);
+    await this.assertLinkable(tx, a, input, BigInt(q.consideration_kobo));
+    await tx.query(
+      `UPDATE group_acquisitions SET company_id=$2, investment_account_id=$3, fair_value_uplift_kobo=$4 WHERE id=$1`,
+      [id, input.companyId, input.investmentAccountId, input.fairValueUpliftKobo],
+    );
+    return { id, number: q.number as string };
+  }
+
+  /** The group statements take the cost out of this account, so it has to be there. */
+  private async assertLinkable(
+    tx: Tx,
+    a: Actor,
+    i: { companyId: string; investmentAccountId: string },
+    consideration: bigint,
+  ) {
+    const link = await tx.query(
+      `SELECT 1 FROM group_links WHERE ended_at IS NULL AND parent_id = $1 AND child_id = $2 AND ownership_bp > 5000`,
+      [a.tenantId, i.companyId],
+    );
+    if (!link.rowCount)
+      throw fail(
+        'COMPANY_NOT_FOUND',
+        404,
+        'That company is not in the group, or the group does not control it',
+      );
+    if (
+      (await tx.query(`SELECT 1 FROM group_acquisitions WHERE company_id = $1`, [i.companyId]))
+        .rowCount
+    )
+      throw fail('ALREADY_LINKED', 409, 'An acquisition of that company is recorded already');
+    const account = (
+      await tx.query(
+        `SELECT a.code, a.name, a.type,
+                COALESCE((SELECT SUM(l.debit - l.credit) FROM journal_lines l WHERE l.account_id = a.id), 0) AS net
+           FROM accounts a WHERE a.id = $1`,
+        [i.investmentAccountId],
+      )
+    ).rows[0];
+    if (!account || account.type !== 'asset')
+      throw fail('INVALID_ACCOUNT', 422, 'Choose the asset account the purchase was recorded in');
+    if (BigInt(account.net) < consideration)
+      throw fail(
+        'INVESTMENT_NOT_RECORDED',
+        422,
+        `${account.code} ${account.name} holds less than was paid for the company. Record the purchase there first`,
+      );
+  }
+
+  private async recordAcquisitionIn(
+    tx: Tx,
+    a: Actor,
+    input: z.infer<typeof createAcquisitionSchema>,
+  ) {
+    if (input.companyId && input.investmentAccountId)
+      await this.assertLinkable(
+        tx,
+        a,
+        { companyId: input.companyId, investmentAccountId: input.investmentAccountId },
+        BigInt(input.considerationKobo),
+      );
+    const { goodwillKobo, bargainPurchaseKobo } = computeGoodwill(
+      BigInt(input.considerationKobo),
+      BigInt(input.nciKobo),
+      BigInt(input.netAssetsFvKobo),
+    );
+    const id = randomUUID();
+    const number = await nextNumber(tx, a.tenantId, 'group_acquisition', 'ACQ-');
+
+    await tx.query(
+      `INSERT INTO group_acquisitions
+           (id, tenant_id, number, subsidiary_name, acquisition_date, ownership_bp,
+            consideration_kobo, nci_kobo, net_assets_fv_kobo, goodwill_kobo, bargain_purchase_kobo, notes, created_by,
+            company_id, investment_account_id, fair_value_uplift_kobo)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      [
+        id,
+        a.tenantId,
+        number,
+        input.subsidiaryName,
+        input.acquisitionDate,
+        input.ownershipBp,
+        input.considerationKobo,
+        input.nciKobo,
+        input.netAssetsFvKobo,
+        goodwillKobo.toString(),
+        bargainPurchaseKobo.toString(),
+        input.notes ?? null,
+        a.userId,
+        input.companyId ?? null,
+        input.investmentAccountId ?? null,
+        input.fairValueUpliftKobo,
+      ],
+    );
+
+    return {
+      id,
+      number,
+      goodwillKobo: goodwillKobo.toString(),
+      bargainPurchaseKobo: bargainPurchaseKobo.toString(),
+    };
   }
 
   overview(tenantId: string) {

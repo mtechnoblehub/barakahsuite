@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   EmptyState,
+  formatNaira,
   Modal,
   Money,
   PageHead,
@@ -13,6 +14,7 @@ import {
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { ActionForm, type FormAction, reverseAction } from '@/components/action-form';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -76,6 +78,8 @@ export default function PettyCashPage() {
     enabled: canPost,
   });
 
+  const [action, setAction] = useState<FormAction | null>(null);
+  const canReverse = can('accounting:payment:approve');
   const [showNewFund, setShowNewFund] = useState(false);
   const [fundName, setFundName] = useState('Head Office Petty Cash');
   const [floatNaira, setFloatNaira] = useState('50000');
@@ -148,6 +152,58 @@ export default function PettyCashPage() {
                     <span className="small muted">Replenishment needed</span>
                     <Money kobo={f.replenishmentNeededKobo} />
                   </div>
+                  {canManage && (
+                    <div className="actions">
+                      <Button
+                        small
+                        variant="secondary"
+                        onClick={() =>
+                          setAction({
+                            title: `Edit ${f.name}`,
+                            path: `/accounting/petty-cash/funds/${f.id}`,
+                            method: 'PATCH',
+                            submit: 'Save changes',
+                            done: 'Petty cash fund saved',
+                            body: (v) => ({
+                              ...v,
+                              singleVoucherLimitKobo: v.singleVoucherLimitKobo ?? null,
+                              isActive: v.isActive === 'yes',
+                            }),
+                            fields: [
+                              { name: 'name', label: 'Fund name', value: f.name, min: 2 },
+                              {
+                                name: 'floatLimitKobo',
+                                label: 'Float limit (₦)',
+                                kind: 'money',
+                                value: formatNaira(f.floatLimitKobo, { symbol: false }),
+                              },
+                              {
+                                name: 'singleVoucherLimitKobo',
+                                label: 'Limit for one voucher (₦)',
+                                kind: 'money',
+                                optional: true,
+                                value: f.singleVoucherLimitKobo
+                                  ? formatNaira(f.singleVoucherLimitKobo, { symbol: false })
+                                  : '',
+                              },
+                              {
+                                name: 'isActive',
+                                label: 'In use',
+                                kind: 'select',
+                                value: f.isActive ? 'yes' : 'no',
+                                options: [
+                                  { value: 'yes', label: 'Yes' },
+                                  { value: 'no', label: 'No' },
+                                ],
+                              },
+                            ],
+                          })
+                        }
+                      >
+                        Edit
+                      </Button>
+                    </div>
+                  )}
                   {canPost && f.isActive && (
                     <div className="actions">
                       <Button
@@ -191,6 +247,9 @@ export default function PettyCashPage() {
                       <th>Account</th>
                       <th className="num-col">Amount</th>
                       <th>Status</th>
+                      <th>
+                        <span className="visually-hidden">Action</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -218,6 +277,26 @@ export default function PettyCashPage() {
                           <Badge tone={v.status === 'posted' ? 'success' : 'neutral'}>
                             {v.status}
                           </Badge>
+                        </td>
+                        <td>
+                          {v.status === 'posted' && canReverse && (
+                            <Button
+                              small
+                              variant="ghost"
+                              onClick={() =>
+                                setAction(
+                                  reverseAction(
+                                    `Reverse ${v.number}`,
+                                    `/accounting/petty-cash/vouchers/${v.id}/reverse`,
+                                    'The voucher stays in the list as reversed, and an opposite entry is posted in your books.',
+                                    `${v.number} reversed`,
+                                  ),
+                                )
+                              }
+                            >
+                              Reverse
+                            </Button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -417,6 +496,7 @@ export default function PettyCashPage() {
           </form>
         </Modal>
       )}
+      {action && <ActionForm key={action.path} action={action} onClose={() => setAction(null)} />}
     </>
   );
 }

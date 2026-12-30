@@ -20,6 +20,7 @@ import {
   createSnapshotSchema,
   intangibleAmortiseSchema,
   intangibleSpendSchema,
+  linkAcquisitionSchema,
   productionOverheadSchema,
   restateSnapshotSchema,
 } from '@barakah/contracts';
@@ -143,6 +144,16 @@ export class V2ExtrasController {
     body: z.infer<typeof intangibleAmortiseSchema>,
   ) {
     return this.svc.amortiseIntangible(actor(), id, body);
+  }
+
+  @Post('v2-extras/acquisitions/:id/link')
+  @HttpCode(200)
+  @RequirePermission('accounting:period:approve')
+  linkAcquisition(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(linkAcquisitionSchema)) body: z.infer<typeof linkAcquisitionSchema>,
+  ) {
+    return this.svc.linkAcquisition(actor(), id, body);
   }
 
   @Post('v2-extras/acquisitions')

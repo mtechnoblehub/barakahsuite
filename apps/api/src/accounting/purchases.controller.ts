@@ -52,7 +52,7 @@ const billQuery = z
 const paymentQuery = z
   .object({
     contactId: z.string().uuid().optional(),
-    status: z.enum(['draft', 'posted']).optional(),
+    status: z.enum(['draft', 'posted', 'reversed']).optional(),
     search: z.string().trim().max(100).optional(),
     ...page,
   })
@@ -159,6 +159,16 @@ export class PurchasesController {
     b: z.infer<typeof applySupplierCreditSchema>,
   ) {
     return this.purchases.applyCredit(actor(), 'payment', id, b.allocations);
+  }
+
+  @Post('supplier-payments/:id/reverse')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:approve')
+  reversePayment(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(cancelSchema)) b: z.infer<typeof cancelSchema>,
+  ) {
+    return this.purchases.reversePayment(actor(), id, b.reason);
   }
 
   // ---- supplier credit notes

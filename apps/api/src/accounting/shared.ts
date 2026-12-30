@@ -479,3 +479,7 @@ export async function mappedCode(tx: Tx, key: AccountMappingKey): Promise<string
   if (!r) throw fail('ACCOUNT_NOT_MAPPED', 422, `No account is mapped for ${key}`);
   return r.code as string;
 }
+
+/** An amount as people read it, for messages. */
+export const naira = (k: bigint) =>
+  `₦${(k / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${(k % 100n).toString().padStart(2, '0')}`;

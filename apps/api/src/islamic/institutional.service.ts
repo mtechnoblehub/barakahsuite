@@ -4,13 +4,14 @@ import type {
   createAumHoldingSchema,
   createInvestmentPoolSchema,
   createQuasiEquitySchema,
+  poolMovementSchema,
   poolReserveSchema,
   poolTransferSchema,
   quasiEquityMovementSchema,
   recordAumFeeSchema,
 } from '@barakah/contracts';
 import type { z } from 'zod';
-import { bankCodeFor, fail, nextNumber } from '../accounting/shared.js';
+import { bankCodeFor, fail, naira, nextNumber } from '../accounting/shared.js';
 import { AuditService } from '../audit/audit.service.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
@@ -175,6 +176,111 @@ export class IslamicInstitutionalService {
     });
   }
 
+  private assertOpen(pool: { name: string; status: string }) {
+    if (pool.status !== 'active') throw fail('POOL_CLOSED', 409, `${pool.name} is closed`);
+  }
+  private assertHolds(pool: { name: string; carrying_kobo: string }, amount: bigint) {
+    if (amount > BigInt(pool.carrying_kobo))
+      throw fail(
+        'EXCEEDS_POOL_BALANCE',
+        409,
+        `${pool.name} holds only ${naira(BigInt(pool.carrying_kobo))}`,
+      );
+  }
+
+  /** What a pool holds starts here: money invested through it, or an investment the books already had. */
+  recordPoolMovement(a: Actor, poolId: string, input: z.infer<typeof poolMovementSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      await this.assertAaoifiProfile(tx);
+      const pool = (
+        await tx.query(
+          `SELECT p.*, a.code AS acc_code
+             FROM investment_pools p
+             JOIN accounts a ON a.id = p.asset_account_id AND a.tenant_id = p.tenant_id
+            WHERE p.id = $1 FOR UPDATE OF p`,
+          [poolId],
+        )
+      ).rows[0];
+      if (!pool) throw fail('POOL_NOT_FOUND', 404, 'Investment pool not found');
+      this.assertOpen(pool);
+      const amount = BigInt(input.amountKobo);
+      const id = randomUUID();
+      let entryId: string | null = null;
+      if (input.kind === 'withdrawn') this.assertHolds(pool, amount);
+      if (input.kind === 'already_held') {
+        // two people giving the same investment to two pools would count it twice
+        await tx.query(`SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE`, [pool.asset_account_id]);
+        const free = BigInt(
+          (
+            await tx.query(
+              `SELECT COALESCE((SELECT SUM(debit - credit) FROM journal_lines WHERE account_id = $1), 0)
+                    - COALESCE((SELECT SUM(carrying_kobo) FROM investment_pools WHERE asset_account_id = $1), 0) AS free`,
+              [pool.asset_account_id],
+            )
+          ).rows[0].free,
+        );
+        if (amount > free)
+          throw fail(
+            'EXCEEDS_ACCOUNT_BALANCE',
+            409,
+            `Account ${pool.acc_code} has only ${naira(free > 0n ? free : 0n)} that is not in a pool yet`,
+          );
+      } else {
+        const bank = await this.resolveBankCode(tx, input.bankAccountId);
+        const asset = pool.acc_code as string;
+        const entry = await this.posting.post(tx, a.tenantId, {
+          entryDate: input.date,
+          sourceType: 'investment_pool_movement',
+          sourceId: id,
+          currency: 'NGN',
+          memo: `${input.kind === 'funded' ? 'Invested through' : 'Taken out of'} ${pool.number} ${pool.name}`,
+          postedBy: a.userId,
+          journalType: 'J28',
+          lines:
+            input.kind === 'funded'
+              ? [
+                  { accountCode: asset, debit: amount },
+                  { accountCode: bank, credit: amount },
+                ]
+              : [
+                  { accountCode: bank, debit: amount },
+                  { accountCode: asset, credit: amount },
+                ],
+        });
+        entryId = entry.id;
+      }
+      const next = BigInt(pool.carrying_kobo) + (input.kind === 'withdrawn' ? -amount : amount);
+      await tx.query(
+        `UPDATE investment_pools SET carrying_kobo = $2, updated_at = now() WHERE id = $1`,
+        [poolId, next.toString()],
+      );
+      await tx.query(
+        `INSERT INTO investment_pool_movements (id, tenant_id, pool_id, kind, movement_date, amount_kobo, entry_id, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          id,
+          a.tenantId,
+          poolId,
+          input.kind,
+          input.date,
+          amount.toString(),
+          entryId,
+          input.notes ?? null,
+          a.userId,
+        ],
+      );
+      await this.audit.record(tx, {
+        module: 'islamic',
+        action: `investment_pool_${input.kind}`,
+        category: 'financial',
+        entityType: 'investment_pool',
+        entityId: poolId,
+        summary: `${pool.number}: ${input.kind.replace('_', ' ')} ${amount} kobo`,
+      });
+      return { id, carryingKobo: next.toString(), entryId };
+    });
+  }
+
   transferBetweenPools(a: Actor, input: z.infer<typeof poolTransferSchema>) {
     return this.db.forTenant(a.tenantId, async (tx) => {
       await this.assertAaoifiProfile(tx);
@@ -192,6 +298,9 @@ export class IslamicInstitutionalService {
       if (!src || !dst) throw fail('POOL_NOT_FOUND', 404, 'Source or destination pool not found');
 
       const amount = BigInt(input.amountKobo);
+      this.assertOpen(src);
+      this.assertOpen(dst);
+      this.assertHolds(src, amount);
       const id = randomUUID();
       const number = await nextNumber(tx, a.tenantId, 'pool_transfer', 'PTR-');
 
@@ -210,7 +319,7 @@ export class IslamicInstitutionalService {
         ],
       });
 
-      const nextSrc = BigInt(src.carrying_kobo) > amount ? BigInt(src.carrying_kobo) - amount : 0n;
+      const nextSrc = BigInt(src.carrying_kobo) - amount;
       const nextDst = BigInt(dst.carrying_kobo) + amount;
 
       await tx.query(

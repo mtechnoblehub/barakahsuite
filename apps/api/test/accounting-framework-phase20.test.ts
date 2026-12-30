@@ -101,6 +101,26 @@ describe('institutional Islamic finance AAOIFI FAS 45/46/47 (phase 20)', () => {
       }).expect(201)
     ).body;
 
+    // a pool can only send what it holds
+    const empty = await P.post(c.token, '/islamic/institutional/pools/transfer', {
+      sourcePoolId: p1.id,
+      destinationPoolId: p2.id,
+      date: TODAY,
+      amountKobo: '20000000',
+      valuationBasis: 'Independent NAV at transfer date',
+    }).expect(409);
+    expect(empty.body.code).toBe('EXCEEDS_POOL_BALANCE');
+
+    // ₦300,000 goes in from the bank; nothing else is in the account to give to the pool
+    const into = (kind: string, amountKobo: string) =>
+      P.post(c.token, `/islamic/institutional/pools/${p1.id}/movements`, {
+        kind,
+        date: TODAY,
+        amountKobo,
+      });
+    expect((await into('funded', '30000000').expect(201)).body.carryingKobo).toBe('30000000');
+    expect((await into('already_held', '1').expect(409)).body.code).toBe('EXCEEDS_ACCOUNT_BALANCE');
+
     // TX204: Inter-pool transfer ₦200,000 -> zero invented income
     await P.post(c.token, '/islamic/institutional/pools/transfer', {
       sourcePoolId: p1.id,
@@ -111,7 +131,10 @@ describe('institutional Islamic finance AAOIFI FAS 45/46/47 (phase 20)', () => {
     }).expect(200);
 
     expect(await accBalance(c, fundAcc)).toBe(20_000_000n);
-    expect(await accBalance(c, sukukAcc)).toBe(-20_000_000n);
+    expect(await accBalance(c, sukukAcc)).toBe(10_000_000n);
+    expect((await into('withdrawn', '10000001').expect(409)).body.code).toBe(
+      'EXCEEDS_POOL_BALANCE',
+    );
     expect(await accBalance(c, invIncome)).toBe(0n);
 
     // TX205: Allocate ₦10,000 to PER (3602)

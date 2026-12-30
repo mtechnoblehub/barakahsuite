@@ -20,6 +20,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
+import { PostingRequestsService } from './posting-requests.service.js';
 import { fail, lagosDate, nextNumber } from './shared.js';
 
 interface Actor {
@@ -35,7 +36,17 @@ export class TaxComplianceService {
     @Inject(PostingEngine) private readonly posting: PostingEngine,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
-  ) {}
+    @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
+  ) {
+    this.requests.handle(
+      'tax_accrual',
+      (tx, a, p: { id: string; input: z.infer<typeof accrueTaxFilingSchema> }) =>
+        this.accrueFilingIn(tx, a, p.id, p.input),
+    );
+    this.requests.handle('deferred_tax', (tx, a, i: z.infer<typeof createDeferredTaxSchema>) =>
+      this.createDeferredTaxIn(tx, a, i),
+    );
+  }
 
   private async accountCodeByCodeOrKey(
     tx: Tx,
@@ -140,7 +151,7 @@ export class TaxComplianceService {
               rateBp: Number(d.rate_bp),
               kind: d.kind as 'asset' | 'liability',
               amountKobo: String(d.amount_kobo),
-              status: d.status as 'draft' | 'posted' | 'reversed',
+              status: d.status as 'draft' | 'posted' | 'reversed' | 'superseded',
               entryId: (d.entry_id as string | null) ?? null,
             };
           }),
@@ -223,75 +234,96 @@ export class TaxComplianceService {
     return ov.filings.find((f) => f.id === id)!;
   }
 
-  accrueFiling(a: Actor, id: string, input: z.infer<typeof accrueTaxFilingSchema>) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      const f = (await tx.query(`SELECT * FROM tax_filings WHERE id = $1 FOR UPDATE`, [id]))
-        .rows[0];
-      if (!f) throw fail('TAX_FILING_NOT_FOUND', 404, 'Tax filing not found');
-      if (f.accrual_entry_id) {
-        throw fail(
-          'ALREADY_ACCRUED',
-          409,
-          'This tax filing has already been accrued to the ledger',
-        );
-      }
-      const amount = BigInt(f.assessed_kobo);
-      if (amount <= 0n) {
-        throw fail('ZERO_TAX_ASSESSED', 422, 'Cannot accrue a zero tax assessment');
-      }
+  async accrueFiling(a: Actor, id: string, input: z.infer<typeof accrueTaxFilingSchema>) {
+    const f = await this.db.forTenant(
+      a.tenantId,
+      async (tx) =>
+        (
+          await tx.query(
+            `SELECT number, tax_type, period_label, assessed_kobo FROM tax_filings WHERE id = $1`,
+            [id],
+          )
+        ).rows[0],
+    );
+    if (!f) throw fail('TAX_FILING_NOT_FOUND', 404, 'Tax filing not found');
+    return this.requests.submit(
+      a,
+      'tax_accrual',
+      { id, input },
+      {
+        title: `${TAX_FILING_TYPES[f.tax_type as TaxFilingType]} ${f.number} (${f.period_label})`,
+        amount: BigInt(f.assessed_kobo),
+      },
+    );
+  }
 
-      let debitCode: string;
-      let creditCode: string;
-      if (f.tax_type === 'cit') {
-        // TX116: Dr 8101 Current income tax expense / Cr 2206 Company income tax payable
-        debitCode = await this.accountCodeByCodeOrKey(tx, '8101');
-        creditCode = await this.accountCodeByCodeOrKey(tx, '2206', 'INCOME_TAX_PAYABLE');
-      } else if (f.tax_type === 'development_levy') {
-        // TX121: Dr 8104 Applicable development levy expense / Cr 2212 Applicable development levy payable
-        debitCode = await this.accountCodeByCodeOrKey(tx, '8104', 'DEV_LEVY_EXPENSE');
-        creditCode = await this.accountCodeByCodeOrKey(tx, '2212', 'DEV_LEVY_PAYABLE');
-      } else {
-        throw fail(
-          'ACCRUAL_UNSUPPORTED',
-          422,
-          'Direct tax accrual applies to Company Income Tax (CIT) and Development Levy filings',
-        );
-      }
+  private async accrueFilingIn(
+    tx: Tx,
+    a: Actor,
+    id: string,
+    input: z.infer<typeof accrueTaxFilingSchema>,
+  ) {
+    const f = (await tx.query(`SELECT * FROM tax_filings WHERE id = $1 FOR UPDATE`, [id])).rows[0];
+    if (!f) throw fail('TAX_FILING_NOT_FOUND', 404, 'Tax filing not found');
+    if (f.accrual_entry_id) {
+      throw fail('ALREADY_ACCRUED', 409, 'This tax filing has already been accrued to the ledger');
+    }
+    const amount = BigInt(f.assessed_kobo);
+    if (amount <= 0n) {
+      throw fail('ZERO_TAX_ASSESSED', 422, 'Cannot accrue a zero tax assessment');
+    }
 
-      const entry = await this.posting.post(tx, a.tenantId, {
-        entryDate: input.date,
-        sourceType: 'tax_filing_accrual',
-        sourceId: id,
-        currency: 'NGN',
-        memo: `${TAX_FILING_TYPES[f.tax_type as TaxFilingType]} accrual ${f.number} (${f.period_label})`,
-        postedBy: a.userId,
-        journalType: 'J25',
-        lines: [
-          { accountCode: debitCode, debit: amount },
-          { accountCode: creditCode, credit: amount },
-        ],
-      });
+    let debitCode: string;
+    let creditCode: string;
+    if (f.tax_type === 'cit') {
+      // TX116: Dr 8101 Current income tax expense / Cr 2206 Company income tax payable
+      debitCode = await this.accountCodeByCodeOrKey(tx, '8101');
+      creditCode = await this.accountCodeByCodeOrKey(tx, '2206', 'INCOME_TAX_PAYABLE');
+    } else if (f.tax_type === 'development_levy') {
+      // TX121: Dr 8104 Applicable development levy expense / Cr 2212 Applicable development levy payable
+      debitCode = await this.accountCodeByCodeOrKey(tx, '8104', 'DEV_LEVY_EXPENSE');
+      creditCode = await this.accountCodeByCodeOrKey(tx, '2212', 'DEV_LEVY_PAYABLE');
+    } else {
+      throw fail(
+        'ACCRUAL_UNSUPPORTED',
+        422,
+        'Direct tax accrual applies to Company Income Tax (CIT) and Development Levy filings',
+      );
+    }
 
-      await tx.query(
-        `UPDATE tax_filings
+    const entry = await this.posting.post(tx, a.tenantId, {
+      entryDate: input.date,
+      sourceType: 'tax_filing_accrual',
+      sourceId: id,
+      currency: 'NGN',
+      memo: `${TAX_FILING_TYPES[f.tax_type as TaxFilingType]} accrual ${f.number} (${f.period_label})`,
+      postedBy: a.userId,
+      journalType: 'J25',
+      lines: [
+        { accountCode: debitCode, debit: amount },
+        { accountCode: creditCode, credit: amount },
+      ],
+    });
+
+    await tx.query(
+      `UPDATE tax_filings
             SET accrual_entry_id = $2,
                 status = CASE WHEN status = 'draft' THEN 'accrued' ELSE status END,
                 updated_at = now()
           WHERE id = $1`,
-        [id, entry.id],
-      );
+      [id, entry.id],
+    );
 
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: 'tax_filing_accrued',
-        category: 'financial',
-        entityType: 'tax_filing',
-        entityId: id,
-        summary: `Accrued ${f.number} (${amount} kobo)`,
-      });
-
-      return { id, accrualEntryId: entry.id, assessedKobo: amount.toString() };
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'tax_filing_accrued',
+      category: 'financial',
+      entityType: 'tax_filing',
+      entityId: id,
+      summary: `Accrued ${f.number} (${amount} kobo)`,
     });
+
+    return { id, accrualEntryId: entry.id, assessedKobo: amount.toString() };
   }
 
   markFiled(a: Actor, id: string, input: z.infer<typeof markTaxFiledSchema>) {
@@ -326,39 +358,76 @@ export class TaxComplianceService {
   // ------------------------------------------------------------------ deferred tax (AT65, TX119-TX120)
 
   createDeferredTax(a: Actor, input: z.infer<typeof createDeferredTaxSchema>) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      const calc = computeDeferredTax(
-        BigInt(input.carryingAmountKobo),
-        BigInt(input.taxBaseKobo),
-        input.rateBp,
-        input.basisType,
+    const run = () =>
+      this.requests.submit(a, 'deferred_tax', input, {
+        title: input.title,
+        amount: computeDeferredTax(
+          BigInt(input.carryingAmountKobo),
+          BigInt(input.taxBaseKobo),
+          input.rateBp,
+          input.basisType,
+        ).amountKobo,
+      });
+    // a working that does not reach the books needs nobody else
+    return input.postToLedger
+      ? run()
+      : this.db.forTenant(a.tenantId, (tx) => this.createDeferredTaxIn(tx, a, input));
+  }
+
+  private async createDeferredTaxIn(
+    tx: Tx,
+    a: Actor,
+    input: z.infer<typeof createDeferredTaxSchema>,
+  ) {
+    const calc = computeDeferredTax(
+      BigInt(input.carryingAmountKobo),
+      BigInt(input.taxBaseKobo),
+      input.rateBp,
+      input.basisType,
+    );
+
+    const id = randomUUID();
+    let entryId: string | null = null;
+    let status: 'draft' | 'posted' = 'draft';
+    let movement = 0n;
+
+    // The position is what is owed or recoverable in all; the books take only what changed since the last one.
+    let earlier: Array<{ id: string }> = [];
+    if (input.postToLedger) {
+      await tx.query(
+        `SELECT pg_advisory_xact_lock(hashtextextended('deferred_tax:' || current_setting('app.tenant_id'), 0))`,
       );
-
-      const id = randomUUID();
-      let entryId: string | null = null;
-      let status: 'draft' | 'posted' = 'draft';
-
-      if (input.postToLedger && calc.amountKobo > 0n) {
-        const expCode = await this.accountCodeByCodeOrKey(tx, '8102');
-        const lines =
-          calc.kind === 'liability'
-            ? [
-                // TX119: Dr 8102 Deferred tax expense / Cr 2603 Deferred tax liabilities
-                { accountCode: expCode, debit: calc.amountKobo },
-                {
-                  accountCode: await this.accountCodeByCodeOrKey(tx, '2603'),
-                  credit: calc.amountKobo,
-                },
-              ]
-            : [
-                // TX120: Dr 1902 Deferred tax assets / Cr 8102 Deferred tax benefit
-                {
-                  accountCode: await this.accountCodeByCodeOrKey(tx, '1902'),
-                  debit: calc.amountKobo,
-                },
-                { accountCode: expCode, credit: calc.amountKobo },
-              ];
-
+      const before = (
+        await tx.query(
+          `SELECT id, kind, amount_kobo, as_of_date::text AS d FROM deferred_tax_items
+              WHERE status = 'posted' AND category = $1 AND lower(btrim(title)) = lower($2)`,
+          [input.category, input.title.trim()],
+        )
+      ).rows;
+      const later = before.find((x) => x.d > input.asOfDate);
+      if (later)
+        throw fail(
+          'LATER_POSITION_EXISTS',
+          409,
+          `A position for this item is already recorded as at ${later.d}`,
+        );
+      const was = (kind: string) =>
+        before.filter((x) => x.kind === kind).reduce((t, x) => t + BigInt(x.amount_kobo), 0n);
+      const liability = (calc.kind === 'liability' ? calc.amountKobo : 0n) - was('liability');
+      const asset = (calc.kind === 'asset' ? calc.amountKobo : 0n) - was('asset');
+      const expense = liability - asset;
+      movement = expense;
+      const side = (accountCode: string, net: bigint) =>
+        net > 0n ? { accountCode, debit: net } : { accountCode, credit: -net };
+      const lines = [
+        // TX119: Dr 8102 / Cr 2603. TX120: Dr 1902 / Cr 8102. A fall in either goes the other way
+        ...(expense !== 0n ? [side(await this.accountCodeByCodeOrKey(tx, '8102'), expense)] : []),
+        ...(liability !== 0n
+          ? [side(await this.accountCodeByCodeOrKey(tx, '2603'), -liability)]
+          : []),
+        ...(asset !== 0n ? [side(await this.accountCodeByCodeOrKey(tx, '1902'), asset)] : []),
+      ];
+      if (lines.length) {
         const entry = await this.posting.post(tx, a.tenantId, {
           entryDate: input.asOfDate,
           sourceType: 'deferred_tax',
@@ -370,52 +439,60 @@ export class TaxComplianceService {
           lines,
         });
         entryId = entry.id;
-        status = 'posted';
       }
+      earlier = before as Array<{ id: string }>;
+      status = 'posted';
+    }
 
-      await tx.query(
-        `INSERT INTO deferred_tax_items
+    await tx.query(
+      `INSERT INTO deferred_tax_items
            (id, tenant_id, as_of_date, title, category, basis_type, carrying_amount_kobo, tax_base_kobo,
             temporary_diff_kobo, rate_bp, kind, amount_kobo, status, entry_id, notes, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-        [
-          id,
-          a.tenantId,
-          input.asOfDate,
-          input.title,
-          input.category,
-          input.basisType,
-          input.carryingAmountKobo,
-          input.taxBaseKobo,
-          calc.temporaryDiffKobo.toString(),
-          input.rateBp,
-          calc.kind,
-          calc.amountKobo.toString(),
-          status,
-          entryId,
-          input.notes ?? null,
-          a.userId,
-        ],
-      );
-
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: 'deferred_tax_recorded',
-        category: 'financial',
-        entityType: 'deferred_tax_item',
-        entityId: id,
-        summary: `Deferred tax ${calc.kind}: ${input.title} (${calc.amountKobo} kobo)`,
-      });
-
-      return {
+      [
         id,
-        kind: calc.kind,
-        temporaryDiffKobo: calc.temporaryDiffKobo.toString(),
-        amountKobo: calc.amountKobo.toString(),
+        a.tenantId,
+        input.asOfDate,
+        input.title,
+        input.category,
+        input.basisType,
+        input.carryingAmountKobo,
+        input.taxBaseKobo,
+        calc.temporaryDiffKobo.toString(),
+        input.rateBp,
+        calc.kind,
+        calc.amountKobo.toString(),
         status,
         entryId,
-      };
+        input.notes ?? null,
+        a.userId,
+      ],
+    );
+    if (earlier.length)
+      await tx.query(
+        `UPDATE deferred_tax_items SET status = 'superseded', superseded_by = $1 WHERE id = ANY($2::uuid[])`,
+        [id, earlier.map((x) => x.id)],
+      );
+
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'deferred_tax_recorded',
+      category: 'financial',
+      entityType: 'deferred_tax_item',
+      entityId: id,
+      summary: `Deferred tax ${calc.kind}: ${input.title} (${calc.amountKobo} kobo)`,
     });
+
+    return {
+      id,
+      kind: calc.kind,
+      temporaryDiffKobo: calc.temporaryDiffKobo.toString(),
+      amountKobo: calc.amountKobo.toString(),
+      /** what this added to the year's tax charge; below zero when it took some away */
+      movementKobo: movement.toString(),
+      status,
+      entryId,
+    };
   }
 
   reverseDeferredTax(a: Actor, id: string, reason: string) {
@@ -423,29 +500,42 @@ export class TaxComplianceService {
       const d = (await tx.query(`SELECT * FROM deferred_tax_items WHERE id = $1 FOR UPDATE`, [id]))
         .rows[0];
       if (!d) throw fail('DEFERRED_TAX_NOT_FOUND', 404, 'Deferred tax item not found');
-      if (d.status !== 'posted' || !d.entry_id) {
+      if (d.status === 'superseded')
+        throw fail('LATER_POSITION_EXISTS', 409, 'Reverse the later position for this item first');
+      if (d.status !== 'posted')
         throw fail('NOT_POSTED', 409, 'Only a posted deferred tax item can be reversed');
-      }
 
-      const rev = await this.posting.reverse(tx, a.tenantId, d.entry_id as string, {
-        entryDate: lagosDate(this.clock.now()),
-        memo: `Reversal of deferred tax (${d.title}): ${reason}`,
-        postedBy: a.userId,
-      });
+      // a position that changed nothing has no entry to undo
+      const rev = d.entry_id
+        ? await this.posting.reverse(tx, a.tenantId, d.entry_id as string, {
+            entryDate: lagosDate(this.clock.now()),
+            memo: `Reversal of deferred tax (${d.title}): ${reason}`,
+            postedBy: a.userId,
+          })
+        : null;
 
       await tx.query(
         `UPDATE deferred_tax_items
             SET status = 'reversed', reversal_entry_id = $2, reversal_reason = $3
           WHERE id = $1`,
-        [id, rev.id, reason],
+        [id, rev?.id ?? null, reason],
+      );
+      // the position before it counts again
+      await tx.query(
+        `UPDATE deferred_tax_items SET status = 'posted', superseded_by = NULL WHERE superseded_by = $1`,
+        [id],
       );
 
-      return { id, status: 'reversed' as const, reversalEntryId: rev.id };
+      return { id, status: 'reversed' as const, reversalEntryId: rev?.id ?? null };
     });
   }
 
   // ------------------------------------------------------------------ NRS structured e-invoicing (AT53)
 
+  /**
+   * Prepares the structured invoice and keeps it. Nothing is sent: that needs an NRS access point provider, which the
+   * platform does not have yet. What the authority answers is recorded by hand with recordFiscalResponse.
+   */
   submitFiscalInvoice(a: Actor, input: z.infer<typeof submitFiscalInvoiceSchema>) {
     return this.db.forTenant(a.tenantId, async (tx) => {
       // Load source document (sales_invoice or credit_note)
@@ -493,8 +583,29 @@ export class TaxComplianceService {
         );
       }
 
-      const tenant = (await tx.query(`SELECT name FROM tenants WHERE id = $1`, [a.tenantId]))
-        .rows[0];
+      const tenant = (
+        await tx.query(
+          `SELECT t.name, s.tax_id FROM tenants t JOIN tenant_settings s ON s.tenant_id = t.id WHERE t.id = $1`,
+          [a.tenantId],
+        )
+      ).rows[0];
+      if (!tenant?.tax_id)
+        throw fail(
+          'COMPANY_TAX_ID_REQUIRED',
+          422,
+          'Add the company’s tax identification number in Company settings first. An e-invoice is not valid without it',
+        );
+      const lines =
+        input.sourceType === 'credit_note'
+          ? ((await tx.query(`SELECT lines FROM credit_notes WHERE id = $1`, [input.sourceId]))
+              .rows[0]?.lines as Array<Record<string, unknown>>)
+          : (
+              await tx.query(
+                `SELECT description, quantity_milli AS "quantityMilli", unit_price AS "unitPrice", tax_rate_bp AS "taxRateBp", net, vat, total
+                   FROM sales_invoice_lines WHERE invoice_id = $1 ORDER BY line_no`,
+                [input.sourceId],
+              )
+            ).rows;
 
       // Deterministic IRN tied to (tenantId, sourceType, sourceId) so retries never duplicate fiscal invoices (AT53)
       const hash = createHash('sha256')
@@ -512,13 +623,22 @@ export class TaxComplianceService {
         issueDate: doc.issue_d,
         currency: 'NGN',
         supplier: {
-          name: tenant?.name ?? 'Unknown',
-          tin: null,
+          name: tenant.name as string,
+          tin: tenant.tax_id as string,
         },
         customer: {
           name: doc.contact_name,
           tin: doc.contact_tin ?? null,
         },
+        lines: (lines ?? []).map((l) => ({
+          description: String(l.description ?? ''),
+          quantityMilli: String(l.quantityMilli),
+          unitPriceKobo: String(l.unitPrice),
+          taxRateBp: Number(l.taxRateBp ?? 0),
+          netKobo: String(l.net),
+          taxKobo: String(l.vat),
+          totalKobo: String(l.total),
+        })),
         totalsKobo: {
           subtotal: String(doc.subtotal),
           tax: String(doc.tax_total),
@@ -610,11 +730,11 @@ export class TaxComplianceService {
 
       await this.audit.record(tx, {
         module: 'accounting',
-        action: 'fiscal_invoice_submitted',
+        action: 'fiscal_invoice_prepared',
         category: 'financial',
         entityType: 'fiscal_invoice_submission',
         entityId: id,
-        summary: `NRS e-invoice ${irn} submitted for ${doc.number}`,
+        summary: `E-invoice ${irn} prepared for ${doc.number}`,
       });
 
       return {

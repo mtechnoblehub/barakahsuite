@@ -67,11 +67,22 @@ export const restateSnapshotSchema = z
   })
   .strict();
 
+const productionQuantity = z
+  .string()
+  .regex(/^\d{1,9}(\.\d{1,3})?$/, 'Enter a quantity with up to 3 decimals')
+  .refine((v) => Number(v) > 0, 'The quantity must be above zero');
+
 export const createProductionBatchSchema = z
   .object({
-    productName: z.string().trim().min(2).max(160),
+    /** the stock item this batch makes */
+    productItemId: z.string().uuid(),
     date,
-    rawMaterialsKobo: kobo,
+    warehouseId: z.string().uuid().optional(),
+    /** taken out of stock at what they cost */
+    materials: z
+      .array(z.object({ itemId: z.string().uuid(), quantity: productionQuantity }).strict())
+      .min(1)
+      .max(100),
     notes: z.string().trim().max(500).optional(),
   })
   .strict();
@@ -88,6 +99,11 @@ export const completeProductionSchema = z
   .object({
     date,
     abnormalWasteKobo: koboOrZero.default('0'),
+    /** how many good units came out; left out only when everything was wasted */
+    finishedQuantity: productionQuantity.optional(),
+    warehouseId: z.string().uuid().optional(),
+    /** only for a batch started before batches were tied to an item */
+    productItemId: z.string().uuid().optional(),
     notes: z.string().trim().max(500).optional(),
   })
   .strict();
@@ -134,6 +150,23 @@ export const createAcquisitionSchema = z
     considerationKobo: koboOrZero,
     nciKobo: koboOrZero.default('0'),
     netAssetsFvKobo: signedKobo,
+    /** the part of that fair value which is not in the company's own books */
+    fairValueUpliftKobo: signedKobo.default('0'),
+    companyId: z.string().uuid().optional(),
+    investmentAccountId: z.string().uuid().optional(),
     notes: z.string().trim().max(1000).optional(),
+  })
+  .strict()
+  .refine((v) => Boolean(v.companyId) === Boolean(v.investmentAccountId), {
+    message: 'Choose both the company in the group and the account its cost was recorded in',
+    path: ['investmentAccountId'],
+  });
+
+/** Brings an acquisition recorded on its own into the group statements. */
+export const linkAcquisitionSchema = z
+  .object({
+    companyId: z.string().uuid(),
+    investmentAccountId: z.string().uuid(),
+    fairValueUpliftKobo: signedKobo.default('0'),
   })
   .strict();

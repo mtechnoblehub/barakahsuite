@@ -12,6 +12,15 @@ import {
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import {
+  GroupLinkFields,
+  LinkAcquisitionModal,
+  linkBody,
+  linkReady,
+  NO_LINK,
+} from '@/components/group-link-fields';
+import { PostingRequests, savedMessage, type MaybeRequested } from '@/components/posting-requests';
+import { CompleteBatchModal, StartBatchModal } from '@/components/production-forms';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -48,6 +57,7 @@ interface ProductionBatchRow {
   id: string;
   number: string;
   product_name: string;
+  product_item_id: string | null;
   sd: string;
   cd: string | null;
   raw_materials_kobo: string;
@@ -82,6 +92,7 @@ interface GroupAcquisitionRow {
   net_assets_fv_kobo: string;
   goodwill_kobo: string;
   bargain_purchase_kobo: string;
+  company_id: string | null;
   notes: string | null;
 }
 
@@ -149,18 +160,11 @@ export default function StandardsAndProductionPage() {
 
   // Manufacturing modals
   const [showBatch, setShowBatch] = useState(false);
-  const [bProduct, setBProduct] = useState('');
-  const [bDate, setBDate] = useState(today());
-  const [bRawNaira, setBRawNaira] = useState('');
-  const [bNotes, setBNotes] = useState('');
   const [overheadTarget, setOverheadTarget] = useState<ProductionBatchRow | null>(null);
   const [ohDate, setOhDate] = useState(today());
   const [ohNaira, setOhNaira] = useState('');
   const [ohDesc, setOhDesc] = useState('');
   const [completeTarget, setCompleteTarget] = useState<ProductionBatchRow | null>(null);
-  const [compDate, setCompDate] = useState(today());
-  const [compWasteNaira, setCompWasteNaira] = useState('0');
-  const [compNotes, setCompNotes] = useState('');
 
   // Intangibles modals
   const [showIntangible, setShowIntangible] = useState(false);
@@ -187,6 +191,8 @@ export default function StandardsAndProductionPage() {
   const [aNciNaira, setANciNaira] = useState('0');
   const [aNetAssetsNaira, setANetAssetsNaira] = useState('');
   const [aNotes, setANotes] = useState('');
+  const [aLink, setALink] = useState(NO_LINK);
+  const [linkTarget, setLinkTarget] = useState<GroupAcquisitionRow | null>(null);
 
   const refreshAll = () => {
     void qc.invalidateQueries({ queryKey: ['/accounting/v2-extras'] });
@@ -217,6 +223,9 @@ export default function StandardsAndProductionPage() {
         sub="Statement of Comprehensive Income (OCI), immutable signed-off report snapshots and restatements, manufacturing WIP batches, IAS 38 intangible R&D schedules, and IFRS 3 business combinations."
       />
 
+      {can('accounting:journal:read') && (
+        <PostingRequests kinds={['acquisition', 'acquisition_link']} />
+      )}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         {(
           [
@@ -443,8 +452,9 @@ export default function StandardsAndProductionPage() {
             <div>
               <strong>Manufacturing / Work-in-Progress batches</strong>
               <div className="muted" style={{ fontSize: 12 }}>
-                Raw materials (1302) move into WIP (1303), absorb production overhead, transfer
-                normal output to Finished Goods (1304), and expense abnormal waste (5204).
+                Materials leave stock at cost into work in progress (1303), take on production
+                overhead, and come back into stock as the finished item. Abnormal waste is an
+                expense (5206).
               </div>
             </div>
             {canCreateJournal && (
@@ -513,16 +523,7 @@ export default function StandardsAndProductionPage() {
                             >
                               + Overhead
                             </Button>
-                            <Button
-                              small
-                              variant="primary"
-                              onClick={() => {
-                                setCompleteTarget(b);
-                                setCompDate(today());
-                                setCompWasteNaira('0');
-                                setCompNotes('');
-                              }}
-                            >
+                            <Button small variant="primary" onClick={() => setCompleteTarget(b)}>
                               Complete
                             </Button>
                           </>
@@ -688,6 +689,7 @@ export default function StandardsAndProductionPage() {
                     <th className="num-col">Net assets FV</th>
                     <th className="num-col">Goodwill</th>
                     <th className="num-col">Bargain gain</th>
+                    <th>Group statements</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -711,6 +713,17 @@ export default function StandardsAndProductionPage() {
                       </td>
                       <td className="num-col">
                         <Money kobo={a.bargain_purchase_kobo} />
+                      </td>
+                      <td>
+                        {a.company_id ? (
+                          <Badge tone="success">Included</Badge>
+                        ) : canApprovePeriod ? (
+                          <Button small variant="secondary" onClick={() => setLinkTarget(a)}>
+                            Add
+                          </Button>
+                        ) : (
+                          <Badge tone="warning">Not included</Badge>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -842,73 +855,7 @@ export default function StandardsAndProductionPage() {
         </div>
       </Modal>
 
-      <Modal
-        open={showBatch}
-        onClose={() => setShowBatch(false)}
-        title="Start manufacturing / WIP batch"
-      >
-        {submit.message && <Alert tone="danger">{submit.message}</Alert>}
-        <label className="field">
-          <span>Product name</span>
-          <input className="input" value={bProduct} onChange={(e) => setBProduct(e.target.value)} />
-        </label>
-        <div className="form-grid">
-          <label className="field">
-            <span>Start date</span>
-            <input
-              className="input"
-              type="date"
-              value={bDate}
-              onChange={(e) => setBDate(e.target.value)}
-            />
-          </label>
-          <label className="field">
-            <span>Raw materials issued (NGN)</span>
-            <input
-              className="input"
-              type="number"
-              min="0"
-              step="0.01"
-              value={bRawNaira}
-              onChange={(e) => setBRawNaira(e.target.value)}
-            />
-          </label>
-        </div>
-        <label className="field">
-          <span>Notes (optional)</span>
-          <input className="input" value={bNotes} onChange={(e) => setBNotes(e.target.value)} />
-        </label>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-          <Button variant="secondary" onClick={() => setShowBatch(false)}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            loading={submit.pending}
-            onClick={() =>
-              submit.run(async () => {
-                await api('/accounting/v2-extras/production', {
-                  method: 'POST',
-                  body: {
-                    productName: bProduct,
-                    date: bDate,
-                    rawMaterialsKobo: toKobo(bRawNaira),
-                    notes: bNotes || undefined,
-                  },
-                });
-                toast('Production batch started');
-                setShowBatch(false);
-                setBProduct('');
-                setBRawNaira('');
-                setBNotes('');
-                refreshAll();
-              })
-            }
-          >
-            Start batch
-          </Button>
-        </div>
-      </Modal>
+      {showBatch && <StartBatchModal onClose={() => setShowBatch(false)} />}
 
       <Modal
         open={Boolean(overheadTarget)}
@@ -967,70 +914,20 @@ export default function StandardsAndProductionPage() {
         </div>
       </Modal>
 
-      <Modal
-        open={Boolean(completeTarget)}
-        onClose={() => setCompleteTarget(null)}
-        title={`Complete batch — ${completeTarget?.number ?? ''}`}
-      >
-        {submit.message && <Alert tone="danger">{submit.message}</Alert>}
-        <div className="form-grid">
-          <label className="field">
-            <span>Completion date</span>
-            <input
-              className="input"
-              type="date"
-              value={compDate}
-              onChange={(e) => setCompDate(e.target.value)}
-            />
-          </label>
-          <label className="field">
-            <span>Abnormal waste (NGN, expensed to 5204)</span>
-            <input
-              className="input"
-              type="number"
-              min="0"
-              step="0.01"
-              value={compWasteNaira}
-              onChange={(e) => setCompWasteNaira(e.target.value)}
-            />
-          </label>
-        </div>
-        <label className="field">
-          <span>Notes (optional)</span>
-          <input
-            className="input"
-            value={compNotes}
-            onChange={(e) => setCompNotes(e.target.value)}
-          />
-        </label>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 16 }}>
-          <Button variant="secondary" onClick={() => setCompleteTarget(null)}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            loading={submit.pending}
-            onClick={() =>
-              completeTarget &&
-              submit.run(async () => {
-                await api(`/accounting/v2-extras/production/${completeTarget.id}/complete`, {
-                  method: 'POST',
-                  body: {
-                    date: compDate,
-                    abnormalWasteKobo: toKobo(compWasteNaira || '0'),
-                    notes: compNotes || undefined,
-                  },
-                });
-                toast('Batch completed and transferred to Finished Goods');
-                setCompleteTarget(null);
-                refreshAll();
-              })
-            }
-          >
-            Complete batch
-          </Button>
-        </div>
-      </Modal>
+      {completeTarget && (
+        <CompleteBatchModal
+          key={completeTarget.id}
+          batch={completeTarget}
+          onClose={() => setCompleteTarget(null)}
+        />
+      )}
+      {linkTarget && (
+        <LinkAcquisitionModal
+          key={linkTarget.id}
+          acquisition={linkTarget}
+          onClose={() => setLinkTarget(null)}
+        />
+      )}
 
       <Modal
         open={showIntangible}
@@ -1309,6 +1206,7 @@ export default function StandardsAndProductionPage() {
               : `Computed Bargain Purchase Gain: NGN ${Math.abs(previewDiff).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </Alert>
         )}
+        {showAcq && <GroupLinkFields value={aLink} onChange={setALink} />}
         <label className="field">
           <span>Notes (optional)</span>
           <input className="input" value={aNotes} onChange={(e) => setANotes(e.target.value)} />
@@ -1320,9 +1218,10 @@ export default function StandardsAndProductionPage() {
           <Button
             variant="primary"
             loading={submit.pending}
+            disabled={!linkReady(aLink)}
             onClick={() =>
               submit.run(async () => {
-                await api('/accounting/v2-extras/acquisitions', {
+                const r = await api<MaybeRequested>('/accounting/v2-extras/acquisitions', {
                   method: 'POST',
                   body: {
                     subsidiaryName: aSub,
@@ -1331,17 +1230,19 @@ export default function StandardsAndProductionPage() {
                     considerationKobo: toKobo(aConsidNaira || '0'),
                     nciKobo: toKobo(aNciNaira || '0'),
                     netAssetsFvKobo: toKobo(aNetAssetsNaira || '0'),
+                    ...linkBody(aLink),
                     notes: aNotes || undefined,
                   },
                 });
-                toast('Business combination recorded');
+                toast(savedMessage(r, 'Business combination recorded'));
                 setShowAcq(false);
                 setASub('');
                 setAConsidNaira('');
                 setANciNaira('0');
                 setANetAssetsNaira('');
                 setANotes('');
-                refreshAll();
+                setALink(NO_LINK);
+                void qc.invalidateQueries();
               })
             }
           >

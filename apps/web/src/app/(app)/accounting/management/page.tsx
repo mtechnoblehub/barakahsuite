@@ -11,7 +11,11 @@ import {
   useToast,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useState } from 'react';
+import { PostingRequests, savedMessage, type MaybeRequested } from '@/components/posting-requests';
+import { ActionForm, type FormAction } from '@/components/action-form';
+import { AllocationProfileModal } from '@/components/allocation-profile-modal';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -36,6 +40,15 @@ interface ManagementOverview {
       reason?: string;
     };
   };
+  allocationProfiles: Array<{
+    id: string;
+    name: string;
+    driverLabel: string;
+    sourceAccountCode: string;
+    sourceAccountName: string;
+    targets: Array<{ departmentId: string; label: string; weightBp: number }>;
+    isActive: boolean;
+  }>;
   allocationRuns: Array<{
     id: string;
     number: string;
@@ -63,6 +76,7 @@ interface ManagementOverview {
     accumulatedKobo: string;
     status: string;
     commissionedDate: string | null;
+    assetId: string | null;
   }>;
   revaluations: Array<{
     id: string;
@@ -86,9 +100,18 @@ export default function ManagementAccountingPage() {
 
   const allowed = can('reports:report:read');
   const canApprove = can('accounting:journal:approve');
+  const canPay = can('accounting:payment:create');
+  const canCreate = can('accounting:journal:create');
+  const cats = useApi<{ categories: Array<{ id: string; name: string }> }>(
+    '/assets/categories',
+    undefined,
+    { enabled: canApprove && can('assets:asset:read') },
+  );
 
   const q = useApi<ManagementOverview>('/accounting/management', undefined, { enabled: allowed });
 
+  const [action, setAction] = useState<FormAction | null>(null);
+  const [showProfile, setShowProfile] = useState(false);
   const [showLease, setShowLease] = useState(false);
   const [lTitle, setLTitle] = useState('');
   const [lessor, setLessor] = useState('');
@@ -114,6 +137,7 @@ export default function ManagementAccountingPage() {
           ) : undefined
         }
       />
+      {can('accounting:journal:read') && <PostingRequests kinds={['lease', 'revaluation']} />}
 
       {q.isPending ? (
         <Skeleton lines={5} />
@@ -175,6 +199,9 @@ export default function ManagementAccountingPage() {
                       <th className="num-col">ROU carrying</th>
                       <th className="num-col">Liability</th>
                       <th>Status</th>
+                      <th>
+                        <span className="visually-hidden">Action</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -199,6 +226,66 @@ export default function ManagementAccountingPage() {
                             {l.status}
                           </Badge>
                         </td>
+                        <td>
+                          <div className="actions">
+                            {canPay && BigInt(l.carryingLiabilityKobo) > 0n && (
+                              <Button
+                                small
+                                variant="secondary"
+                                onClick={() =>
+                                  setAction({
+                                    title: `Pay ${l.number}`,
+                                    intro: l.title,
+                                    path: `/accounting/management/leases/${l.id}/payments`,
+                                    submit: 'Record payment',
+                                    done: 'Lease payment recorded',
+                                    fields: [
+                                      { name: 'date', label: 'Date', kind: 'date' },
+                                      {
+                                        name: 'principalKobo',
+                                        label: 'Part that reduces the lease owed (₦)',
+                                        kind: 'money',
+                                      },
+                                      {
+                                        name: 'costKobo',
+                                        label: 'Lease cost (₦)',
+                                        kind: 'money',
+                                        optional: true,
+                                        hint: 'The part of this payment that is an expense',
+                                      },
+                                      { name: 'bankAccountId', label: 'Paid from', kind: 'bank' },
+                                      { name: 'notes', label: 'Notes', optional: true },
+                                    ],
+                                  })
+                                }
+                              >
+                                Pay
+                              </Button>
+                            )}
+                            {canApprove && BigInt(l.rouCarryingKobo) > 0n && (
+                              <Button
+                                small
+                                variant="secondary"
+                                onClick={() =>
+                                  setAction({
+                                    title: `Depreciate ${l.number}`,
+                                    intro: `${l.title}, over ${l.termMonths} months`,
+                                    path: `/accounting/management/leases/${l.id}/depreciation`,
+                                    submit: 'Post depreciation',
+                                    done: 'Depreciation posted',
+                                    fields: [
+                                      { name: 'date', label: 'Date', kind: 'date' },
+                                      { name: 'amountKobo', label: 'Amount (₦)', kind: 'money' },
+                                      { name: 'notes', label: 'Notes', optional: true },
+                                    ],
+                                  })
+                                }
+                              >
+                                Depreciate
+                              </Button>
+                            )}
+                          </div>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -208,6 +295,36 @@ export default function ManagementAccountingPage() {
           </Card>
 
           <Card title="Capital Work in Progress (1511 CWIP)">
+            {canCreate && (
+              <div className="actions">
+                <Button
+                  small
+                  onClick={() =>
+                    setAction({
+                      title: 'New capital project',
+                      intro:
+                        'Costs are gathered here while the asset is being built, then moved to the asset register.',
+                      path: '/accounting/management/cwip',
+                      submit: 'Start project',
+                      done: 'Project started',
+                      fields: [
+                        { name: 'title', label: 'What is being built', min: 2 },
+                        {
+                          name: 'targetAccountId',
+                          label: 'Fixed asset account it will belong to',
+                          kind: 'account',
+                          types: ['asset'],
+                        },
+                        { name: 'budgetKobo', label: 'Budget (₦)', kind: 'money', optional: true },
+                        { name: 'notes', label: 'Notes', optional: true },
+                      ],
+                    })
+                  }
+                >
+                  New project
+                </Button>
+              </div>
+            )}
             {q.data.cwipProjects.length === 0 ? (
               <p className="muted small">No capital work-in-progress projects recorded yet.</p>
             ) : (
@@ -219,6 +336,9 @@ export default function ManagementAccountingPage() {
                       <th>Target asset</th>
                       <th className="num-col">Accumulated</th>
                       <th>Status</th>
+                      <th>
+                        <span className="visually-hidden">Action</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -238,6 +358,178 @@ export default function ManagementAccountingPage() {
                             {c.status}
                           </Badge>
                         </td>
+                        <td>
+                          <div className="actions">
+                            {c.assetId && can('assets:asset:read') && (
+                              <Link className="link" href={`/assets/${c.assetId}`}>
+                                See the asset
+                              </Link>
+                            )}
+                            {c.status === 'in_progress' && canPay && (
+                              <Button
+                                small
+                                variant="secondary"
+                                onClick={() =>
+                                  setAction({
+                                    title: `Add a cost to ${c.number}`,
+                                    intro: c.title,
+                                    path: `/accounting/management/cwip/${c.id}/spend`,
+                                    submit: 'Record cost',
+                                    done: 'Cost added to the project',
+                                    fields: [
+                                      { name: 'date', label: 'Date', kind: 'date' },
+                                      { name: 'amountKobo', label: 'Amount (₦)', kind: 'money' },
+                                      { name: 'description', label: 'What it was for', min: 3 },
+                                      { name: 'bankAccountId', label: 'Paid from', kind: 'bank' },
+                                    ],
+                                  })
+                                }
+                              >
+                                Add cost
+                              </Button>
+                            )}
+                            {c.status === 'in_progress' &&
+                              canApprove &&
+                              BigInt(c.accumulatedKobo) > 0n && (
+                                <Button
+                                  small
+                                  onClick={() =>
+                                    setAction({
+                                      title: `Finish ${c.number}`,
+                                      intro: `${c.title} becomes a fixed asset in the register at what it cost, and depreciation starts.`,
+                                      path: `/accounting/management/cwip/${c.id}/commission`,
+                                      submit: 'Finish and add to assets',
+                                      done: 'Added to the asset register',
+                                      fields: [
+                                        {
+                                          name: 'date',
+                                          label: 'Date it was ready for use',
+                                          kind: 'date',
+                                        },
+                                        {
+                                          name: 'categoryId',
+                                          label: 'Asset category',
+                                          kind: 'select',
+                                          optional: true,
+                                          options: (cats.data?.categories ?? []).map((x) => ({
+                                            value: x.id,
+                                            label: x.name,
+                                          })),
+                                          hint: 'Left out, the category that uses this account is taken',
+                                        },
+                                        {
+                                          name: 'assetCode',
+                                          label: 'Asset code',
+                                          optional: true,
+                                          min: 2,
+                                        },
+                                        {
+                                          name: 'usefulLifeMonths',
+                                          label: 'Useful life in months',
+                                          kind: 'number',
+                                          optional: true,
+                                        },
+                                        {
+                                          name: 'residualValueKobo',
+                                          label: 'Value at the end of its life (₦)',
+                                          kind: 'money',
+                                          optional: true,
+                                        },
+                                        { name: 'notes', label: 'Notes', optional: true },
+                                      ],
+                                    })
+                                  }
+                                >
+                                  Finish
+                                </Button>
+                              )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+
+          <Card title="Shared costs between departments">
+            {canApprove && (
+              <div className="actions">
+                <Button small onClick={() => setShowProfile(true)}>
+                  New way to share a cost
+                </Button>
+              </div>
+            )}
+            {q.data.allocationProfiles.length === 0 ? (
+              <p className="muted small">
+                Nothing set up yet. Share one cost, such as rent, between departments by fixed
+                shares.
+              </p>
+            ) : (
+              <ul className="list">
+                {q.data.allocationProfiles.map((p) => (
+                  <li key={p.id}>
+                    <span>
+                      <strong>{p.name}</strong>
+                      <span className="muted small" style={{ display: 'block' }}>
+                        {p.sourceAccountCode} {p.sourceAccountName}:{' '}
+                        {p.targets.map((t) => `${t.label} ${t.weightBp / 100}%`).join(', ')}
+                      </span>
+                    </span>
+                    {canApprove && p.isActive && (
+                      <Button
+                        small
+                        variant="secondary"
+                        onClick={() =>
+                          setAction({
+                            title: `Share a cost: ${p.name}`,
+                            intro: p.targets
+                              .map((t) => `${t.label} ${t.weightBp / 100}%`)
+                              .join(', '),
+                            path: `/accounting/management/allocations/profiles/${p.id}/run`,
+                            submit: 'Share the cost',
+                            done: 'Cost shared between the departments',
+                            fields: [
+                              { name: 'date', label: 'Date', kind: 'date' },
+                              { name: 'amountKobo', label: 'Amount to share (₦)', kind: 'money' },
+                              { name: 'notes', label: 'Notes', optional: true },
+                            ],
+                          })
+                        }
+                      >
+                        Share an amount
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {q.data.allocationRuns.length > 0 && (
+              <div
+                className="table-wrap"
+                tabIndex={0}
+                role="region"
+                aria-label="Costs shared so far"
+              >
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Number</th>
+                      <th>Date</th>
+                      <th>Shared by</th>
+                      <th className="num-col">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {q.data.allocationRuns.map((r) => (
+                      <tr key={r.id}>
+                        <td>{r.number}</td>
+                        <td>{r.date}</td>
+                        <td>{r.profileName}</td>
+                        <td className="num-col">
+                          <Money kobo={r.amountKobo} />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -247,6 +539,47 @@ export default function ManagementAccountingPage() {
           </Card>
 
           <Card title="PPE revaluations & impairments (AT98)">
+            {canApprove && (
+              <div className="actions">
+                <Button
+                  small
+                  onClick={() =>
+                    setAction({
+                      title: 'Revalue or impair an asset',
+                      intro:
+                        'This changes the value of the asset account. Depreciation in the asset register stays as it was.',
+                      path: '/accounting/management/revaluations',
+                      submit: 'Record',
+                      done: 'New value recorded',
+                      fields: [
+                        {
+                          name: 'kind',
+                          label: 'What happened',
+                          kind: 'select',
+                          value: 'revaluation_up',
+                          options: [
+                            { value: 'revaluation_up', label: 'It is worth more' },
+                            { value: 'impairment', label: 'It is worth less (impairment)' },
+                          ],
+                        },
+                        {
+                          name: 'assetAccountId',
+                          label: 'Asset account',
+                          kind: 'account',
+                          types: ['asset'],
+                        },
+                        { name: 'date', label: 'Date', kind: 'date' },
+                        { name: 'amountKobo', label: 'Change in value (₦)', kind: 'money' },
+                        { name: 'valuer', label: 'Valued by', min: 2 },
+                        { name: 'basis', label: 'How it was valued', min: 3 },
+                      ],
+                    })
+                  }
+                >
+                  Revalue an asset
+                </Button>
+              </div>
+            )}
             {q.data.revaluations.length === 0 ? (
               <p className="muted small">No PPE revaluations or impairments posted yet.</p>
             ) : (
@@ -298,7 +631,7 @@ export default function ManagementAccountingPage() {
             onSubmit={(e) => {
               e.preventDefault();
               void submit.run(async () => {
-                await api('/accounting/management/leases', {
+                const r = await api<MaybeRequested>('/accounting/management/leases', {
                   method: 'POST',
                   body: {
                     title: lTitle.trim(),
@@ -313,7 +646,7 @@ export default function ManagementAccountingPage() {
                 setShowLease(false);
                 setLTitle('');
                 setLessor('');
-                toast('Lease recognised on balance sheet', 'success');
+                toast(savedMessage(r, 'Lease recognised on balance sheet'), 'success');
               });
             }}
           >
@@ -404,6 +737,8 @@ export default function ManagementAccountingPage() {
           </form>
         </Modal>
       )}
+      {action && <ActionForm key={action.path} action={action} onClose={() => setAction(null)} />}
+      {showProfile && <AllocationProfileModal onClose={() => setShowProfile(false)} />}
     </>
   );
 }

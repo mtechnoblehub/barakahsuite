@@ -20,6 +20,17 @@ export const createInvestmentPoolSchema = z
   })
   .strict();
 
+/** Money put into a pool, an investment already in the books given to it, or money taken back out. */
+export const poolMovementSchema = z
+  .object({
+    kind: z.enum(['funded', 'already_held', 'withdrawn']),
+    date,
+    amountKobo: kobo,
+    bankAccountId: z.string().uuid().optional(),
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
 export const poolTransferSchema = z
   .object({
     sourcePoolId: z.string().uuid(),

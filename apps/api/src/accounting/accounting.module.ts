@@ -75,8 +75,11 @@ import { ManagementAccountingController } from './management-accounting.controll
 import { ManagementAccountingService } from './management-accounting.service.js';
 import { V2ExtrasController } from './v2-extras.controller.js';
 import { V2ExtrasService } from './v2-extras.service.js';
+import { AssetsModule } from '../assets/assets.module.js';
+import { PostingRequestsController } from './posting-requests.controller.js';
+import { PostingRequestsService } from './posting-requests.service.js';
 @Module({
-  imports: [LedgerModule, ReportsModule, BillingModule, InventoryModule],
+  imports: [LedgerModule, ReportsModule, BillingModule, InventoryModule, AssetsModule],
   controllers: [
     PaymentMethodsController,
     CurrenciesController,
@@ -105,6 +108,7 @@ import { V2ExtrasService } from './v2-extras.service.js';
     TreasuryExtrasController,
     ManagementAccountingController,
     V2ExtrasController,
+    PostingRequestsController,
   ],
   providers: [
     PaymentMethodsService,
@@ -146,6 +150,7 @@ import { V2ExtrasService } from './v2-extras.service.js';
     TreasuryExtrasService,
     ManagementAccountingService,
     V2ExtrasService,
+    PostingRequestsService,
     OldGapsService,
     PeriodsService,
     JournalTemplatesService,

@@ -458,6 +458,14 @@ export class FreeTierQuotaService {
           'Only businesses on the Free Bookkeeping plan can run an annual data reset.',
         );
       }
+      const held = await tx.query(`SELECT 1 FROM tenant_settings WHERE legal_hold`);
+      if (held.rowCount) {
+        throw new DomainError(
+          'LEGAL_HOLD',
+          409,
+          'The accounting records are on legal hold, so nothing can be deleted',
+        );
+      }
       if (!status.canResetNow) {
         throw new DomainError(
           'EXPORT_REQUIRED',

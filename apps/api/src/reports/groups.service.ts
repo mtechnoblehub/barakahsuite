@@ -63,6 +63,41 @@ const INTERNAL_COST: Bare = {
   type: 'expense',
   subtype: 'cogs',
 };
+const BOUGHT_EQUITY: Bare = {
+  id: 'group-equity-bought',
+  code: '',
+  name: 'Equity the companies had when they were bought',
+  type: 'equity',
+  subtype: 'capital',
+};
+const UPLIFT: Bare = {
+  id: 'group-uplift',
+  code: '',
+  name: 'Fair value above the books of companies bought',
+  type: 'asset',
+  subtype: 'intangible_asset',
+};
+const BARGAIN: Bare = {
+  id: 'group-bargain',
+  code: '',
+  name: 'Gain on buying a company for less than it was worth',
+  type: 'income',
+  subtype: 'other_income',
+};
+const GOODWILL: Bare = {
+  id: 'group-goodwill',
+  code: '1604',
+  name: 'Recognised goodwill',
+  type: 'asset',
+  subtype: 'intangible_asset',
+};
+const OTHER_OWNERS: Bare = {
+  id: 'group-nci',
+  code: '3116',
+  name: 'Non-controlling interests',
+  type: 'equity',
+  subtype: 'capital',
+};
 const PROFIT = (a: Bare) => a.type === 'income' || a.type === 'expense';
 
 /**
@@ -356,6 +391,57 @@ export class GroupsService {
     });
   }
 
+  // ------------------------------------------------------------------ companies the group bought
+
+  /**
+   * What the main company paid for another is replaced by what it got: the other's own equity on that day goes, the
+   * other owners' share and any goodwill come in. This happens only here; neither company's books change.
+   */
+  private async acquisitions(tx: Tx, companies: Company[], to: string) {
+    const rows = (
+      await tx.query(
+        `SELECT *, acquisition_date::text AS d FROM group_acquisitions WHERE company_id IS NOT NULL AND acquisition_date <= $1::date`,
+        [to],
+      )
+    ).rows.filter((q) => companies.some((c) => c.id === q.company_id));
+    if (!rows.length) return { entries: [], outside: 0n };
+    const own = new Map((await this.statements.accounts(tx)).map((x) => [x.id, x]));
+    let outside = 0n;
+    const entries = rows.map((q) => {
+      const company = companies.find((c) => c.id === q.company_id)!;
+      const [paid, others, worth, uplift, goodwill, bargain] = [
+        q.consideration_kobo,
+        q.nci_kobo,
+        q.net_assets_fv_kobo,
+        q.fair_value_uplift_kobo,
+        q.goodwill_kobo,
+        q.bargain_purchase_kobo,
+      ].map((v) => BigInt(v)) as [bigint, bigint, bigint, bigint, bigint, bigint];
+      // the other owners' share of the books is worked out from the balances; this is what their stake was above that
+      outside += others - ((worth - uplift) * BigInt(10_000 - company.ownershipBp)) / 10_000n;
+      const line = (account: Bare, net: bigint): EliminationLine => ({
+        companyId: company.id,
+        company: company.name,
+        accountId: account.id,
+        account,
+        debit: (net > 0n ? net : 0n).toString(),
+        credit: (net < 0n ? -net : 0n).toString(),
+      });
+      return {
+        date: q.d as string,
+        lines: [
+          line(GOODWILL, goodwill),
+          line(UPLIFT, uplift),
+          line(BOUGHT_EQUITY, worth - uplift),
+          line(OTHER_OWNERS, -others),
+          line(own.get(q.investment_account_id as string)!, -paid),
+          line(BARGAIN, -bargain),
+        ],
+      };
+    });
+    return { entries, outside };
+  }
+
   // ------------------------------------------------------------------ the statements
 
   private async read(company: Company, from: string | null, to: string): Promise<Part> {
@@ -461,7 +547,7 @@ export class GroupsService {
     const associateLinks = allLinked.filter((c) => c.ownershipBp >= 2000 && c.ownershipBp <= 5000);
     if (companies.length < 2 && associateLinks.length === 0)
       throw fail('NO_COMPANIES', 409, 'Add another company to the group first');
-    const { span, yearStart, byHand } = await this.db.forTenant(a.tenantId, async (tx) => {
+    const { span, yearStart, byHand, bought } = await this.db.forTenant(a.tenantId, async (tx) => {
       const co = await this.statements.company(tx);
       const range = this.statements.range(q, co.fyStart);
       return {
@@ -470,6 +556,7 @@ export class GroupsService {
         byHand: (await this.eliminations(tx)).filter(
           (e) => e.status === 'approved' && e.date <= range.to,
         ),
+        bought: await this.acquisitions(tx, companies, range.to),
       };
     });
     const each = (from: string | null) =>
@@ -478,7 +565,7 @@ export class GroupsService {
         Promise.resolve([]),
       );
     const lines = (from: string | null) =>
-      byHand.filter((e) => !from || e.date >= from).flatMap((e) => e.lines);
+      [...byHand, ...bought.entries].filter((e) => !from || e.date >= from).flatMap((e) => e.lines);
     const n = companies.length;
     const labels = [...companies.map((c) => c.name), 'Taken out', 'Group'];
 
@@ -495,8 +582,8 @@ export class GroupsService {
     /** What people outside the group own of a figure, by how much of each company the group does not. */
     const outside = (xs: bigint[]) =>
       companies.reduce((s, c, i) => s + (xs[i]! * BigInt(10_000 - c.ownershipBp)) / 10_000n, 0n);
-    const split = (key: string, xs: bigint[], label: string): Row[] => {
-      const out = outside(xs);
+    const split = (key: string, xs: bigint[], label: string, extra = 0n): Row[] => {
+      const out = outside(xs) + extra;
       if (companies.every((c) => c.ownershipBp === 10_000)) return [];
       const col = (v: bigint) => [...Array.from({ length: n + 1 }, () => 0n), v];
       return [
@@ -512,7 +599,10 @@ export class GroupsService {
     };
     const equity = sheet.rows.find((r) => r.key === 'equity')!.amounts!;
     const plRows = [...profit.rows, ...split('profit', profit.netProfit, 'Whose profit it is')];
-    const bsRows = [...sheet.rows, ...split('equity', equity, 'Whose equity it is')];
+    const bsRows = [
+      ...sheet.rows,
+      ...split('equity', equity, 'Whose equity it is', bought.outside),
+    ];
 
     // Group Cash Flow statement across all controlled companies
     const cfCols = await Promise.all(

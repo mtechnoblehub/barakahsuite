@@ -117,7 +117,13 @@ export default function SupplierPaymentsPage() {
                     <td>{p.bank ?? 'Cash'}</td>
                     <td>
                       <StatusBadge
-                        status={p.status === 'posted' ? 'paid' : (p.approval ?? 'draft')}
+                        status={
+                          p.status === 'posted'
+                            ? 'paid'
+                            : p.status === 'reversed'
+                              ? 'reversed'
+                              : (p.approval ?? 'draft')
+                        }
                       />
                     </td>
                     <td className="num-col">

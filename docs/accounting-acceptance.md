@@ -155,15 +155,34 @@ Built and verified on 30 December 2026 against *Barakah Suite Accounting Module*
 |---|---|---|---|---|
 | P15 | `J43–J52` journal types, Appendix A8 COA (432 accounts), Entity Profile & Framework, 6-year tax retention & legal hold, off-ledger Memorandum Registers (`M01–M09`), Petty Cash Imprest | AT45, AT54, TX043–TX045 | `accounting-framework-phase15.test.ts` | **Pass** |
 | P16 | Automated Schedules (prepayments, deferred revenue, accruals, deferred grants) & Provisions/Warranties roll-forwards | AT55–AT58, TX051–TX058, TX068–TX072, TX080–TX081 | `accounting-framework-phase16.test.ts` | **Pass** |
-| P17 | Nigeria Tax Act 2025 compliance: CIT & Development Levy filings/accruals/remittance, IAS 12 Deferred Tax schedules, NRS structured e-invoicing with IRN idempotency | AT53, AT65, TX116–TX122 | `accounting-framework-phase17.test.ts` | **Pass** |
+| P17 | Nigeria Tax Act 2025 compliance: CIT & Development Levy filings/accruals/remittance, IAS 12 Deferred Tax schedules, NRS structured e-invoices prepared with IRN idempotency (not sent: no access point provider is connected) | AT53, AT65, TX116–TX122 | `accounting-framework-phase17.test.ts`, `accounting-framework-phase23.test.ts` | **Part**: AT53 waits for a provider |
 | P18 | Group Cash Flow statement, Equity-Method Associates (20%–50%), Cash-in-Transit clearing (`1107`), legally-permitted AR/AP set-off | AT72–AT73, TX028, TX041–TX042 | `accounting-framework-phase18.test.ts` | **Pass** |
 | P19 | Zero-net analytical cost allocation profiles, IFRS 16 Lease schedules (ROU/liability/depreciation), Capital WIP commissioning, PPE upward OCI revaluation & impairment, Working Capital / Break-Even / Cash Forecast | AT62, AT64, AT74, AT98, TX091–TX095, TX101–TX103 | `accounting-framework-phase19.test.ts` | **Pass** |
 | P20 | Institutional Islamic Finance (AAOIFI FAS 45 Quasi-Equity `3601`, FAS 47 Investment Pools & PER/IRR `3602–3603`, FAS 46 Off-BS AUM Custody Register) | AT84–AT86, TX201–TX205 | `accounting-framework-phase20.test.ts` | **Pass** |
 | P21 | Multi-invoice allocation with advance, security deposit, non-cash owner contribution, subsequent events (`M07` vs `J52`), direct vs indirect cash flow tie-out, conditional grant clawback | AT41, AT48, AT66, AT70, AT94, AT99 | `accounting-framework-phase21.test.ts` | **Pass** |
 | P22 | Voucher Workspace + downloadable PDF vouchers, Statement of Comprehensive Income (OCI) + IFRS 18/19 framework metadata, immutable Report Snapshots & Prior-Period Restatements, Manufacturing/WIP & abnormal waste, Intangible R&D schedule (research vs capitalised development + amortisation), Group Business Combinations / IFRS 3 Goodwill | AT60, AT63, AT69, TX083–TX086, TX098–TX100 | `accounting-framework-phase22.test.ts` | **Pass** |
 
+### Corrections after a second comparison with the PDFs (Phase 23)
+
+A check of the code against both PDFs found v2.0 items that passed their tests but did not do what the PDF asks. These are corrected in migration `0176_accounting_v2_corrections.sql` and tested in `accounting-framework-phase23.test.ts`, with changed expectations in the phase 11, 17, 19, 20, 22 and privacy tests.
+
+| Item | What was wrong | Now |
+|---|---|---|
+| Supplier payments (AT44, TX030) | A payment returned by the bank could not be reversed | Reversed with a reason; the bills, advance, withholding tax and exchange difference go back |
+| Investment pools | A pool could pay out money it did not hold | Money in and out is recorded, and a transfer above the pool's balance is refused |
+| Deferred tax (AT65) | Recording a new position posted the whole amount again | Only the change is posted |
+| Capital projects | A finished project never reached the asset register | It becomes a fixed asset with its own code and depreciation |
+| Manufacturing | Batches did not touch stock | Materials leave stock at cost and the finished item comes in |
+| Goodwill (AT69) | It never reached the group balance sheet | Included once the purchase is linked to the company in the group |
+| Second-person approval | One person could post leases, revaluations, provisions, tax accruals, deferred tax and acquisitions | They wait for someone else, unless nobody else has the permission |
+| Legal hold and retention | Recorded but not enforced | Deleting records, erasing members and the Free plan reset are blocked under hold; evidence of posted invoices, bills and payments is kept for the retention period |
+
+The screens that were missing are also built: capital projects, revaluations and impairments, lease payments and depreciation, sharing costs between departments, investment pools and investor accounts, custody fees, marking a tax return as filed, preparing e-invoices, reversing schedule periods, petty cash vouchers, deferred tax and set-offs, cancelling a transfer in transit, and using a supplier advance or credit note on another bill. Most are tested in the browser by `accounting-corrections.spec.ts` and `accounting-forms.spec.ts`.
+
+Still open: sending e-invoices to NRS; associates' profit in the group totals; the Free plan's yearly reset, which can remove books younger than the retention period when there is no legal hold. "Pass" in the table above means the named tests pass, not that every line of the PDF is built.
+
 Run all v2.0 suites together once the test database is running:
 
 ```bash
-pnpm --filter @barakah/api test -- test/accounting-framework-phase15.test.ts test/accounting-framework-phase16.test.ts test/accounting-framework-phase17.test.ts test/accounting-framework-phase18.test.ts test/accounting-framework-phase19.test.ts test/accounting-framework-phase20.test.ts test/accounting-framework-phase21.test.ts test/accounting-framework-phase22.test.ts
+pnpm --filter @barakah/api test -- test/accounting-framework-phase15.test.ts test/accounting-framework-phase16.test.ts test/accounting-framework-phase17.test.ts test/accounting-framework-phase18.test.ts test/accounting-framework-phase19.test.ts test/accounting-framework-phase20.test.ts test/accounting-framework-phase21.test.ts test/accounting-framework-phase22.test.ts test/accounting-framework-phase23.test.ts
 ```

@@ -49,6 +49,11 @@ export class ProblemFilter implements ExceptionFilter {
       title = err.message;
       detail = err.message;
       errors = err.errors;
+    } else if ((err as { code?: unknown } | null)?.code === 'BK001') {
+      // raised by the database for any deletion while the company's records are on legal hold
+      status = HttpStatus.CONFLICT;
+      code = 'LEGAL_HOLD';
+      title = detail = (err as Error).message;
     } else if (isParserError(err)) {
       // Raised by the request body parser before any of our code runs: too large, or not valid JSON.
       status = err.status;

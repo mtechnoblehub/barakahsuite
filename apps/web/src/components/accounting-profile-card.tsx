@@ -20,6 +20,7 @@ interface ProfileSettings {
   taxRetentionYears: number;
   legalHold: boolean;
   legalHoldReason: string | null;
+  companyTaxId: string | null;
 }
 
 /** Entity profile, reporting framework, 6-year statutory retention and legal hold (Module v2.0). */
@@ -34,6 +35,7 @@ export function AccountingProfileCard({ canEdit }: { canEdit: boolean }) {
   const [retention, setRetention] = useState('6');
   const [legalHold, setLegalHold] = useState(false);
   const [holdReason, setHoldReason] = useState('');
+  const [taxId, setTaxId] = useState('');
 
   useEffect(() => {
     if (!q.data) return;
@@ -42,6 +44,7 @@ export function AccountingProfileCard({ canEdit }: { canEdit: boolean }) {
     setRetention(String(q.data.taxRetentionYears ?? 6));
     setLegalHold(q.data.legalHold === true);
     setHoldReason(q.data.legalHoldReason ?? '');
+    setTaxId(q.data.companyTaxId ?? '');
   }, [q.data]);
 
   return (
@@ -82,6 +85,7 @@ export function AccountingProfileCard({ canEdit }: { canEdit: boolean }) {
                       taxRetentionYears: years,
                       legalHold,
                       legalHoldReason: legalHold ? holdReason.trim() || null : null,
+                      companyTaxId: taxId.trim() || null,
                     },
                   });
                   await qc.invalidateQueries();
@@ -103,6 +107,18 @@ export function AccountingProfileCard({ canEdit }: { canEdit: boolean }) {
                     </option>
                   ))}
                 </select>
+              </label>
+              <label className="field" htmlFor="acct-tax-id">
+                <span>Company tax number (TIN)</span>
+                <input
+                  id="acct-tax-id"
+                  className="input"
+                  value={taxId}
+                  minLength={5}
+                  maxLength={30}
+                  onChange={(e) => setTaxId(e.target.value)}
+                />
+                <span className="muted small">Needed before an e-invoice can be prepared</span>
               </label>
               <label className="field" htmlFor="acct-framework">
                 <span>Accounting framework</span>

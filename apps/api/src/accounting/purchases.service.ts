@@ -1073,6 +1073,65 @@ export class PurchasesService implements OnModuleInit {
     });
   }
 
+  /** A payment that never arrived: the bank returned it, or it was recorded by mistake. The bills are owed again. */
+  async reversePayment(a: Actor, id: string, reason: string) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const pre = (await tx.query(`SELECT contact_id FROM supplier_payments WHERE id=$1`, [id]))
+        .rows[0];
+      if (!pre) throw fail('PAYMENT_NOT_FOUND', 404, 'Payment not found');
+      await lockContact(tx, pre.contact_id, 'any');
+      const p = (
+        await tx.query(
+          `SELECT *, payment_date::text AS d FROM supplier_payments WHERE id=$1 FOR UPDATE`,
+          [id],
+        )
+      ).rows[0];
+      if (p.status === 'reversed')
+        throw fail('ALREADY_REVERSED', 409, 'This payment has already been reversed');
+      if (p.status !== 'posted')
+        throw fail('NOT_POSTED', 409, 'Only a payment that was made can be reversed');
+      if ((await creditUsed(tx, 'payment', id)).refunded > 0n)
+        throw fail(
+          'PAYMENT_REFUNDED',
+          409,
+          'The supplier refunded part of this payment. Reverse the refund first',
+        );
+      const undo = (entryId: string) =>
+        this.posting.reverse(tx, a.tenantId, entryId, {
+          // a payment dated ahead is undone on its own day, never before it
+          entryDate: p.d > this.today() ? p.d : this.today(),
+          memo: `Reversal of ${p.number}: ${reason}`,
+          postedBy: a.userId,
+        });
+      const rev = await undo(p.entry_id);
+      // credit from this payment used on a bill later was moved by entries of its own
+      const moved = await tx.query(
+        `SELECT DISTINCT entry_id FROM payables_allocations WHERE source_type='payment' AND source_id=$1 AND entry_id IS NOT NULL ORDER BY entry_id`,
+        [id],
+      );
+      for (const m of moved.rows) await undo(m.entry_id);
+      await tx.query(
+        `DELETE FROM payables_allocations WHERE source_type='payment' AND source_id=$1`,
+        [id],
+      );
+      await tx.query(
+        `UPDATE supplier_payments
+            SET status='reversed', advance_held=0, reversed_at=$2, reversed_by=$3, reversal_reason=$4, reversal_entry_id=$5
+          WHERE id=$1`,
+        [id, this.clock.now().toISOString(), a.userId, reason, rev.id],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'payment_reversed',
+        category: 'financial',
+        entityType: 'supplier_payment',
+        entityId: id,
+        summary: `Payment ${p.number} reversed: ${reason}`,
+      });
+      return this.paymentIn(tx, id);
+    });
+  }
+
   /** How much of what these bills are being paid is for equipment and other long-term assets. */
   private async assetPart(tx: Tx, parts: Array<{ billId: string; amount: bigint }>) {
     if (!parts.length) return 0n;
@@ -1096,7 +1155,7 @@ export class PurchasesService implements OnModuleInit {
   private async paymentIn(tx: Tx, id: string) {
     const p = (
       await tx.query(
-        `SELECT p.*, p.payment_date::text AS d, c.name AS contact_name, w.state AS wf_state, ba.id AS bank_id, ba.name AS bank_name, xa.code AS exp_code, xa.name AS exp_name FROM supplier_payments p LEFT JOIN accounts xa ON xa.id = p.expense_account_id AND xa.tenant_id = p.tenant_id JOIN contacts c ON c.id=p.contact_id AND c.tenant_id=p.tenant_id LEFT JOIN workflow_instances w ON w.id=p.workflow_id LEFT JOIN bank_accounts ba ON ba.tenant_id=p.tenant_id AND p.method <> 'cash' AND ((p.bank_account_id IS NOT NULL AND ba.id = p.bank_account_id) OR (p.bank_account_id IS NULL AND ba.is_default)) WHERE p.id=$1`,
+        `SELECT p.*, p.payment_date::text AS d, c.name AS contact_name, w.state AS wf_state, ba.id AS bank_id, ba.name AS bank_name, xa.code AS exp_code, xa.name AS exp_name, ru.name AS reversed_by_name FROM supplier_payments p LEFT JOIN users ru ON ru.id = p.reversed_by LEFT JOIN accounts xa ON xa.id = p.expense_account_id AND xa.tenant_id = p.tenant_id JOIN contacts c ON c.id=p.contact_id AND c.tenant_id=p.tenant_id LEFT JOIN workflow_instances w ON w.id=p.workflow_id LEFT JOIN bank_accounts ba ON ba.tenant_id=p.tenant_id AND p.method <> 'cash' AND ((p.bank_account_id IS NOT NULL AND ba.id = p.bank_account_id) OR (p.bank_account_id IS NULL AND ba.is_default)) WHERE p.id=$1`,
         [id],
       )
     ).rows[0];
@@ -1138,14 +1197,18 @@ export class PurchasesService implements OnModuleInit {
       refunded: refunded.toString(),
       reference: p.reference,
       allocations:
-        p.status === 'posted'
-          ? al.map((x) => ({ billId: x.bill_id, bill: x.number, amount: String(x.amount) }))
-          : p.allocations,
-      unallocated: p.expense_account_id
-        ? '0'
-        : p.status === 'posted'
-          ? (BigInt(p.amount) - applied - refunded).toString()
-          : String(p.amount),
+        p.status === 'draft'
+          ? p.allocations
+          : al.map((x) => ({ billId: x.bill_id, bill: x.number, amount: String(x.amount) })),
+      reversedAt: p.reversed_at ? new Date(p.reversed_at).toISOString() : null,
+      reversedBy: (p.reversed_by_name as string | null) ?? null,
+      reversalReason: (p.reversal_reason as string | null) ?? null,
+      unallocated:
+        p.expense_account_id || p.status === 'reversed'
+          ? '0'
+          : p.status === 'posted'
+            ? (BigInt(p.amount) - applied - refunded).toString()
+            : String(p.amount),
       entryId: p.entry_id,
     };
   }

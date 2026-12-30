@@ -148,7 +148,17 @@ describe('Nigeria tax compliance & NRS e-invoicing (phase 17)', () => {
     // Create and issue a sales invoice
     const inv = await sale(c, custId, '100000');
 
-    // 1. Submit to NRS e-invoicing
+    // without the seller's own tax number there is no valid e-invoice
+    const body = { sourceType: 'sales_invoice', sourceId: inv.id, accessPoint: 'nrs_sandbox' };
+    const none = await P.post(c.token, '/accounting/tax-compliance/e-invoices', body).expect(422);
+    expect(none.body.code).toBe('COMPANY_TAX_ID_REQUIRED');
+    await P.http
+      .patch('/org/settings')
+      .set({ Authorization: `Bearer ${c.token}` })
+      .send({ companyTaxId: '12345678-0001' })
+      .expect(204);
+
+    // 1. Prepare the structured invoice
     const sub1 = (
       await P.post(c.token, '/accounting/tax-compliance/e-invoices', {
         sourceType: 'sales_invoice',
@@ -158,6 +168,15 @@ describe('Nigeria tax compliance & NRS e-invoicing (phase 17)', () => {
     ).body;
     expect(sub1.status).toBe('pending');
     expect(sub1.attemptCount).toBe(1);
+    const payload = await P.asBusiness(
+      c.id,
+      async (tx) =>
+        (await tx.query(`SELECT payload FROM fiscal_invoice_submissions WHERE id = $1`, [sub1.id]))
+          .rows[0].payload,
+    );
+    expect(payload.supplier.tin).toBe('12345678-0001');
+    expect(payload.lines).toHaveLength(1);
+    expect(payload.lines[0].totalKobo).toBe(payload.totalsKobo.total);
 
     // 2. NRS rejects first attempt
     const rej = (

@@ -138,6 +138,16 @@ describe('money in other currencies', () => {
     expect(await balance(c, 'FX_LOSS')).toBe(10000000n);
     expect((await account(c, bank.id)).balance).toBe('410000');
     await agrees(c);
+
+    // the bank returns it: the dollars, the bill and the exchange loss are all as they were before
+    await P.post(c.token, `/accounting/supplier-payments/${pay.id}/reverse`, {
+      reason: 'Returned by the bank',
+    }).expect(200);
+    expect(await balance(c, 'FX_LOSS')).toBe(0n);
+    expect((await account(c, bank.id)).balance).toBe('500000');
+    const owed = (await P.get(c.token, `/accounting/bills/${d.id}`).expect(200)).body;
+    expect(owed.foreign.outstanding).toBe('100000');
+    await agrees(c);
   });
 
   it('brings open balances to the rate of the day, once, and gives it back when they are paid', async () => {

@@ -506,6 +506,9 @@ export interface SupplierPayment extends Omit<SupplierPaymentRow, 'bank'> {
   /** kept back for the tax authority, out of `amount` */
   wht?: string;
   refunded?: string;
+  reversedAt?: string | null;
+  reversedBy?: string | null;
+  reversalReason?: string | null;
 }
 
 export interface Requisition {

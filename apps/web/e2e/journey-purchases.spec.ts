@@ -73,6 +73,21 @@ test.describe('buying: supplier, bill, payment with approval', () => {
     await page.getByRole('link', { name: /BILL-/ }).first().click();
     await expect(page.getByTestId('unpaid')).toHaveText('₦0.00');
     await expect(page.getByText('Payments and credits')).toBeVisible();
+
+    // the bank returns the money: the payment is reversed and the bill is owed again
+    await page.goto('/accounting/supplier-payments');
+    await page.getByRole('link', { name: /^PAY-/ }).click();
+    await page.getByRole('button', { name: 'Reverse payment' }).click();
+    await expect(page.getByRole('button', { name: 'Confirm reversal' })).toBeDisabled();
+    await page.getByLabel('Reason for reversal').fill('Returned by the bank');
+    await expectAccessible(page);
+    await page.getByRole('button', { name: 'Confirm reversal' }).click();
+    await expect(page.getByText(/^Reversed on .*Returned by the bank$/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Reverse payment' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Make payment' })).toHaveCount(0);
+    await page.goto('/accounting/bills');
+    await page.getByRole('link', { name: /BILL-/ }).first().click();
+    await expect(page.getByTestId('unpaid')).toHaveText('₦107,500.00');
     await ctx.close();
   });
 

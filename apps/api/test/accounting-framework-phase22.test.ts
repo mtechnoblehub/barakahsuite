@@ -3,9 +3,11 @@ import {
   accBalance,
   accountId,
   agrees,
+  balance,
   company,
   P,
   postJournal,
+  stockItem,
   TODAY,
 } from './framework-helpers.js';
 
@@ -80,33 +82,33 @@ describe('accounting module v2.0 completion (phase 22)', () => {
 
   it('AT60: tracks manufacturing WIP, overhead absorption and expenses abnormal waste (TX083-TX086)', async () => {
     const c = await company('AT60-Manufacturing');
-    const raw = await accountId(c, `code = '1302'`);
     const wip = await accountId(c, `code = '1303'`);
-    const finished = await accountId(c, `code = '1304'`);
     const waste = await accountId(c, `code = '5206'`);
     const capital = await accountId(c, `code = '3101'`);
+    const dates = await stockItem(c, 'Loose dates (kg)');
+    const packs = await stockItem(c, 'Packaged Dates 500g');
 
-    // Seed raw materials ₦50,000
-    await postJournal(c, {
-      date: TODAY,
-      memo: 'Opening raw materials',
-      type: 'J02',
-      lines: [
-        { accountId: raw, debit: '5000000' },
-        { accountId: capital, credit: '5000000' },
-      ],
-    });
-
-    // Issue ₦30,000 raw materials to WIP (TX083)
-    const batch = (
-      await P.post(c.token, '/accounting/v2-extras/production', {
-        productName: 'Packaged Dates 500g',
+    // 100 kg in stock at ₦500 each
+    await P.post(c.token, '/inventory/stock-entries', {
+      kind: 'opening',
+      entryDate: TODAY,
+      contraAccountId: capital,
+      lines: [{ itemId: dates, quantity: '100', unitCost: '50000' }],
+    }).expect(201);
+    const start = (quantity: string) =>
+      P.post(c.token, '/accounting/v2-extras/production', {
+        productItemId: packs,
         date: TODAY,
-        rawMaterialsKobo: '3000000',
-      }).expect(201)
-    ).body;
+        materials: [{ itemId: dates, quantity }],
+      });
+    // a batch cannot use what the business does not have
+    expect((await start('101').expect(409)).body.code).toBe('INSUFFICIENT_STOCK');
+
+    // Issue 60 kg, ₦30,000, to WIP (TX083)
+    const batch = (await start('60').expect(201)).body;
+    expect(batch.rawMaterialsKobo).toBe('3000000');
     expect(await accBalance(c, wip)).toBe(3_000_000n);
-    expect(await accBalance(c, raw)).toBe(2_000_000n);
+    expect(await balance(c, 'INVENTORY')).toBe(2_000_000n);
 
     // Allocate ₦10,000 eligible production overhead (TX084)
     await P.post(c.token, `/accounting/v2-extras/production/${batch.id}/overhead`, {
@@ -116,14 +118,27 @@ describe('accounting module v2.0 completion (phase 22)', () => {
     }).expect(201);
     expect(await accBalance(c, wip)).toBe(4_000_000n);
 
-    // Complete batch with ₦5,000 abnormal waste -> ₦35,000 finished goods, ₦5,000 waste expense, WIP = 0!
+    // Complete batch with ₦5,000 abnormal waste -> 110 packs worth ₦35,000, ₦5,000 waste expense, WIP = 0!
+    // 35,000 does not divide by 110: 20 kobo is left over and written off with the waste
     await P.post(c.token, `/accounting/v2-extras/production/${batch.id}/complete`, {
       date: TODAY,
       abnormalWasteKobo: '500000',
+      finishedQuantity: '110',
     }).expect(200);
     expect(await accBalance(c, wip)).toBe(0n);
-    expect(await accBalance(c, finished)).toBe(3_500_000n);
-    expect(await accBalance(c, waste)).toBe(500_000n);
+    expect(await accBalance(c, waste)).toBe(500_020n);
+    expect(await balance(c, 'INVENTORY')).toBe(2_000_000n + 3_499_980n);
+    const inStock = await P.asBusiness(
+      c.id,
+      async (tx) =>
+        (
+          await tx.query(
+            `SELECT SUM(quantity_milli)::text AS q, SUM(value)::text AS v FROM stock_balances WHERE item_id = $1`,
+            [packs],
+          )
+        ).rows[0],
+    );
+    expect(inStock).toEqual({ q: '110000', v: '3499980' });
     await agrees(c);
   });
 

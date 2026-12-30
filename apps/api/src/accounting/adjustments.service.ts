@@ -24,6 +24,7 @@ import {
   lagosDate,
   type LaterMapping,
   lockContact,
+  naira,
   nextNumber,
 } from './shared.js';
 
@@ -60,8 +61,6 @@ interface Plan {
 }
 
 const APPROVE = 'accounting:payment:approve';
-const naira = (k: bigint) =>
-  `₦${(k / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',')}.${(k % 100n).toString().padStart(2, '0')}`;
 
 /** Someone else has to agree, unless nobody else in the business can. */
 export async function assertSecondPerson(tx: Tx, userId: string, askedBy: string | null) {

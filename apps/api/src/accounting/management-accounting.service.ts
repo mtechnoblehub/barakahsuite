@@ -16,9 +16,11 @@ import {
   computeBreakEven,
 } from '@barakah/contracts';
 import type { z } from 'zod';
+import { AssetsService } from '../assets/assets.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
+import { PostingRequestsService } from './posting-requests.service.js';
 import { bankCodeFor, fail, nextNumber } from './shared.js';
 
 interface Actor {
@@ -33,7 +35,16 @@ export class ManagementAccountingService {
     @Inject(DbService) private readonly db: DbService,
     @Inject(PostingEngine) private readonly posting: PostingEngine,
     @Inject(AuditService) private readonly audit: AuditService,
-  ) {}
+    @Inject(AssetsService) private readonly assets: AssetsService,
+    @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
+  ) {
+    this.requests.handle('lease', (tx, a, i: z.infer<typeof createLeaseSchema>) =>
+      this.createLeaseIn(tx, a, i),
+    );
+    this.requests.handle('revaluation', (tx, a, i: z.infer<typeof assetRevaluationSchema>) =>
+      this.recordRevaluationIn(tx, a, i),
+    );
+  }
 
   private async accountByCode(tx: Tx, code: string) {
     const r = (
@@ -196,6 +207,7 @@ export class ManagementAccountingService {
           accumulatedKobo: String(c.accumulated_kobo),
           status: c.status as 'in_progress' | 'commissioned' | 'cancelled',
           commissionedDate: (c.cd as string | null) ?? null,
+          assetId: (c.asset_id as string | null) ?? null,
         })),
         revaluations: revals.rows.map((r) => ({
           id: r.id as string,
@@ -323,59 +335,64 @@ export class ManagementAccountingService {
   // ------------------------------------------------------------------ IFRS 16 Leases (AT64, TX101-TX103)
 
   createLease(a: Actor, input: z.infer<typeof createLeaseSchema>) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      const rouAcc = await this.accountByCode(tx, '1606');
-      const rouDepAcc = await this.accountByCode(tx, '1611');
-      const liabAcc = await this.accountByCode(tx, '2303');
-      const costAcc = await this.accountByCode(tx, '7304');
+    return this.requests.submit(a, 'lease', input, {
+      title: `${input.title} (${input.lessorName})`,
+      amount: BigInt(input.initialValueKobo),
+    });
+  }
 
-      const id = randomUUID();
-      const number = await nextNumber(tx, a.tenantId, 'lease_contract', 'LSE-');
-      const val = BigInt(input.initialValueKobo);
+  private async createLeaseIn(tx: Tx, a: Actor, input: z.infer<typeof createLeaseSchema>) {
+    const rouAcc = await this.accountByCode(tx, '1606');
+    const rouDepAcc = await this.accountByCode(tx, '1611');
+    const liabAcc = await this.accountByCode(tx, '2303');
+    const costAcc = await this.accountByCode(tx, '7304');
 
-      // TX101: Dr 1606 Right-of-use asset / Cr 2303 Recognised lease liability
-      const entry = await this.posting.post(tx, a.tenantId, {
-        entryDate: input.commencementDate,
-        sourceType: 'lease_recognition',
-        sourceId: id,
-        currency: 'NGN',
-        memo: `Lease initial recognition ${number}: ${input.title}`,
-        postedBy: a.userId,
-        journalType: 'J16',
-        lines: [
-          { accountCode: rouAcc.code, debit: val },
-          { accountCode: liabAcc.code, credit: val },
-        ],
-      });
+    const id = randomUUID();
+    const number = await nextNumber(tx, a.tenantId, 'lease_contract', 'LSE-');
+    const val = BigInt(input.initialValueKobo);
 
-      await tx.query(
-        `INSERT INTO lease_contracts
+    // TX101: Dr 1606 Right-of-use asset / Cr 2303 Recognised lease liability
+    const entry = await this.posting.post(tx, a.tenantId, {
+      entryDate: input.commencementDate,
+      sourceType: 'lease_recognition',
+      sourceId: id,
+      currency: 'NGN',
+      memo: `Lease initial recognition ${number}: ${input.title}`,
+      postedBy: a.userId,
+      journalType: 'J16',
+      lines: [
+        { accountCode: rouAcc.code, debit: val },
+        { accountCode: liabAcc.code, credit: val },
+      ],
+    });
+
+    await tx.query(
+      `INSERT INTO lease_contracts
            (id, tenant_id, number, title, lessor_name, commencement_date, term_months,
             rou_asset_account_id, rou_accum_dep_account_id, liability_account_id, cost_account_id,
             initial_value_kobo, carrying_liability_kobo, monthly_payment_kobo, initial_entry_id, notes, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16)`,
-        [
-          id,
-          a.tenantId,
-          number,
-          input.title,
-          input.lessorName,
-          input.commencementDate,
-          input.termMonths,
-          rouAcc.id,
-          rouDepAcc.id,
-          liabAcc.id,
-          costAcc.id,
-          val.toString(),
-          input.monthlyPaymentKobo,
-          entry.id,
-          input.notes ?? null,
-          a.userId,
-        ],
-      );
+      [
+        id,
+        a.tenantId,
+        number,
+        input.title,
+        input.lessorName,
+        input.commencementDate,
+        input.termMonths,
+        rouAcc.id,
+        rouDepAcc.id,
+        liabAcc.id,
+        costAcc.id,
+        val.toString(),
+        input.monthlyPaymentKobo,
+        entry.id,
+        input.notes ?? null,
+        a.userId,
+      ],
+    );
 
-      return { id, number, initialEntryId: entry.id };
-    });
+    return { id, number, initialEntryId: entry.id };
   }
 
   recordLeasePayment(a: Actor, leaseId: string, input: z.infer<typeof leasePaymentSchema>) {
@@ -636,18 +653,34 @@ export class ManagementAccountingService {
           { accountCode: p.cwip_code as string, credit: total },
         ],
       });
+      // from here on it is depreciated with everything else in the register
+      const asset = await this.assets.registerBuilt(tx, a, {
+        accountId: p.target_account_id as string,
+        categoryId: input.categoryId,
+        code: input.assetCode ?? (p.number as string),
+        name: p.title as string,
+        cost: total,
+        date: input.date,
+        usefulLifeMonths: input.usefulLifeMonths,
+        residual:
+          input.residualValueKobo === undefined ? undefined : BigInt(input.residualValueKobo),
+        entryId: entry.id,
+        notes: `Built as project ${p.number}`,
+      });
 
       await tx.query(
         `UPDATE capital_wip_projects
-            SET status = 'commissioned', commissioned_date = $2, commission_entry_id = $3, updated_at = now()
+            SET status = 'commissioned', commissioned_date = $2, commission_entry_id = $3, asset_id = $4, updated_at = now()
           WHERE id = $1`,
-        [projectId, input.date, entry.id],
+        [projectId, input.date, entry.id, asset.id],
       );
       return {
         projectId,
         status: 'commissioned' as const,
         commissionedKobo: total.toString(),
         entryId: entry.id,
+        assetId: asset.id,
+        assetCode: asset.code,
       };
     });
   }
@@ -655,89 +688,98 @@ export class ManagementAccountingService {
   // ------------------------------------------------------------------ PPE Revaluation & Impairment (AT98, TX094-TX095)
 
   recordRevaluation(a: Actor, input: z.infer<typeof assetRevaluationSchema>) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      const asset = (
-        await tx.query(
-          `SELECT id, code, type, is_active, COALESCE((flags->>'header')::boolean, false) AS is_header
-             FROM accounts WHERE id = $1`,
-          [input.assetAccountId],
-        )
-      ).rows[0];
-      if (!asset || !asset.is_active || asset.is_header || asset.type !== 'asset') {
-        throw fail('INVALID_ASSET_ACCOUNT', 422, 'Select an active fixed asset account');
-      }
+    return this.requests.submit(a, 'revaluation', input, {
+      title: `${input.kind === 'impairment' ? 'Impairment' : 'Upward revaluation'} by ${input.valuer}: ${input.basis}`,
+      amount: BigInt(input.amountKobo),
+    });
+  }
 
-      const id = randomUUID();
-      const number = await nextNumber(tx, a.tenantId, 'asset_revaluation', 'REV-');
-      const amt = BigInt(input.amountKobo);
-
-      let entryId: string;
-      if (input.kind === 'revaluation_up') {
-        // TX095 (J46): Dr Asset / Cr 3110 Revaluation reserves (OCI — never inflates P&L!)
-        const revReserve = await this.accountByCode(tx, '3110');
-        const entry = await this.posting.post(tx, a.tenantId, {
-          entryDate: input.date,
-          sourceType: 'asset_revaluation',
-          sourceId: id,
-          currency: 'NGN',
-          memo: `PPE upward revaluation ${number} by ${input.valuer}`,
-          postedBy: a.userId,
-          journalType: 'J46',
-          lines: [
-            { accountCode: asset.code as string, debit: amt },
-            { accountCode: revReserve.code, credit: amt },
-          ],
-        });
-        entryId = entry.id;
-      } else {
-        // TX094 (J40): Dr 6503 Asset impairment / Cr 1513 Accumulated PPE impairment
-        const impExp = await this.accountByCode(tx, '6503');
-        const impAccum = await this.accountByCode(tx, '1513');
-        const entry = await this.posting.post(tx, a.tenantId, {
-          entryDate: input.date,
-          sourceType: 'asset_impairment',
-          sourceId: id,
-          currency: 'NGN',
-          memo: `PPE impairment ${number} by ${input.valuer}`,
-          postedBy: a.userId,
-          journalType: 'J40',
-          lines: [
-            { accountCode: impExp.code, debit: amt },
-            { accountCode: impAccum.code, credit: amt },
-          ],
-        });
-        entryId = entry.id;
-      }
-
+  private async recordRevaluationIn(
+    tx: Tx,
+    a: Actor,
+    input: z.infer<typeof assetRevaluationSchema>,
+  ) {
+    const asset = (
       await tx.query(
-        `INSERT INTO asset_revaluations
+        `SELECT id, code, type, is_active, COALESCE((flags->>'header')::boolean, false) AS is_header
+             FROM accounts WHERE id = $1`,
+        [input.assetAccountId],
+      )
+    ).rows[0];
+    if (!asset || !asset.is_active || asset.is_header || asset.type !== 'asset') {
+      throw fail('INVALID_ASSET_ACCOUNT', 422, 'Select an active fixed asset account');
+    }
+
+    const id = randomUUID();
+    const number = await nextNumber(tx, a.tenantId, 'asset_revaluation', 'REV-');
+    const amt = BigInt(input.amountKobo);
+
+    let entryId: string;
+    if (input.kind === 'revaluation_up') {
+      // TX095 (J46): Dr Asset / Cr 3110 Revaluation reserves (OCI — never inflates P&L!)
+      const revReserve = await this.accountByCode(tx, '3110');
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'asset_revaluation',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `PPE upward revaluation ${number} by ${input.valuer}`,
+        postedBy: a.userId,
+        journalType: 'J46',
+        lines: [
+          { accountCode: asset.code as string, debit: amt },
+          { accountCode: revReserve.code, credit: amt },
+        ],
+      });
+      entryId = entry.id;
+    } else {
+      // TX094 (J40): Dr 6503 Asset impairment / Cr 1513 Accumulated PPE impairment
+      const impExp = await this.accountByCode(tx, '6503');
+      const impAccum = await this.accountByCode(tx, '1513');
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'asset_impairment',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `PPE impairment ${number} by ${input.valuer}`,
+        postedBy: a.userId,
+        journalType: 'J40',
+        lines: [
+          { accountCode: impExp.code, debit: amt },
+          { accountCode: impAccum.code, credit: amt },
+        ],
+      });
+      entryId = entry.id;
+    }
+
+    await tx.query(
+      `INSERT INTO asset_revaluations
            (id, tenant_id, number, kind, asset_account_id, valuation_date, amount_kobo, valuer, basis, entry_id, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [
-          id,
-          a.tenantId,
-          number,
-          input.kind,
-          input.assetAccountId,
-          input.date,
-          amt.toString(),
-          input.valuer,
-          input.basis,
-          entryId,
-          a.userId,
-        ],
-      );
+      [
+        id,
+        a.tenantId,
+        number,
+        input.kind,
+        input.assetAccountId,
+        input.date,
+        amt.toString(),
+        input.valuer,
+        input.basis,
+        entryId,
+        a.userId,
+      ],
+    );
 
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: `asset_${input.kind}`,
-        category: 'financial',
-        entityType: 'asset_revaluation',
-        entityId: id,
-        summary: `${number}: ${input.kind} of ${amt} kobo (${input.valuer})`,
-      });
-
-      return { id, number, kind: input.kind, amountKobo: amt.toString(), entryId };
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: `asset_${input.kind}`,
+      category: 'financial',
+      entityType: 'asset_revaluation',
+      entityId: id,
+      summary: `${number}: ${input.kind} of ${amt} kobo (${input.valuer})`,
     });
+
+    return { id, number, kind: input.kind, amountKobo: amt.toString(), entryId };
   }
 }

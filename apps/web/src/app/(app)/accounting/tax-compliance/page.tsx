@@ -21,6 +21,9 @@ import {
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { PostingRequests, savedMessage, type MaybeRequested } from '@/components/posting-requests';
+import { ActionForm, type FormAction, reverseAction } from '@/components/action-form';
+import { EInvoiceModal } from '@/components/e-invoice-modal';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -88,6 +91,8 @@ export default function TaxCompliancePage() {
     enabled: allowed,
   });
 
+  const [action, setAction] = useState<FormAction | null>(null);
+  const [preparing, setPreparing] = useState(false);
   const [showNewFiling, setShowNewFiling] = useState(false);
   const [taxType, setTaxType] = useState<TaxFilingType>('cit');
   const [periodLabel, setPeriodLabel] = useState('FY2026');
@@ -114,7 +119,7 @@ export default function TaxCompliancePage() {
     <>
       <PageHead
         title="Nigeria tax compliance & e-invoicing"
-        sub="Manage effective-dated CIT and Development Levy filings, IAS 12 deferred tax schedules, and NRS structured e-invoice submissions."
+        sub="Manage effective-dated CIT and Development Levy filings, IAS 12 deferred tax schedules, and the e-invoice records prepared for NRS."
         actions={
           <div className="actions">
             {canCreate && (
@@ -130,6 +135,9 @@ export default function TaxCompliancePage() {
           </div>
         }
       />
+      {can('accounting:journal:read') && (
+        <PostingRequests kinds={['tax_accrual', 'deferred_tax']} />
+      )}
 
       {q.isPending ? (
         <Skeleton lines={5} />
@@ -195,18 +203,49 @@ export default function TaxCompliancePage() {
                                 loading={submit.pending}
                                 onClick={() =>
                                   void submit.run(async () => {
-                                    await api(`/accounting/tax-compliance/filings/${f.id}/accrue`, {
-                                      method: 'POST',
-                                      body: { date: today() },
-                                    });
+                                    const r = await api<MaybeRequested>(
+                                      `/accounting/tax-compliance/filings/${f.id}/accrue`,
+                                      {
+                                        method: 'POST',
+                                        body: { date: today() },
+                                      },
+                                    );
                                     await qc.invalidateQueries();
-                                    toast(`${f.number} accrued to ledger`, 'success');
+                                    toast(
+                                      savedMessage(r, `${f.number} accrued to ledger`),
+                                      'success',
+                                    );
                                   })
                                 }
                               >
                                 Accrue
                               </Button>
                             )}
+                          {canApprove && !['filed', 'paid', 'cancelled'].includes(f.status) && (
+                            <Button
+                              small
+                              variant="ghost"
+                              onClick={() =>
+                                setAction({
+                                  title: `Mark ${f.number} as filed`,
+                                  intro: `${f.taxLabel}, ${f.periodLabel}. Do this after you have sent the return yourself.`,
+                                  path: `/accounting/tax-compliance/filings/${f.id}/file`,
+                                  submit: 'Mark as filed',
+                                  done: `${f.number} marked as filed`,
+                                  fields: [
+                                    {
+                                      name: 'filingReference',
+                                      label: 'Reference from the tax authority',
+                                      min: 2,
+                                    },
+                                    { name: 'filedDate', label: 'Date filed', kind: 'date' },
+                                  ],
+                                })
+                              }
+                            >
+                              Mark as filed
+                            </Button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -244,6 +283,9 @@ export default function TaxCompliancePage() {
                       <th>Type</th>
                       <th className="num-col">Deferred tax</th>
                       <th>Status</th>
+                      <th>
+                        <span className="visually-hidden">Action</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -265,6 +307,26 @@ export default function TaxCompliancePage() {
                             {d.status}
                           </Badge>
                         </td>
+                        <td>
+                          {d.status === 'posted' && canJournalApprove && (
+                            <Button
+                              small
+                              variant="ghost"
+                              onClick={() =>
+                                setAction(
+                                  reverseAction(
+                                    `Reverse ${d.title}`,
+                                    `/accounting/tax-compliance/deferred-tax/${d.id}/reverse`,
+                                    'An opposite entry is posted and the position before it stands again.',
+                                    'Deferred tax reversed',
+                                  ),
+                                )
+                              }
+                            >
+                              Reverse
+                            </Button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -273,11 +335,19 @@ export default function TaxCompliancePage() {
             )}
           </Card>
 
-          <Card title="NRS structured e-invoicing submissions (AT53)">
+          <Card title="E-invoices prepared for NRS (AT53)">
+            {can('accounting:invoice:approve') && (
+              <div className="actions">
+                <Button small onClick={() => setPreparing(true)}>
+                  Prepare an e-invoice
+                </Button>
+              </div>
+            )}
             {q.data.fiscalInvoices.length === 0 ? (
               <p className="muted small">
-                No structured fiscal invoices submitted yet. Issued invoices and credit notes can be
-                submitted via the NRS e-invoicing API with automatic IRN idempotency.
+                No e-invoices prepared yet. Issued invoices and credit notes can be prepared in the
+                NRS layout and kept here. They are not sent to NRS: that needs an approved access
+                point provider, which is not connected yet.
               </p>
             ) : (
               <div className="table-wrap" tabIndex={0} role="region" aria-label="Fiscal invoices">
@@ -289,6 +359,9 @@ export default function TaxCompliancePage() {
                       <th>Access point</th>
                       <th>Attempts</th>
                       <th>Status</th>
+                      <th>
+                        <span className="visually-hidden">Action</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -318,6 +391,50 @@ export default function TaxCompliancePage() {
                           )}
                           {e.rejectionReason && (
                             <div className="muted small">{e.rejectionReason}</div>
+                          )}
+                        </td>
+                        <td>
+                          {e.status !== 'accepted' && can('accounting:invoice:approve') && (
+                            <Button
+                              small
+                              variant="ghost"
+                              onClick={() =>
+                                setAction({
+                                  title: `Answer for ${e.sourceNumber}`,
+                                  intro:
+                                    'If you sent this e-invoice to NRS another way, keep their answer here.',
+                                  path: `/accounting/tax-compliance/e-invoices/${e.id}/response`,
+                                  submit: 'Save answer',
+                                  done: 'Answer saved',
+                                  fields: [
+                                    {
+                                      name: 'status',
+                                      label: 'Answer',
+                                      kind: 'select',
+                                      value: 'accepted',
+                                      options: [
+                                        { value: 'accepted', label: 'Accepted' },
+                                        { value: 'rejected', label: 'Rejected' },
+                                      ],
+                                    },
+                                    {
+                                      name: 'authorityReference',
+                                      label: 'Reference from NRS',
+                                      min: 2,
+                                      when: (v) => v.status === 'accepted',
+                                    },
+                                    {
+                                      name: 'rejectionReason',
+                                      label: 'Reason given',
+                                      min: 3,
+                                      when: (v) => v.status === 'rejected',
+                                    },
+                                  ],
+                                })
+                              }
+                            >
+                              Record answer
+                            </Button>
                           )}
                         </td>
                       </tr>
@@ -475,7 +592,7 @@ export default function TaxCompliancePage() {
             onSubmit={(e) => {
               e.preventDefault();
               void submit.run(async () => {
-                await api('/accounting/tax-compliance/deferred-tax', {
+                const r = await api<MaybeRequested>('/accounting/tax-compliance/deferred-tax', {
                   method: 'POST',
                   body: {
                     asOfDate: today(),
@@ -491,7 +608,7 @@ export default function TaxCompliancePage() {
                 await qc.invalidateQueries();
                 setShowNewDt(false);
                 setDtTitle('');
-                toast('Deferred tax posted', 'success');
+                toast(savedMessage(r, 'Deferred tax posted'), 'success');
               });
             }}
           >
@@ -587,6 +704,8 @@ export default function TaxCompliancePage() {
           </form>
         </Modal>
       )}
+      {action && <ActionForm key={action.path} action={action} onClose={() => setAction(null)} />}
+      {preparing && <EInvoiceModal onClose={() => setPreparing(false)} />}
     </>
   );
 }

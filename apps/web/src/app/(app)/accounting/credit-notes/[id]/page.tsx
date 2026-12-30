@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { use } from 'react';
 import { CreditRefund } from '@/components/credit-refund';
+import { UseCredit } from '@/components/use-credit';
 import { DeleteDraft } from '@/components/confirm';
 import { api, apiFile, saveFile } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
@@ -77,6 +78,24 @@ export default function CreditNotePage({ params }: { params: Promise<{ id: strin
                 }
               >
                 Download PDF
+              </Button>
+            )}
+            {c.status === 'issued' && can('accounting:invoice:approve') && (
+              <Button
+                variant="secondary"
+                loading={act.pending}
+                onClick={() =>
+                  void act.run(async () => {
+                    await api('/accounting/tax-compliance/e-invoices', {
+                      method: 'POST',
+                      body: { sourceType: 'credit_note', sourceId: c.id },
+                    });
+                    await qc.invalidateQueries();
+                    toast('E-invoice prepared. It is kept under Tax compliance, not sent to NRS.');
+                  })
+                }
+              >
+                Prepare e-invoice
               </Button>
             )}
           </>
@@ -169,6 +188,9 @@ export default function CreditNotePage({ params }: { params: Promise<{ id: strin
               </div>
             </dl>
           </Card>
+          {c.status === 'issued' && (
+            <UseCredit source="credit_note" id={c.id} left={c.unapplied} party={c.contact} />
+          )}
           {c.status === 'issued' && (
             <CreditRefund
               sourceType="credit_note"

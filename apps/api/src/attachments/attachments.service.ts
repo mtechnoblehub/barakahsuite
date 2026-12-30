@@ -35,13 +35,23 @@ const ownOrManaged = (table: string) => async (tx: Tx, a: { userId: string }, id
     ).rowCount,
   );
 
+/** In the books, and not yet older than the number of years the company keeps its records. */
+const retained = (date: string, posted: string) =>
+  `${posted} AND ${date} > CURRENT_DATE - make_interval(years => (SELECT tax_retention_years FROM tenant_settings)::int)`;
+
 export const ATTACHABLE: Record<string, Attachable> = {
   invoice: {
     table: 'sales_invoices',
     read: 'accounting:invoice:read',
     write: 'accounting:invoice:edit',
+    keptWhen: retained('issue_date', `status <> 'draft'`),
   },
-  bill: { table: 'bills', read: 'accounting:bill:read', write: 'accounting:bill:edit' },
+  bill: {
+    table: 'bills',
+    read: 'accounting:bill:read',
+    write: 'accounting:bill:edit',
+    keptWhen: retained('bill_date', `status <> 'draft'`),
+  },
   requisition: {
     table: 'requisitions',
     read: 'accounting:requisition:read',
@@ -68,6 +78,7 @@ export const ATTACHABLE: Record<string, Attachable> = {
     table: 'supplier_payments',
     read: 'accounting:payment:read',
     write: 'accounting:payment:create',
+    keptWhen: retained('payment_date', `status <> 'draft'`),
   },
   employee: {
     table: 'employees',

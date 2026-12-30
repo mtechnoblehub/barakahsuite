@@ -12,6 +12,7 @@ import {
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { ActionForm, type FormAction } from '@/components/action-form';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -59,6 +60,11 @@ interface InstitutionalOverview {
   }>;
 }
 
+const MANDATES = [
+  { value: 'unrestricted', label: 'Unrestricted' },
+  { value: 'restricted', label: 'Restricted' },
+];
+
 const today = () => new Date().toISOString().slice(0, 10);
 
 export default function InstitutionalIslamicPage() {
@@ -74,6 +80,8 @@ export default function InstitutionalIslamicPage() {
     enabled: allowed,
   });
 
+  const [action, setAction] = useState<FormAction | null>(null);
+  const canApprove = can('islamic:financing:approve');
   const [showAum, setShowAum] = useState(false);
   const [clientName, setClientName] = useState('');
   const [custodian, setCustodian] = useState('');
@@ -89,6 +97,10 @@ export default function InstitutionalIslamicPage() {
       </Alert>
     );
   }
+
+  const poolOptions = (q.data?.pools ?? [])
+    .filter((p) => p.status === 'active')
+    .map((p) => ({ value: p.id, label: `${p.number} ${p.name}` }));
 
   return (
     <>
@@ -120,6 +132,46 @@ export default function InstitutionalIslamicPage() {
           )}
 
           <Card title="Quasi-equity / investment accounts (FAS 45 · 3601)">
+            {canApprove && q.data.aaoifiEnabled && (
+              <div className="actions">
+                <Button
+                  small
+                  onClick={() =>
+                    setAction({
+                      title: 'New investment account',
+                      path: '/islamic/institutional/quasi-equity',
+                      submit: 'Open account',
+                      done: 'Investment account opened',
+                      fields: [
+                        { name: 'investorName', label: 'Investor', min: 2 },
+                        {
+                          name: 'poolId',
+                          label: 'Pool',
+                          kind: 'select',
+                          optional: true,
+                          options: poolOptions,
+                        },
+                        {
+                          name: 'mandate',
+                          label: 'Mandate',
+                          kind: 'select',
+                          value: 'unrestricted',
+                          options: MANDATES,
+                        },
+                        {
+                          name: 'profitShareBp',
+                          label: 'Investor’s share of profit (%)',
+                          kind: 'percent',
+                        },
+                        { name: 'shariahRef', label: 'Shariah approval reference', min: 2 },
+                      ],
+                    })
+                  }
+                >
+                  New investment account
+                </Button>
+              </div>
+            )}
             {q.data.quasiEquityAccounts.length === 0 ? (
               <p className="muted small">No quasi-equity accounts recorded yet.</p>
             ) : (
@@ -133,6 +185,9 @@ export default function InstitutionalIslamicPage() {
                       <th>Shariah Ref</th>
                       <th className="num-col">Balance</th>
                       <th>Status</th>
+                      <th>
+                        <span className="visually-hidden">Action</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -154,6 +209,47 @@ export default function InstitutionalIslamicPage() {
                             {a.status}
                           </Badge>
                         </td>
+                        <td>
+                          {canApprove && q.data.aaoifiEnabled && a.status === 'active' && (
+                            <Button
+                              small
+                              variant="secondary"
+                              onClick={() =>
+                                setAction({
+                                  title: `Money in or out of ${a.number}`,
+                                  intro: a.investorName,
+                                  path: `/islamic/institutional/quasi-equity/${a.id}/movements`,
+                                  submit: 'Record',
+                                  done: 'Recorded',
+                                  fields: [
+                                    {
+                                      name: 'kind',
+                                      label: 'What happened',
+                                      kind: 'select',
+                                      value: 'subscription',
+                                      options: [
+                                        {
+                                          value: 'subscription',
+                                          label: 'The investor put money in',
+                                        },
+                                        {
+                                          value: 'redemption',
+                                          label: 'The investor took money out',
+                                        },
+                                      ],
+                                    },
+                                    { name: 'date', label: 'Date', kind: 'date' },
+                                    { name: 'amountKobo', label: 'Amount (₦)', kind: 'money' },
+                                    { name: 'bankAccountId', label: 'Bank account', kind: 'bank' },
+                                    { name: 'notes', label: 'Notes', optional: true },
+                                  ],
+                                })
+                              }
+                            >
+                              Money in or out
+                            </Button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -163,6 +259,74 @@ export default function InstitutionalIslamicPage() {
           </Card>
 
           <Card title="Investment pools & PER/IRR reserves (FAS 47 · 3602–3603)">
+            {canApprove && q.data.aaoifiEnabled && (
+              <div className="actions">
+                <Button
+                  small
+                  onClick={() =>
+                    setAction({
+                      title: 'New investment pool',
+                      path: '/islamic/institutional/pools',
+                      submit: 'Create pool',
+                      done: 'Pool created',
+                      fields: [
+                        { name: 'name', label: 'Pool name', min: 2 },
+                        {
+                          name: 'mandate',
+                          label: 'Mandate',
+                          kind: 'select',
+                          value: 'unrestricted',
+                          options: MANDATES,
+                        },
+                        {
+                          name: 'assetAccountId',
+                          label: 'Account its investments are kept in',
+                          kind: 'account',
+                          types: ['asset'],
+                        },
+                        { name: 'shariahApprovalRef', label: 'Shariah approval reference', min: 2 },
+                        { name: 'notes', label: 'Notes', optional: true },
+                      ],
+                    })
+                  }
+                >
+                  New pool
+                </Button>
+                {poolOptions.length > 1 && (
+                  <Button
+                    small
+                    variant="secondary"
+                    onClick={() =>
+                      setAction({
+                        title: 'Move money between pools',
+                        path: '/islamic/institutional/pools/transfer',
+                        submit: 'Move',
+                        done: 'Moved between the pools',
+                        fields: [
+                          {
+                            name: 'sourcePoolId',
+                            label: 'From',
+                            kind: 'select',
+                            options: poolOptions,
+                          },
+                          {
+                            name: 'destinationPoolId',
+                            label: 'To',
+                            kind: 'select',
+                            options: poolOptions,
+                          },
+                          { name: 'date', label: 'Date', kind: 'date' },
+                          { name: 'amountKobo', label: 'Amount (₦)', kind: 'money' },
+                          { name: 'valuationBasis', label: 'How the amount was valued', min: 3 },
+                        ],
+                      })
+                    }
+                  >
+                    Move between pools
+                  </Button>
+                )}
+              </div>
+            )}
             {q.data.pools.length === 0 ? (
               <p className="muted small">No investment pools configured yet.</p>
             ) : (
@@ -176,6 +340,9 @@ export default function InstitutionalIslamicPage() {
                       <th className="num-col">Carrying</th>
                       <th className="num-col">PER (3602)</th>
                       <th className="num-col">IRR (3603)</th>
+                      <th>
+                        <span className="visually-hidden">Action</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -197,6 +364,98 @@ export default function InstitutionalIslamicPage() {
                         </td>
                         <td className="num-col">
                           <Money kobo={p.irrBalanceKobo} />
+                        </td>
+                        <td>
+                          {canApprove && q.data.aaoifiEnabled && p.status === 'active' && (
+                            <div className="actions">
+                              <Button
+                                small
+                                variant="secondary"
+                                onClick={() =>
+                                  setAction({
+                                    title: `Money in or out of ${p.name}`,
+                                    path: `/islamic/institutional/pools/${p.id}/movements`,
+                                    submit: 'Record',
+                                    done: 'Pool updated',
+                                    fields: [
+                                      {
+                                        name: 'kind',
+                                        label: 'What happened',
+                                        kind: 'select',
+                                        value: 'funded',
+                                        options: [
+                                          {
+                                            value: 'funded',
+                                            label: 'Money was invested through the pool',
+                                          },
+                                          {
+                                            value: 'already_held',
+                                            label:
+                                              'An investment already in the books belongs to it',
+                                          },
+                                          { value: 'withdrawn', label: 'Money was taken back out' },
+                                        ],
+                                      },
+                                      { name: 'date', label: 'Date', kind: 'date' },
+                                      { name: 'amountKobo', label: 'Amount (₦)', kind: 'money' },
+                                      {
+                                        name: 'bankAccountId',
+                                        label: 'Bank account',
+                                        kind: 'bank',
+                                        when: (v) => v.kind !== 'already_held',
+                                      },
+                                      { name: 'notes', label: 'Notes', optional: true },
+                                    ],
+                                  })
+                                }
+                              >
+                                Money in or out
+                              </Button>
+                              <Button
+                                small
+                                variant="secondary"
+                                onClick={() =>
+                                  setAction({
+                                    title: `Set aside a reserve for ${p.name}`,
+                                    path: `/islamic/institutional/pools/${p.id}/reserves`,
+                                    submit: 'Set aside',
+                                    done: 'Reserve set aside',
+                                    fields: [
+                                      {
+                                        name: 'reserveType',
+                                        label: 'Reserve',
+                                        kind: 'select',
+                                        value: 'per',
+                                        options: [
+                                          { value: 'per', label: 'Profit equalisation (PER)' },
+                                          { value: 'irr', label: 'Investment risk (IRR)' },
+                                        ],
+                                      },
+                                      { name: 'date', label: 'Date', kind: 'date' },
+                                      { name: 'amountKobo', label: 'Amount (₦)', kind: 'money' },
+                                      {
+                                        name: 'sourceAccountId',
+                                        label: 'Account it is taken from',
+                                        kind: 'account',
+                                      },
+                                      {
+                                        name: 'beneficiaryNote',
+                                        label: 'Who it is held for',
+                                        min: 3,
+                                      },
+                                      {
+                                        name: 'shariahRef',
+                                        label: 'Shariah approval reference',
+                                        min: 2,
+                                      },
+                                    ],
+                                  })
+                                }
+                              >
+                                Set aside a reserve
+                              </Button>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -223,6 +482,9 @@ export default function InstitutionalIslamicPage() {
                       <th className="num-col">Units</th>
                       <th className="num-col">Valuation (off-BS)</th>
                       <th className="num-col">Earned fees</th>
+                      <th>
+                        <span className="visually-hidden">Action</span>
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -246,6 +508,50 @@ export default function InstitutionalIslamicPage() {
                         </td>
                         <td className="num-col">
                           <Money kobo={h.earnedFeesKobo} />
+                        </td>
+                        <td>
+                          {canApprove && h.status === 'active' && (
+                            <Button
+                              small
+                              variant="secondary"
+                              onClick={() =>
+                                setAction({
+                                  title: `Fee earned on ${h.number}`,
+                                  intro: h.clientName,
+                                  path: `/islamic/institutional/aum/${h.id}/fees`,
+                                  submit: 'Record fee',
+                                  done: 'Fee recorded',
+                                  body: (v) => ({
+                                    ...v,
+                                    receivedInCash: v.receivedInCash === 'yes',
+                                  }),
+                                  fields: [
+                                    { name: 'date', label: 'Date', kind: 'date' },
+                                    { name: 'amountKobo', label: 'Amount (₦)', kind: 'money' },
+                                    {
+                                      name: 'receivedInCash',
+                                      label: 'Already paid to you',
+                                      kind: 'select',
+                                      value: 'no',
+                                      options: [
+                                        { value: 'no', label: 'No, the client owes it' },
+                                        { value: 'yes', label: 'Yes' },
+                                      ],
+                                    },
+                                    {
+                                      name: 'bankAccountId',
+                                      label: 'Paid into',
+                                      kind: 'bank',
+                                      when: (v) => v.receivedInCash === 'yes',
+                                    },
+                                    { name: 'description', label: 'Description', min: 3 },
+                                  ],
+                                })
+                              }
+                            >
+                              Record fee
+                            </Button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -365,6 +671,7 @@ export default function InstitutionalIslamicPage() {
           </form>
         </Modal>
       )}
+      {action && <ActionForm key={action.path} action={action} onClose={() => setAction(null)} />}
     </>
   );
 }

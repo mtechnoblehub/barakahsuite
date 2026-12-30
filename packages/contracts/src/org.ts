@@ -149,6 +149,8 @@ export const companySettingsSchema = z
     taxRetentionYears: z.number().int().min(6).max(25).optional(),
     legalHold: z.boolean().optional(),
     legalHoldReason: z.string().trim().max(500).nullable().optional(),
+    /** the company's own tax identification number, printed on e-invoices */
+    companyTaxId: z.string().trim().min(5).max(30).nullable().optional(),
     requireTwoFactor: z.boolean().optional(),
     // FEAT-08: null clears a limit
     sessionIdleMinutes: z.number().int().min(5).max(1440).nullable().optional(),

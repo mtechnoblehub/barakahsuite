@@ -17,6 +17,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
+import { PostingRequestsService } from './posting-requests.service.js';
 import { bankCodeFor, fail, lagosDate, nextNumber } from './shared.js';
 
 interface Actor {
@@ -80,7 +81,17 @@ export class SchedulesService {
     @Inject(PostingEngine) private readonly posting: PostingEngine,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
-  ) {}
+    @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
+  ) {
+    this.requests.handle('provision', (tx, a, i: z.infer<typeof createProvisionSchema>) =>
+      this.createProvisionIn(tx, a, i),
+    );
+    this.requests.handle(
+      'provision_movement',
+      (tx, a, p: { id: string; input: z.infer<typeof provisionMovementSchema> }) =>
+        this.recordProvisionMovementIn(tx, a, p.id, p.input),
+    );
+  }
 
   private async resolveActiveAccount(
     tx: Tx,
@@ -512,90 +523,100 @@ export class SchedulesService {
   // ------------------------------------------------------------------ provisions & warranties (AT58)
 
   async createProvision(a: Actor, input: z.infer<typeof createProvisionSchema>) {
-    const id = await this.db.forTenant(a.tenantId, async (tx) => {
-      const provAcc = await this.resolveActiveAccount(
-        tx,
-        input.provisionAccountId,
-        ['liability'],
-        'Provision liability account',
-      );
-      const expAcc = await this.resolveActiveAccount(
-        tx,
-        input.expenseAccountId,
-        ['expense'],
-        'Provision expense account',
-      );
+    const r = await this.requests.submit<{ id: string }>(a, 'provision', input, {
+      title: input.title,
+      amount: BigInt(input.amountKobo),
+    });
+    if ('requestId' in r) return r;
+    const list = await this.overview(a.tenantId);
+    return list.provisions.find((p) => p.id === r.id)!;
+  }
 
-      const provId = randomUUID();
-      const movId = randomUUID();
-      const number = await nextNumber(tx, a.tenantId, 'accounting_provision', 'PRV-');
-      const amount = BigInt(input.amountKobo);
+  private async createProvisionIn(
+    tx: Tx,
+    a: Actor,
+    input: z.infer<typeof createProvisionSchema>,
+  ): Promise<{ id: string }> {
+    const provAcc = await this.resolveActiveAccount(
+      tx,
+      input.provisionAccountId,
+      ['liability'],
+      'Provision liability account',
+    );
+    const expAcc = await this.resolveActiveAccount(
+      tx,
+      input.expenseAccountId,
+      ['expense'],
+      'Provision expense account',
+    );
 
-      const entry = await this.posting.post(tx, a.tenantId, {
-        entryDate: input.date,
-        sourceType: 'accounting_provision',
-        sourceId: movId,
-        currency: 'NGN',
-        memo: `${PROVISION_KINDS[input.kind]} ${number}: ${input.title}`,
-        postedBy: a.userId,
-        journalType: 'J44',
-        lines: [
-          { accountCode: expAcc.code, debit: amount },
-          { accountCode: provAcc.code, credit: amount },
-        ],
-      });
+    const provId = randomUUID();
+    const movId = randomUUID();
+    const number = await nextNumber(tx, a.tenantId, 'accounting_provision', 'PRV-');
+    const amount = BigInt(input.amountKobo);
 
-      await tx.query(
-        `INSERT INTO accounting_provisions
+    const entry = await this.posting.post(tx, a.tenantId, {
+      entryDate: input.date,
+      sourceType: 'accounting_provision',
+      sourceId: movId,
+      currency: 'NGN',
+      memo: `${PROVISION_KINDS[input.kind]} ${number}: ${input.title}`,
+      postedBy: a.userId,
+      journalType: 'J44',
+      lines: [
+        { accountCode: expAcc.code, debit: amount },
+        { accountCode: provAcc.code, credit: amount },
+      ],
+    });
+
+    await tx.query(
+      `INSERT INTO accounting_provisions
            (id, tenant_id, number, kind, title, provision_account_id, expense_account_id,
             initial_kobo, carrying_kobo, recognition_date, notes, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,$11)`,
-        [
-          provId,
-          a.tenantId,
-          number,
-          input.kind,
-          input.title,
-          provAcc.id,
-          expAcc.id,
-          amount.toString(),
-          input.date,
-          input.notes ?? null,
-          a.userId,
-        ],
-      );
+      [
+        provId,
+        a.tenantId,
+        number,
+        input.kind,
+        input.title,
+        provAcc.id,
+        expAcc.id,
+        amount.toString(),
+        input.date,
+        input.notes ?? null,
+        a.userId,
+      ],
+    );
 
-      await tx.query(
-        `INSERT INTO accounting_provision_movements
+    await tx.query(
+      `INSERT INTO accounting_provision_movements
            (id, tenant_id, provision_id, kind, movement_date, amount_kobo, offset_account_id, description, entry_id, created_by)
          VALUES ($1,$2,$3,'recognise',$4,$5,$6,$7,$8,$9)`,
-        [
-          movId,
-          a.tenantId,
-          provId,
-          input.date,
-          amount.toString(),
-          expAcc.id,
-          `Initial recognition: ${input.title}`,
-          entry.id,
-          a.userId,
-        ],
-      );
+      [
+        movId,
+        a.tenantId,
+        provId,
+        input.date,
+        amount.toString(),
+        expAcc.id,
+        `Initial recognition: ${input.title}`,
+        entry.id,
+        a.userId,
+      ],
+    );
 
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: 'provision_recognised',
-        category: 'financial',
-        entityType: 'accounting_provision',
-        entityId: provId,
-        summary: `${PROVISION_KINDS[input.kind]} ${number} recognised`,
-        changes: { amountKobo: { from: null, to: amount.toString() } },
-      });
-
-      return provId;
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'provision_recognised',
+      category: 'financial',
+      entityType: 'accounting_provision',
+      entityId: provId,
+      summary: `${PROVISION_KINDS[input.kind]} ${number} recognised`,
+      changes: { amountKobo: { from: null, to: amount.toString() } },
     });
-    const list = await this.overview(a.tenantId);
-    return list.provisions.find((p) => p.id === id)!;
+
+    return { id: provId };
   }
 
   recordProvisionMovement(
@@ -603,124 +624,136 @@ export class SchedulesService {
     provisionId: string,
     input: z.infer<typeof provisionMovementSchema>,
   ) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      const p = (
-        await tx.query(
-          `SELECT p.*, pa.code AS prov_code, ea.code AS exp_code
+    return this.requests.submit(
+      a,
+      'provision_movement',
+      { id: provisionId, input },
+      { title: input.description, amount: BigInt(input.amountKobo) },
+    );
+  }
+
+  private async recordProvisionMovementIn(
+    tx: Tx,
+    a: Actor,
+    provisionId: string,
+    input: z.infer<typeof provisionMovementSchema>,
+  ) {
+    const p = (
+      await tx.query(
+        `SELECT p.*, pa.code AS prov_code, ea.code AS exp_code
              FROM accounting_provisions p
              JOIN accounts pa ON pa.id = p.provision_account_id AND pa.tenant_id = p.tenant_id
              JOIN accounts ea ON ea.id = p.expense_account_id AND ea.tenant_id = p.tenant_id
             WHERE p.id = $1 FOR UPDATE OF p`,
-          [provisionId],
-        )
-      ).rows[0];
-      if (!p) throw fail('PROVISION_NOT_FOUND', 404, 'Provision not found');
+        [provisionId],
+      )
+    ).rows[0];
+    if (!p) throw fail('PROVISION_NOT_FOUND', 404, 'Provision not found');
 
-      const amount = BigInt(input.amountKobo);
-      const carrying = BigInt(p.carrying_kobo);
-      if ((input.kind === 'utilise' || input.kind === 'release') && amount > carrying) {
-        throw fail(
-          'EXCEEDS_PROVISION_BALANCE',
-          409,
-          `Amount exceeds remaining provision carrying balance of ${carrying} kobo`,
-        );
-      }
+    const amount = BigInt(input.amountKobo);
+    const carrying = BigInt(p.carrying_kobo);
+    if ((input.kind === 'utilise' || input.kind === 'release') && amount > carrying) {
+      throw fail(
+        'EXCEEDS_PROVISION_BALANCE',
+        409,
+        `Amount exceeds remaining provision carrying balance of ${carrying} kobo`,
+      );
+    }
 
-      const movId = randomUUID();
-      let offsetAccountId: string;
-      let lines: Array<{ accountCode: string; debit?: bigint; credit?: bigint }>;
-      let nextCarrying = carrying;
-      let nextStatus = p.status as 'open' | 'settled' | 'released';
+    const movId = randomUUID();
+    let offsetAccountId: string;
+    let lines: Array<{ accountCode: string; debit?: bigint; credit?: bigint }>;
+    let nextCarrying = carrying;
+    let nextStatus = p.status as 'open' | 'settled' | 'released';
 
-      if (input.kind === 'increase') {
-        offsetAccountId = p.expense_account_id as string;
-        lines = [
-          { accountCode: p.exp_code as string, debit: amount },
-          { accountCode: p.prov_code as string, credit: amount },
-        ];
-        nextCarrying = carrying + amount;
-        nextStatus = 'open';
-      } else if (input.kind === 'utilise') {
-        const offset = input.offsetAccountId
-          ? await this.resolveActiveAccount(
-              tx,
-              input.offsetAccountId,
-              ['asset', 'liability'],
-              'Settlement account',
-            )
-          : await this.resolveBankAccount(tx, input.bankAccountId);
-        offsetAccountId = offset.id;
-        lines = [
-          { accountCode: p.prov_code as string, debit: amount },
-          { accountCode: offset.code, credit: amount },
-        ];
-        nextCarrying = carrying - amount;
-        if (nextCarrying === 0n) nextStatus = 'settled';
-      } else {
-        // release unused provision back to expense reversal
-        offsetAccountId = p.expense_account_id as string;
-        lines = [
-          { accountCode: p.prov_code as string, debit: amount },
-          { accountCode: p.exp_code as string, credit: amount },
-        ];
-        nextCarrying = carrying - amount;
-        if (nextCarrying === 0n) nextStatus = 'released';
-      }
+    if (input.kind === 'increase') {
+      offsetAccountId = p.expense_account_id as string;
+      lines = [
+        { accountCode: p.exp_code as string, debit: amount },
+        { accountCode: p.prov_code as string, credit: amount },
+      ];
+      nextCarrying = carrying + amount;
+      nextStatus = 'open';
+    } else if (input.kind === 'utilise') {
+      const offset = input.offsetAccountId
+        ? await this.resolveActiveAccount(
+            tx,
+            input.offsetAccountId,
+            ['asset', 'liability'],
+            'Settlement account',
+          )
+        : await this.resolveBankAccount(tx, input.bankAccountId);
+      offsetAccountId = offset.id;
+      lines = [
+        { accountCode: p.prov_code as string, debit: amount },
+        { accountCode: offset.code, credit: amount },
+      ];
+      nextCarrying = carrying - amount;
+      if (nextCarrying === 0n) nextStatus = 'settled';
+    } else {
+      // release unused provision back to expense reversal
+      offsetAccountId = p.expense_account_id as string;
+      lines = [
+        { accountCode: p.prov_code as string, debit: amount },
+        { accountCode: p.exp_code as string, credit: amount },
+      ];
+      nextCarrying = carrying - amount;
+      if (nextCarrying === 0n) nextStatus = 'released';
+    }
 
-      const entry = await this.posting.post(tx, a.tenantId, {
-        entryDate: input.date,
-        sourceType: 'accounting_provision',
-        sourceId: movId,
-        currency: 'NGN',
-        memo: `${p.number} (${input.kind}): ${input.description}`,
-        postedBy: a.userId,
-        journalType: 'J44',
-        lines,
-      });
+    const entry = await this.posting.post(tx, a.tenantId, {
+      entryDate: input.date,
+      sourceType: 'accounting_provision',
+      sourceId: movId,
+      currency: 'NGN',
+      memo: `${p.number} (${input.kind}): ${input.description}`,
+      postedBy: a.userId,
+      journalType: 'J44',
+      lines,
+    });
 
-      await tx.query(
-        `INSERT INTO accounting_provision_movements
+    await tx.query(
+      `INSERT INTO accounting_provision_movements
            (id, tenant_id, provision_id, kind, movement_date, amount_kobo, offset_account_id, description, entry_id, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [
-          movId,
-          a.tenantId,
-          provisionId,
-          input.kind,
-          input.date,
-          amount.toString(),
-          offsetAccountId,
-          input.description,
-          entry.id,
-          a.userId,
-        ],
-      );
+      [
+        movId,
+        a.tenantId,
+        provisionId,
+        input.kind,
+        input.date,
+        amount.toString(),
+        offsetAccountId,
+        input.description,
+        entry.id,
+        a.userId,
+      ],
+    );
 
-      await tx.query(
-        `UPDATE accounting_provisions
+    await tx.query(
+      `UPDATE accounting_provisions
             SET carrying_kobo = $2, status = $3, updated_at = now()
           WHERE id = $1`,
-        [provisionId, nextCarrying.toString(), nextStatus],
-      );
+      [provisionId, nextCarrying.toString(), nextStatus],
+    );
 
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: `provision_${input.kind}`,
-        category: 'financial',
-        entityType: 'accounting_provision',
-        entityId: provisionId,
-        summary: `Provision ${p.number} ${input.kind}: ${input.description}`,
-        changes: { carryingKobo: { from: carrying.toString(), to: nextCarrying.toString() } },
-      });
-
-      return {
-        movementId: movId,
-        provisionId,
-        kind: input.kind,
-        carryingKobo: nextCarrying.toString(),
-        status: nextStatus,
-        entryId: entry.id,
-      };
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: `provision_${input.kind}`,
+      category: 'financial',
+      entityType: 'accounting_provision',
+      entityId: provisionId,
+      summary: `Provision ${p.number} ${input.kind}: ${input.description}`,
+      changes: { carryingKobo: { from: carrying.toString(), to: nextCarrying.toString() } },
     });
+
+    return {
+      movementId: movId,
+      provisionId,
+      kind: input.kind,
+      carryingKobo: nextCarrying.toString(),
+      status: nextStatus,
+      entryId: entry.id,
+    };
   }
 }
