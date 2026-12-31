@@ -19,5 +19,3 @@ infra/server/backups/
 *.dump
 *.sql.gz
 
-Barakah_Suite_Accounting_Module.pdf
-Barakah_Suite_Master_Accounting_Framework.pdf

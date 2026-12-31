@@ -100,9 +100,17 @@ describe('who may do what', () => {
       'vendors:manage',
       'funding:review',
     ]);
+    expect(grants('financier')).toEqual([
+      'companies:read',
+      'companies:people',
+      'companies:activity',
+      'kyc:review',
+      'funding:review',
+    ]);
     expect(staffCan('nobody', 'companies:read')).toBe(false);
     expect(Object.keys(ROLE_PERMISSIONS).sort()).toEqual([
       'finance',
+      'financier',
       'kyc_reviewer',
       'super_admin',
       'support',

@@ -35,4 +35,17 @@ CREATE INDEX financier_assignments_tenant_idx
   ON financier_assignments (tenant_id)
   WHERE revoked_at IS NULL;
 
+ALTER TABLE financier_assignments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE financier_assignments FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON financier_assignments
+  FOR ALL TO barakah_app
+  USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid)
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
+
+CREATE POLICY platform_all ON financier_assignments
+  FOR ALL TO barakah_platform
+  USING (true)
+  WITH CHECK (true);
+
 GRANT SELECT, INSERT, UPDATE ON financier_assignments TO barakah_platform;
