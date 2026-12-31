@@ -17,6 +17,7 @@ import { type FormEvent, useRef, useState } from 'react';
 import { MAX_ATTACHMENT_BYTES, toBase64 } from '@/components/attachments';
 import { api, newIdempotencyKey } from '@/lib/api';
 import { useApi } from '@/lib/queries';
+import { ContactModal } from '@/components/contact-modal';
 import { DepartmentSelect } from '@/components/department-select';
 import { useSession } from '@/lib/session';
 import type { Contact, Requisition } from '@/lib/types';
@@ -48,6 +49,7 @@ export default function NewRequisitionPage() {
   const [purpose, setPurpose] = useState('');
   const [amount, setAmount] = useState('');
   const [payee, setPayee] = useState('');
+  const [newSupplierOpen, setNewSupplierOpen] = useState(false);
   const [neededBy, setNeededBy] = useState('');
   const [departmentId, setDepartmentId] = useState('');
   const [tried, setTried] = useState(false);
@@ -150,19 +152,33 @@ export default function NewRequisitionPage() {
               required
               error={tried && bad.amount ? 'Enter an amount, for example 85,000.00.' : undefined}
             />
-            <SelectField
-              label="Pay to"
-              value={payee}
-              onChange={(e) => setPayee(e.target.value)}
-              hint="Optional: a supplier, if the money goes to one."
-            >
-              <option value="">No one in particular</option>
-              {payees.data?.contacts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </SelectField>
+            <div>
+              <SelectField
+                label="Pay to"
+                value={payee}
+                onChange={(e) => setPayee(e.target.value)}
+                hint="Optional: a supplier, if the money goes to one."
+              >
+                <option value="">No one in particular</option>
+                {payees.data?.contacts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </SelectField>
+              {can('accounting:contact:create') && (
+                <div style={{ marginBlockStart: 4 }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    small
+                    onClick={() => setNewSupplierOpen(true)}
+                  >
+                    + New supplier
+                  </Button>
+                </div>
+              )}
+            </div>
             <TextField
               label="Needed by"
               type="date"
@@ -232,6 +248,12 @@ export default function NewRequisitionPage() {
           </div>
         </form>
       </Card>
+      <ContactModal
+        kind="supplier"
+        open={newSupplierOpen}
+        onClose={() => setNewSupplierOpen(false)}
+        onCreated={(c) => setPayee(c.id)}
+      />
     </>
   );
 }

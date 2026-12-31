@@ -2,9 +2,11 @@
 import { Alert, Button, Modal, SelectField, TextField, useToast } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { ItemModal } from '@/components/item-modal';
 import { useWarehouse, WarehouseSelect } from '@/components/warehouse-select';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
+import { useSession } from '@/lib/session';
 import type { Item } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
 import { lagosToday } from '@/lib/invoice-form';
@@ -24,9 +26,11 @@ const toKobo = (naira: string) => String(Math.round((Number(naira) || 0) * 100))
 
 /** Starts a batch: the materials leave stock at what they cost. */
 export function StartBatchModal({ onClose }: { onClose: () => void }) {
+  const { can } = useSession();
   const toast = useToast();
   const qc = useQueryClient();
   const s = useSubmit();
+  const [newItemOpen, setNewItemOpen] = useState(false);
   const { q, items } = useStockItems();
   const w = useWarehouse('');
   const [product, setProduct] = useState('');
@@ -128,7 +132,7 @@ export function StartBatchModal({ onClose }: { onClose: () => void }) {
             )}
           </div>
         ))}
-        <div>
+        <div className="actions">
           <Button
             type="button"
             small
@@ -143,6 +147,11 @@ export function StartBatchModal({ onClose }: { onClose: () => void }) {
           >
             Add another material
           </Button>
+          {can('accounting:item:create') && (
+            <Button type="button" small variant="ghost" onClick={() => setNewItemOpen(true)}>
+              + New item
+            </Button>
+          )}
         </div>
         <TextField
           label="Notes (optional)"
@@ -158,6 +167,7 @@ export function StartBatchModal({ onClose }: { onClose: () => void }) {
           </Button>
         </div>
       </form>
+      <ItemModal open={newItemOpen} onClose={() => setNewItemOpen(false)} />
     </Modal>
   );
 }

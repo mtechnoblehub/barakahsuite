@@ -23,6 +23,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { ContactModal } from '@/components/contact-modal';
 import { Pager, SearchBox } from '@/components/list-kit';
 import { api } from '@/lib/api';
 import { lagosToday } from '@/lib/invoice-form';
@@ -78,6 +79,7 @@ export default function ProjectsPage() {
 
   const [ceilOpen, setCeilOpen] = useState(false);
   const [ceilingNaira, setCeilingNaira] = useState('');
+  const [newCustomerOpen, setNewCustomerOpen] = useState(false);
 
   const q = useApi<{ projects: ProjectSummary[]; more?: boolean }>('/projects', {
     search: term || undefined,
@@ -333,18 +335,32 @@ export default function ProjectsPage() {
                 <Icon name="refresh-cw" size="sm" /> Generate
               </Button>
             </div>
-            <SelectField
-              label="Client (optional)"
-              value={clientId}
-              onChange={(e) => setClientId(e.target.value)}
-            >
-              <option value="">Internal / No client</option>
-              {(contactsQ.data?.contacts ?? []).map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </SelectField>
+            <div>
+              <SelectField
+                label="Client (optional)"
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
+              >
+                <option value="">Internal / No client</option>
+                {(contactsQ.data?.contacts ?? []).map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </SelectField>
+              {can('accounting:contact:create') && (
+                <div style={{ marginBlockStart: 4 }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    small
+                    onClick={() => setNewCustomerOpen(true)}
+                  >
+                    + New customer
+                  </Button>
+                </div>
+              )}
+            </div>
             <SelectField
               label="Branch (optional)"
               value={branchId}
@@ -435,6 +451,12 @@ export default function ProjectsPage() {
           </div>
         </form>
       </Modal>
+      <ContactModal
+        kind="customer"
+        open={newCustomerOpen}
+        onClose={() => setNewCustomerOpen(false)}
+        onCreated={(c) => setClientId(c.id)}
+      />
     </>
   );
 }

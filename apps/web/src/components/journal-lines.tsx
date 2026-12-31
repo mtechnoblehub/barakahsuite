@@ -5,15 +5,20 @@ import {
   Button,
   formatNaira,
   Icon,
+  Modal,
   parseNairaToKobo,
   SelectField,
   TextField,
+  useToast,
 } from '@barakah/ui';
-import { Fragment, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { type FormEvent, Fragment, useState } from 'react';
+import { api } from '@/lib/api';
 import type { DimensionIds, JournalOptions } from '@/lib/journal-ui';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import type { Account } from '@/lib/types';
+import { useSubmit } from '@/lib/use-submit';
 
 export interface JournalLine {
   key: string;
@@ -112,6 +117,37 @@ export function JournalLines({
   currency?: string;
 }) {
   const { can } = useSession();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [newAcctOpen, setNewAcctOpen] = useState(false);
+  const [acctCode, setAcctCode] = useState('');
+  const [acctName, setAcctName] = useState('');
+  const [acctType, setAcctType] = useState<'asset' | 'liability' | 'equity' | 'income' | 'expense'>(
+    'expense',
+  );
+  const acctSubmit = useSubmit();
+  const createAccount = (e: FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!acctCode.trim() || !acctName.trim()) {
+      toast('Enter both an account code and name', 'danger');
+      return;
+    }
+    void acctSubmit.run(async () => {
+      const created = await api<{ id: string; code: string; name: string }>(
+        '/accounting/accounts',
+        {
+          method: 'POST',
+          body: { code: acctCode.trim(), name: acctName.trim(), type: acctType },
+        },
+      );
+      await qc.invalidateQueries();
+      setAcctCode('');
+      setAcctName('');
+      setNewAcctOpen(false);
+      toast(`Account "${created.code} — ${created.name}" added`, 'success');
+    });
+  };
   const accounts = useApi<{ accounts: Array<Account & { subtype?: string | null }> }>(
     '/accounting/accounts',
     { active: 'true' },
@@ -261,9 +297,66 @@ export function JournalLines({
           </tfoot>
         </table>
       </div>
-      <Button type="button" variant="secondary" small onClick={() => onLines([...lines, blank()])}>
-        <Icon name="plus" size="sm" /> Add a line
-      </Button>
+      <div className="actions" style={{ marginBlockStart: 8 }}>
+        <Button
+          type="button"
+          variant="secondary"
+          small
+          onClick={() => onLines([...lines, blank()])}
+        >
+          <Icon name="plus" size="sm" /> Add a line
+        </Button>
+        {can('accounting:account:create') && (
+          <Button type="button" variant="ghost" small onClick={() => setNewAcctOpen(true)}>
+            + New account
+          </Button>
+        )}
+      </div>
+      <Modal open={newAcctOpen} onClose={() => setNewAcctOpen(false)} title="New account">
+        <form onSubmit={createAccount} noValidate>
+          <div className="form-grid">
+            <TextField
+              label="Account code"
+              value={acctCode}
+              onChange={(e) => setAcctCode(e.target.value)}
+              placeholder="e.g. 6150"
+              required
+              maxLength={20}
+            />
+            <TextField
+              label="Account name"
+              value={acctName}
+              onChange={(e) => setAcctName(e.target.value)}
+              placeholder="e.g. Logistics Expense"
+              required
+              maxLength={120}
+            />
+            <SelectField
+              label="Account type"
+              value={acctType}
+              onChange={(e) =>
+                setAcctType(
+                  e.target.value as 'asset' | 'liability' | 'equity' | 'income' | 'expense',
+                )
+              }
+            >
+              <option value="asset">Asset</option>
+              <option value="liability">Liability</option>
+              <option value="equity">Equity</option>
+              <option value="income">Income</option>
+              <option value="expense">Expense</option>
+            </SelectField>
+          </div>
+          <div className="form-actions submit-first">
+            <Button type="submit" loading={acctSubmit.pending}>
+              Add account
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setNewAcctOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </Modal>
       {tried && !balanced && (
         <Alert tone="warning">
           Debits and credits must be equal. They differ by{' '}

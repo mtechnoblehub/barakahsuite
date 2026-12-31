@@ -23,6 +23,8 @@ import { useOffline } from '@/lib/offline';
 import { VatToggle } from '@/components/vat-toggle';
 import { ScanBox } from '@/components/barcode';
 import { ComboInput } from '@/components/combo-input';
+import { ContactModal } from '@/components/contact-modal';
+import { ItemModal } from '@/components/item-modal';
 import {
   addScanned,
   blankLine,
@@ -64,6 +66,8 @@ export default function QuickSalePage() {
   }, []);
   const [bankId, setBankId] = useState('');
   const [contactId, setContactId] = useState('');
+  const [newCustomerOpen, setNewCustomerOpen] = useState(false);
+  const [newItemOpen, setNewItemOpen] = useState(false);
   const [salesPersonId, setSalesPersonId] = useState('');
   const [tendered, setTendered] = useState('');
   const [reference, setReference] = useState('');
@@ -441,14 +445,21 @@ export default function QuickSalePage() {
               </tbody>
             </table>
           </div>
-          <Button
-            type="button"
-            variant="secondary"
-            small
-            onClick={() => setLines((ls) => [...ls, { ...blankLine(), unitPrice: '' }])}
-          >
-            <Icon name="plus" size="sm" /> Add an item
-          </Button>
+          <div className="actions" style={{ marginBlockStart: 8 }}>
+            <Button
+              type="button"
+              variant="secondary"
+              small
+              onClick={() => setLines((ls) => [...ls, { ...blankLine(), unitPrice: '' }])}
+            >
+              <Icon name="plus" size="sm" /> Add an item
+            </Button>
+            {can('accounting:item:create') && (
+              <Button type="button" variant="ghost" small onClick={() => setNewItemOpen(true)}>
+                + New item
+              </Button>
+            )}
+          </div>
           <p className="muted small">
             Start typing to pick from your items. Tick VAT on a line to add it, untick to leave it
             off.
@@ -500,9 +511,8 @@ export default function QuickSalePage() {
                 Change to give: <strong>{formatNaira(change)}</strong>
               </Alert>
             )}
-            {can('accounting:contact:read') &&
-              customers.data &&
-              customers.data.contacts.length > 0 && (
+            {can('accounting:contact:read') && (
+              <div>
                 <SelectField
                   label="Customer"
                   value={contactId}
@@ -510,7 +520,7 @@ export default function QuickSalePage() {
                   hint="Leave as walk-in unless you want it on someone’s statement."
                 >
                   <option value="">Walk-in customer</option>
-                  {customers.data.contacts
+                  {(customers.data?.contacts ?? [])
                     .filter((c) => !('isWalkIn' in c))
                     .map((c) => (
                       <option key={c.id} value={c.id}>
@@ -518,7 +528,20 @@ export default function QuickSalePage() {
                       </option>
                     ))}
                 </SelectField>
-              )}
+                {can('accounting:contact:create') && (
+                  <div style={{ marginBlockStart: 4 }}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      small
+                      onClick={() => setNewCustomerOpen(true)}
+                    >
+                      + New customer
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
             <SalesPersonSelect value={salesPersonId} onChange={setSalesPersonId} />
             {method !== 'cash' && (
               <TextField
@@ -574,6 +597,13 @@ export default function QuickSalePage() {
           )}
         </div>
       </div>
+      <ContactModal
+        kind="customer"
+        open={newCustomerOpen}
+        onClose={() => setNewCustomerOpen(false)}
+        onCreated={(c) => setContactId(c.id)}
+      />
+      <ItemModal open={newItemOpen} onClose={() => setNewItemOpen(false)} />
     </>
   );
 }

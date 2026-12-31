@@ -26,6 +26,7 @@ import { messageFor } from '@/lib/messages';
 import { VatToggle } from '@/components/vat-toggle';
 import { ComboInput } from '@/components/combo-input';
 import { ContactModal } from '@/components/contact-modal';
+import { ItemModal } from '@/components/item-modal';
 import { useApi } from '@/lib/queries';
 import { convertMinorToNgnKobo, formatForeignMinor, useWebCurrency } from '@/lib/currency';
 import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
@@ -92,6 +93,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
   );
   const [contactId, setContactId] = useState(bill?.contact.id ?? initialContactId ?? '');
   const [newSupplierOpen, setNewSupplierOpen] = useState(false);
+  const [newItemOpen, setNewItemOpen] = useState(false);
   const [projectId, setProjectId] = useState('');
   const [departmentId, setDepartmentId] = useState(bill?.department?.id ?? '');
   const [billDate, setBillDate] = useState(bill?.billDate ?? lagosToday());
@@ -509,14 +511,21 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
             </tbody>
           </table>
         </div>
-        <Button
-          type="button"
-          variant="secondary"
-          small
-          onClick={() => setLines((ls) => [...ls, blank()])}
-        >
-          <Icon name="plus" size="sm" /> Add a line
-        </Button>
+        <div className="actions" style={{ marginBlockStart: 8 }}>
+          <Button
+            type="button"
+            variant="secondary"
+            small
+            onClick={() => setLines((ls) => [...ls, blank()])}
+          >
+            <Icon name="plus" size="sm" /> Add a line
+          </Button>
+          {can('accounting:item:create') && (
+            <Button type="button" variant="ghost" small onClick={() => setNewItemOpen(true)}>
+              + New item
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="cols-3-1">
@@ -609,6 +618,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
         onClose={() => setNewSupplierOpen(false)}
         onCreated={(c) => setContactId(c.id)}
       />
+      <ItemModal open={newItemOpen} onClose={() => setNewItemOpen(false)} />
     </form>
   );
 }

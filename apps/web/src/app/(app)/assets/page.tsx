@@ -23,6 +23,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useState } from 'react';
 import { TagCodeField, TagScanBox } from '@/components/asset-tag';
+import { ContactModal } from '@/components/contact-modal';
 import { ImportCsv } from '@/components/csv-import';
 import { Pager, SearchBox } from '@/components/list-kit';
 import { api, ApiError } from '@/lib/api';
@@ -90,6 +91,7 @@ function AssetsRegister() {
     { kind: 'supplier', limit: 200 },
     { enabled: open && can('accounting:contact:read') },
   );
+  const [newSupplierOpen, setNewSupplierOpen] = useState(false);
   const billsQ = useApi<{
     bills: Array<{ id: string; number: string | null; contact: { id: string; name: string } }>;
   }>('/accounting/bills', { limit: 100 }, { enabled: open && can('accounting:bill:read') });
@@ -479,18 +481,32 @@ function AssetsRegister() {
             </SelectField>
             {acquisition !== 'donated' && (
               <>
-                <SelectField
-                  label="Supplier (optional)"
-                  value={supplierId}
-                  onChange={(e) => setSupplierId(e.target.value)}
-                >
-                  <option value="">None</option>
-                  {(suppliersQ.data?.contacts ?? []).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </SelectField>
+                <div>
+                  <SelectField
+                    label="Supplier (optional)"
+                    value={supplierId}
+                    onChange={(e) => setSupplierId(e.target.value)}
+                  >
+                    <option value="">None</option>
+                    {(suppliersQ.data?.contacts ?? []).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </SelectField>
+                  {can('accounting:contact:create') && (
+                    <div style={{ marginBlockStart: 4 }}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        small
+                        onClick={() => setNewSupplierOpen(true)}
+                      >
+                        + New supplier
+                      </Button>
+                    </div>
+                  )}
+                </div>
                 <SelectField
                   label="Linked purchase bill (optional)"
                   value={billId}
@@ -535,6 +551,12 @@ function AssetsRegister() {
           </div>
         </form>
       </Modal>
+      <ContactModal
+        kind="supplier"
+        open={newSupplierOpen}
+        onClose={() => setNewSupplierOpen(false)}
+        onCreated={(c) => setSupplierId(c.id)}
+      />
     </>
   );
 }
