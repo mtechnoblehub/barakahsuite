@@ -1,3 +1,4 @@
+import { MONEY_IN } from '../../billing/revenue-sql.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { PlatformDbService } from './platform-db.service.js';
 
@@ -78,9 +79,9 @@ export class PlatformOverviewService {
              COALESCE(SUM(amount) FILTER (WHERE date_trunc('month', paid_at AT TIME ZONE ${TZ}) = date_trunc('month', now() AT TIME ZONE ${TZ})), 0)::text AS this_month,
              COALESCE(SUM(amount) FILTER (WHERE date_trunc('month', paid_at AT TIME ZONE ${TZ}) = date_trunc('month', now() AT TIME ZONE ${TZ}) - interval '1 month'), 0)::text AS last_month,
              COALESCE(SUM(amount), 0)::text AS all_time,
-             count(*)::int AS payments,
+             SUM(n)::int AS payments,
              min(paid_at) AS first_paid_at
-           FROM billing_payments`,
+           FROM ${MONEY_IN} money`,
         )
       ).rows[0] as {
         this_month: string;

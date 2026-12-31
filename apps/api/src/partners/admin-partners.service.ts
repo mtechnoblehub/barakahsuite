@@ -1,3 +1,4 @@
+import { onPaidPlan, refundedOn } from '../billing/revenue-sql.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DomainError } from '../common/domain-error.js';
@@ -72,7 +73,7 @@ export class AdminPartnersService {
                   (SELECT COUNT(DISTINCT t.id)::int FROM tenants t
                      JOIN subscriptions s ON s.tenant_id = t.id
                     WHERE UPPER(COALESCE(t.referral_code,'')) = UPPER(a.referral_code)
-                      AND s.status = 'active') AS paying_customers,
+                      AND ${onPaidPlan('s')}) AS paying_customers,
                   -- level 2: partners who joined with this partner's recruitment code (removed ones left out)
                   (SELECT COUNT(*)::int FROM platform_agents r
                     WHERE r.recruited_by_partner_id = a.id AND r.archived_at IS NULL) AS recruited_partners,
@@ -171,7 +172,7 @@ export class AdminPartnersService {
                 (SELECT COUNT(DISTINCT t.id)::int FROM tenants t
                   JOIN subscriptions s ON s.tenant_id = t.id
                   WHERE UPPER(COALESCE(t.referral_code,'')) = UPPER(a.referral_code)
-                    AND s.status = 'active') AS active_paying_tenants,
+                    AND ${onPaidPlan('s')}) AS active_paying_tenants,
                 (SELECT COUNT(*)::int FROM platform_agents r
                   WHERE r.recruited_by_partner_id = a.id) AS direct_recruits
            FROM platform_agents a
@@ -1118,7 +1119,7 @@ export class AdminPartnersService {
                 COALESCE(NULLIF(TRIM(s.referral_code), ''), NULLIF(TRIM(t.referral_code), '')) AS referral_code
            FROM settlements s
            JOIN tenants t ON t.id = s.tenant_id
-          WHERE s.amount_paid > 0
+          WHERE s.amount_paid > ${refundedOn('s.payment_id')}
             AND COALESCE(NULLIF(TRIM(s.referral_code), ''), NULLIF(TRIM(t.referral_code), '')) IS NOT NULL
             AND NOT EXISTS (
               SELECT 1 FROM agent_commissions ac

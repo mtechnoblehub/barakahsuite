@@ -1,3 +1,4 @@
+import { refundedOn } from '../../billing/revenue-sql.js';
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { DomainError } from '../../common/domain-error.js';
@@ -329,10 +330,10 @@ export class PlatformBulkService {
         `WITH sums AS (
            SELECT UPPER(COALESCE(NULLIF(TRIM(s.referral_code), ''), NULLIF(TRIM(t.referral_code), ''))) AS code_key,
                   count(DISTINCT s.tenant_id)::int AS paying,
-                  coalesce(sum(s.amount_paid), 0)::text AS paid
+                  coalesce(sum(s.amount_paid - ${refundedOn('s.payment_id')}), 0)::text AS paid
              FROM settlements s
              JOIN tenants t ON t.id = s.tenant_id
-            WHERE s.amount_paid > 0
+            WHERE s.amount_paid > ${refundedOn('s.payment_id')}
               AND COALESCE(NULLIF(TRIM(s.referral_code), ''), NULLIF(TRIM(t.referral_code), '')) IS NOT NULL
             GROUP BY 1
          ),
@@ -344,13 +345,13 @@ export class PlatformBulkService {
             WHERE ac.status <> 'reversed' AND pa.referral_code IS NOT NULL
             GROUP BY 1
          )
-         SELECT count(*) OVER()::int AS total_count, t.referral_code AS code, count(*)::int AS businesses, max(t.created_at) AS latest,
+         SELECT count(*) OVER()::int AS total_count, UPPER(TRIM(t.referral_code)) AS code, count(*)::int AS businesses, max(t.created_at) AS latest,
                 coalesce(s.paying, 0) AS paying, coalesce(s.paid, '0') AS paid, coalesce(c.owed, '0') AS owed
            FROM tenants t
            LEFT JOIN sums s ON s.code_key = UPPER(TRIM(t.referral_code))
            LEFT JOIN comm c ON c.code_key = UPPER(TRIM(t.referral_code))
-          WHERE t.referral_code IS NOT NULL AND t.referral_code <> ''
-          GROUP BY t.referral_code, s.paying, s.paid, c.owed
+          WHERE t.referral_code IS NOT NULL AND TRIM(t.referral_code) <> ''
+          GROUP BY UPPER(TRIM(t.referral_code)), s.paying, s.paid, c.owed
           ORDER BY businesses DESC, code ${pageSql(page)}`,
       );
       return {

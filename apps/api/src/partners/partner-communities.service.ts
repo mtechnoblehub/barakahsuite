@@ -1,3 +1,4 @@
+import { hasPaid, onPaidPlan } from '../billing/revenue-sql.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { DomainError } from '../common/domain-error.js';
@@ -20,8 +21,8 @@ const STANDINGS_SQL = `
     SELECT a.id, a.community_id, a.referral_code FROM platform_agents a WHERE ${MEMBER} AND a.community_id IS NOT NULL
   ), referred AS (
     SELECT m.community_id, t.id AS tenant_id,
-           EXISTS (SELECT 1 FROM subscriptions s WHERE s.tenant_id = t.id AND s.status = 'active')
-             AND EXISTS (SELECT 1 FROM settlements st WHERE st.tenant_id = t.id AND st.amount_paid > 0) AS paying
+           EXISTS (SELECT 1 FROM subscriptions s WHERE s.tenant_id = t.id AND ${onPaidPlan('s')})
+             AND ${hasPaid('t.id')} AS paying
       FROM members m
       JOIN tenants t ON UPPER(COALESCE(t.referral_code, '')) = UPPER(m.referral_code)
      WHERE t.status NOT IN ('deleted', 'closed')
@@ -116,8 +117,8 @@ export class PartnerCommunitiesService {
                       AND t.status NOT IN ('deleted', 'closed')) AS referred,
                   (SELECT count(DISTINCT t.id)::int FROM tenants t JOIN subscriptions s ON s.tenant_id = t.id
                     WHERE UPPER(COALESCE(t.referral_code, '')) = UPPER(a.referral_code)
-                      AND t.status NOT IN ('deleted', 'closed') AND s.status = 'active'
-                      AND EXISTS (SELECT 1 FROM settlements st WHERE st.tenant_id = t.id AND st.amount_paid > 0)) AS paying
+                      AND t.status NOT IN ('deleted', 'closed') AND ${onPaidPlan('s')}
+                      AND ${hasPaid('t.id')}) AS paying
              FROM platform_agents a
             WHERE a.community_id = $1 AND ${MEMBER}
             ORDER BY paying DESC, referred DESC, a.name`,

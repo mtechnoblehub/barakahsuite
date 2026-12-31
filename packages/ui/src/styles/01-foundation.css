@@ -168,6 +168,21 @@ a.link {
   color: var(--primary);
   font-weight: 500;
 }
+/* A button that reads as a link, without the browser's grey box. Weak on purpose, so .small, .approval-big and the
+   like still set its size. */
+button:where(.link) {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+}
+button:where(.link):hover {
+  text-decoration: underline;
+}
 
 .auth-legal {
   display: none;
@@ -599,6 +614,9 @@ a.link {
 }
 .icon-btn {
   position: relative;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
   inline-size: 42px;
   block-size: 42px;
   display: grid;

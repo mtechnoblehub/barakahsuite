@@ -519,7 +519,8 @@ export class PlatformCompaniesService {
     );
     const t = (
       await tx.query(
-        `SELECT COALESCE(sum(total) FILTER (WHERE status = 'paid'), 0)::text AS paid, count(*) FILTER (WHERE status = 'open')::int AS open
+        `SELECT (COALESCE(sum(total) FILTER (WHERE status = 'paid'), 0)
+                 - COALESCE((SELECT SUM(amount) FROM billing_refunds WHERE tenant_id = $1), 0))::text AS paid, count(*) FILTER (WHERE status = 'open')::int AS open
            FROM billing_invoices WHERE tenant_id = $1`,
         [id],
       )

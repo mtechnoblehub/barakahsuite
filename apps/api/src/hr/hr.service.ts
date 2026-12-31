@@ -29,6 +29,7 @@ import { userById } from '../notifications/recipients.js';
 import { WorkflowService } from '../workflow/workflow.service.js';
 import {
   countWorkingDays,
+  workingDaysOf,
   attendanceDay,
   evaluateAttendance,
   maskBankAccount,
@@ -75,26 +76,18 @@ export class HrService implements OnModuleInit {
     this.workflow.registerApprovedHook('leave_request', async (tx, doc) => {
       const lr = (
         await tx.query(
-          // the year comes from the database: a date read into JavaScript does not start with it
-          `SELECT *, EXTRACT(YEAR FROM start_date)::int AS start_year FROM leave_requests WHERE id=$1 FOR UPDATE`,
+          `SELECT *, start_date::text AS first_day, end_date::text AS last_day FROM leave_requests WHERE id=$1 FOR UPDATE`,
           [doc.docId],
         )
       ).rows[0];
       if (!lr || lr.status === 'approved') return;
-      const year = Number(lr.start_year);
-      const bal = await this.leaveBalanceIn(
-        tx,
-        lr.employee_id as string,
-        lr.leave_type_id as string,
-        year,
-      );
-      if (Number(lr.days) > bal.remaining) {
-        throw fail(
-          'INSUFFICIENT_LEAVE_BALANCE',
-          409,
-          `Only ${bal.remaining} day(s) remaining; cannot approve ${lr.days} day(s)`,
-        );
-      }
+      await this.assertLeaveLeft(tx, {
+        employeeId: lr.employee_id as string,
+        leaveTypeId: lr.leave_type_id as string,
+        startDate: lr.first_day as string,
+        endDate: lr.last_day as string,
+        days: Number(lr.days),
+      });
       await tx.query(
         `UPDATE leave_requests SET status='approved', decided_by=$2, decided_at=now(), updated_at=now() WHERE id=$1`,
         [doc.docId, doc.actorId],
@@ -918,10 +911,10 @@ export class HrService implements OnModuleInit {
     ).rows[0];
     if (!lt) throw fail('LEAVE_TYPE_NOT_FOUND', 404, 'Leave type not found');
     const usedRes = await tx.query(
-      `SELECT COALESCE(SUM(days), 0) AS used
-         FROM leave_requests
-        WHERE employee_id=$1 AND leave_type_id=$2 AND status='approved'
-          AND EXTRACT(YEAR FROM start_date) = $3`,
+      `SELECT COALESCE(SUM(leave_days_in_year(lr.start_date, lr.end_date, lr.days, ${workingDaysOf('lr.employee_id')}, $3::int)), 0) AS used
+         FROM leave_requests lr
+        WHERE lr.employee_id=$1 AND lr.leave_type_id=$2 AND lr.status='approved'
+          AND $3::int BETWEEN EXTRACT(YEAR FROM lr.start_date) AND EXTRACT(YEAR FROM lr.end_date)`,
       [employeeId, leaveTypeId, year],
     );
     const entitled = Number(lt.days_per_year);
@@ -932,6 +925,41 @@ export class HrService implements OnModuleInit {
       remaining: Math.max(0, entitled - used),
       leaveTypeName: lt.name as string,
     };
+  }
+
+  /** Leave over the new year must fit what is left of each year. Gives the balance of the year it starts in. */
+  private async assertLeaveLeft(
+    tx: Tx,
+    i: {
+      employeeId: string;
+      leaveTypeId: string;
+      startDate: string;
+      endDate: string;
+      days: number;
+    },
+  ) {
+    // one decision at a time for each person, so two approvals cannot both use the same days
+    await tx.query(`SELECT 1 FROM employees WHERE id=$1 FOR UPDATE`, [i.employeeId]);
+    const shares = (
+      await tx.query(
+        `SELECT y::int AS year,
+                leave_days_in_year($2::date, $3::date, $4::numeric, ${workingDaysOf('$1::uuid')}, y::int)::float AS days
+           FROM generate_series(EXTRACT(YEAR FROM $2::date)::int, EXTRACT(YEAR FROM $3::date)::int) y ORDER BY y`,
+        [i.employeeId, i.startDate, i.endDate, i.days],
+      )
+    ).rows as Array<{ year: number; days: number }>;
+    const balances = [];
+    for (const s of shares) {
+      const b = await this.leaveBalanceIn(tx, i.employeeId, i.leaveTypeId, s.year);
+      if (s.days > b.remaining)
+        throw fail(
+          'INSUFFICIENT_LEAVE_BALANCE',
+          409,
+          `Only ${b.remaining} day(s) of ${b.leaveTypeName} remaining in ${s.year} (requested ${s.days})`,
+        );
+      balances.push({ ...b, asked: s.days });
+    }
+    return balances[0]!;
   }
 
   async employeeLeaveBalances(
@@ -1081,15 +1109,7 @@ export class HrService implements OnModuleInit {
       }
 
       // Check remaining balance
-      const year = Number(i.startDate.slice(0, 4));
-      const bal = await this.leaveBalanceIn(tx, i.employeeId, i.leaveTypeId, year);
-      if (days > bal.remaining) {
-        throw fail(
-          'INSUFFICIENT_LEAVE_BALANCE',
-          409,
-          `Only ${bal.remaining} day(s) of ${bal.leaveTypeName} remaining in ${year} (requested ${days})`,
-        );
-      }
+      const bal = await this.assertLeaveLeft(tx, { ...i, days });
 
       const id = randomUUID();
       await tx.query(
@@ -1162,7 +1182,7 @@ export class HrService implements OnModuleInit {
         waitingFor: manager ? ('line_manager' as const) : ('hr' as const),
         managerName: manager?.name ?? null,
         days,
-        remainingAfterIfApproved: bal.remaining - days,
+        remainingAfterIfApproved: bal.remaining - bal.asked,
       };
     });
   }
@@ -1171,7 +1191,7 @@ export class HrService implements OnModuleInit {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const lr = (
         await tx.query(
-          `SELECT *, EXTRACT(YEAR FROM start_date)::int AS start_year FROM leave_requests WHERE id=$1 FOR UPDATE`,
+          `SELECT *, start_date::text AS first_day, end_date::text AS last_day FROM leave_requests WHERE id=$1 FOR UPDATE`,
           [id],
         )
       ).rows[0];
@@ -1206,20 +1226,13 @@ export class HrService implements OnModuleInit {
         return { id, status: 'approved' };
       }
 
-      const year = Number(lr.start_year);
-      const bal = await this.leaveBalanceIn(
-        tx,
-        lr.employee_id as string,
-        lr.leave_type_id as string,
-        year,
-      );
-      if (Number(lr.days) > bal.remaining) {
-        throw fail(
-          'INSUFFICIENT_LEAVE_BALANCE',
-          409,
-          `Only ${bal.remaining} day(s) remaining; cannot approve ${lr.days} day(s)`,
-        );
-      }
+      await this.assertLeaveLeft(tx, {
+        employeeId: lr.employee_id as string,
+        leaveTypeId: lr.leave_type_id as string,
+        startDate: lr.first_day as string,
+        endDate: lr.last_day as string,
+        days: Number(lr.days),
+      });
 
       await tx.query(
         `UPDATE leave_requests

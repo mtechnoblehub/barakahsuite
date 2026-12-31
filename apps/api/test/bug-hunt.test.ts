@@ -7,6 +7,7 @@ import { BillingService } from '../src/billing/billing.service.js';
 import type { FakeGateway } from '../src/billing/fake.gateway.js';
 import { PaymentGateway } from '../src/billing/payment-gateway.js';
 import { PaystackGateway } from '../src/billing/paystack.gateway.js';
+import { upgradeDue } from '../src/billing/subscription.logic.js';
 import { Clock } from '../src/common/clock.js';
 import { evaluateAttendance } from '../src/hr/hr.logic.js';
 import { migratorPool } from './helpers.js';
@@ -662,5 +663,180 @@ describe('vendors', () => {
       `${word}%`,
     ]);
     expect(r.body.vendors[0].trading_name).toBe(`${word}105`);
+  });
+});
+
+describe('upgrading with time paid in advance', () => {
+  const day = (d: string) => new Date(`${d}T00:00:00Z`);
+  it('charges the difference for all the time paid for', () => {
+    const due = (until: string, period: 'monthly' | 'yearly' = 'monthly') =>
+      upgradeDue(300_000n, day('2026-04-01'), day(until), period);
+    expect(due('2026-04-20')).toBe(300_000n); // part of one month is one month, as before
+    expect(due('2026-05-01')).toBe(300_000n);
+    expect(due('2026-07-01')).toBe(900_000n);
+    expect(due('2026-05-16')).toBe(445_100n); // a month, and 15 days of the 31 after it
+    expect(due('2028-04-01', 'yearly')).toBe(600_000n);
+  });
+
+  it('three months paid ahead cost three differences, and a renewal in between is held for staff', async () => {
+    const c = await company();
+    for (let i = 0; i < 3; i++) await payRef(await raise(c, LOW, 'monthly'));
+    const price = (
+      await rows<{ low: string; high: string }>(
+        c,
+        `SELECT max(v.monthly_price) FILTER (WHERE p.key=$1)::text AS low, max(v.monthly_price) FILTER (WHERE p.key=$2)::text AS high
+         FROM plans p JOIN plan_versions v ON v.plan_id = p.id AND v.is_current`,
+        [LOW, HIGH],
+      )
+    )[0]!;
+    const gap = Number(price.high) - Number(price.low);
+    const up = (await checkout(c, HIGH, 'monthly')).invoice;
+    expect(Number(up.total)).toBeGreaterThan(gap * 2.9);
+    expect(Number(up.total)).toBeLessThanOrEqual(gap * 3);
+    await payRef(await raise(c, LOW, 'monthly')); // a fourth month the upgrade was not priced for
+    expect((await payRef(up.reference)).outcome).toBe('rejected');
+    expect((await payRef(await raise(c, HIGH, 'monthly'))).outcome).toBe('applied');
+    expect((await plan(c)).key).toBe(HIGH);
+  });
+});
+
+describe('leave over the new year', () => {
+  it('uses some of each year', async () => {
+    const c = await company('New Year Hunt');
+    const e = await employee(c);
+    const types = (await P.get(c.token, '/hr/leave-types').expect(200)).body.leaveTypes;
+    const leaveTypeId = types.find((t: { name: string }) => t.name === 'Annual Leave').id as string;
+    const ask = (startDate: string, endDate: string) =>
+      P.post(c.token, '/hr/leave-requests', { employeeId: e.id, leaveTypeId, startDate, endDate });
+    const approve = async (startDate: string, endDate: string) => {
+      const r = await ask(startDate, endDate).expect(201);
+      await P.post(c.token, `/hr/leave-requests/${r.body.id}/approve`, {}).expect(200);
+    };
+    await approve('2026-12-28', '2027-01-08'); // 4 working days, then 6
+    const used = async (year: number) => {
+      const b = await P.get(c.token, `/hr/employees/${e.id}/leave-balances?year=${year}`).expect(
+        200,
+      );
+      return b.body.balances.find((x: { leaveTypeId: string }) => x.leaveTypeId === leaveTypeId)
+        .used as number;
+    };
+    expect([await used(2026), await used(2027), await used(2028)]).toEqual([4, 6, 0]);
+    await approve('2027-03-01', '2027-03-18'); // 14 more: 2027 is now full at 20
+    expect((await ask('2027-06-01', '2027-06-01').expect(409)).body.code).toBe(
+      'INSUFFICIENT_LEAVE_BALANCE',
+    );
+    await ask('2026-06-01', '2026-06-19').expect(201); // 2026 still has 16
+  });
+});
+
+describe('refunds and who counts as a customer', () => {
+  const refund = (ref: string, id: string, amount: bigint) => {
+    const body = Buffer.from(
+      JSON.stringify({
+        event: 'refund.processed',
+        data: { id, reference: ref, amount: Number(amount), currency: 'NGN' },
+      }),
+    );
+    return P.http
+      .post('/webhooks/paystack')
+      .set('content-type', 'application/json')
+      .set('x-paystack-signature', gateway.sign(body))
+      .send(body.toString())
+      .expect(200);
+  };
+
+  it('come off revenue in the month they happen, and two part refunds make a full one', async () => {
+    const admin = await P.staff('super_admin', 'Refund Admin');
+    const p = await partner();
+    const c = await company('Refund Hunt');
+    await owner.query(`UPDATE tenants SET referral_code = $2 WHERE id = $1`, [c.id, p.code]);
+    const [year, month] = TODAY.split('-').map(Number);
+    const report = async () =>
+      (
+        await P.get(admin.token, `/admin/finance/settlements?year=${year}&month=${month}`).expect(
+          200,
+        )
+      ).body;
+    const inv = (await checkout(c, LOW, 'monthly')).invoice;
+    await payRef(inv.reference);
+    const total = BigInt(inv.total);
+    const before = (await report()).totals;
+    const half = total / 2n;
+    await refund(inv.reference, `${inv.number}-a`, half);
+    await refund(inv.reference, `${inv.number}-a`, half); // told twice
+    let now = await report();
+    expect(BigInt(now.totals.refundsKobo) - BigInt(before.refundsKobo)).toBe(half);
+    expect(BigInt(before.netAmountKobo) - BigInt(now.totals.netAmountKobo)).toBe(half);
+    const share = await bucket(p.id, 'pending');
+    expect(share).toBeGreaterThan(0n); // only part of it went back so far
+
+    await refund(inv.reference, `${inv.number}-b`, total - half);
+    now = await report();
+    expect(await bucket(p.id, 'pending')).toBe(0n);
+    expect(now.totals.grossAmountKobo).toBe(before.grossAmountKobo);
+    expect(BigInt(now.totals.refundsKobo) - BigInt(before.refundsKobo)).toBe(total);
+    expect(BigInt(before.partnerAmountKobo) - BigInt(now.totals.partnerAmountKobo)).toBe(share);
+    expect(BigInt(before.netAmountKobo) - BigInt(now.totals.netAmountKobo)).toBe(total - share);
+    expect(
+      now.adjustments.find((a: { invoiceNumber: string }) => a.invoiceNumber === inv.number),
+    ).toMatchObject({ refundedKobo: String(total), commissionReturnedKobo: String(share) });
+    const csv = await P.get(
+      admin.token,
+      `/admin/finance/settlements/export.csv?year=${year}&month=${month}`,
+    ).expect(200);
+    expect(csv.text).toContain(`-${total}`);
+    await P.get(admin.token, '/admin/overview').expect(200);
+  });
+
+  it('a partner’s customers leave out businesses on Free, and codes match in any letter case', async () => {
+    const { PartnerCommissionService } = await import(
+      '../src/partners/partner-commission.service.js'
+    );
+    const { PlatformBulkService } = await import('../src/platform/admin/platform-bulk.service.js');
+    const p = await partner();
+    const paying = await company('Paying Hunt');
+    const gone = await company('Gone Free Hunt');
+    await owner.query(`UPDATE tenants SET referral_code = $2 WHERE id = $1`, [paying.id, p.code]);
+    await owner.query(`UPDATE tenants SET referral_code = $2 WHERE id = $1`, [
+      gone.id,
+      p.code.toLowerCase(),
+    ]);
+    for (const c of [paying, gone]) await payRef(await raise(c, LOW, 'monthly'));
+    const commissions = P.app.get(PartnerCommissionService);
+    const count = async () => {
+      const client = await P.pool.connect();
+      try {
+        return await commissions.payingCustomers(client as never, p.id);
+      } finally {
+        client.release();
+      }
+    };
+    expect(await count()).toBe(2);
+    await rows(
+      gone,
+      `UPDATE subscriptions SET plan_version_id = (SELECT v.id FROM plan_versions v JOIN plans p ON p.id = v.plan_id
+         WHERE p.tier = 'free' AND v.is_current LIMIT 1), current_period_end = NULL`,
+    );
+    expect(await count()).toBe(1);
+    const list = await P.app.get(PlatformBulkService).partners({ limit: 200, offset: 0 });
+    const mine = list.partners.filter((x) => x.code.toUpperCase() === p.code);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ businesses: 2, paying: 2 });
+  });
+});
+
+describe('dates', () => {
+  it('between midnight and 1 a.m. in Nigeria, today is the new day', async () => {
+    expect(lagosDate(new Date('2027-02-28T23:30:00Z'))).toBe('2027-03-01');
+    const halfPast = new Date(`${TODAY}T23:30:00Z`); // half past midnight in Lagos
+    const next = new Date(Date.parse(TODAY) + 86_400_000).toISOString().slice(0, 10);
+    const c = await company('Midnight Hunt');
+    const e = await employee(c);
+    vi.spyOn(P.app.get(Clock), 'now').mockReturnValue(halfPast);
+    const l = await P.http.post('/auth/login').send({ email: c.email, password: PASSWORD });
+    const r = await P.post(l.body.accessToken, '/hr/attendance/clock-in', {
+      employeeId: e.id,
+    }).expect(201);
+    expect(r.body.workDate).toBe(next);
   });
 });

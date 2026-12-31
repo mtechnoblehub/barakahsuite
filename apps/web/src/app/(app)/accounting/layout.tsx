@@ -261,7 +261,7 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
       {
         key: 'standards',
         href: '/accounting/standards',
-        label: 'IFRS, WIP & R&D',
+        label: 'Statements, production & R&D',
         permission: 'reports:report:read',
       },
     ],

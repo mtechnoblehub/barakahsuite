@@ -60,6 +60,7 @@
   :is(
     .auth-foot a,
     a.link,
+    button.link:not(.approval-big),
     .crumbs a,
     .plan ul li::before,
     .co-name,

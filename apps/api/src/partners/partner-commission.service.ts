@@ -1,3 +1,4 @@
+import { hasPaid, onPaidPlan } from '../billing/revenue-sql.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PlatformDbService, type PTx } from '../platform/admin/platform-db.service.js';
@@ -126,8 +127,8 @@ export class PartnerCommissionService {
          JOIN tenants t ON UPPER(COALESCE(t.referral_code, '')) = UPPER(a.referral_code)
          JOIN subscriptions s ON s.tenant_id = t.id
         WHERE a.id = $1
-          AND s.status = 'active'
-          AND EXISTS (SELECT 1 FROM settlements st WHERE st.tenant_id = t.id AND st.amount_paid > 0)`,
+          AND ${onPaidPlan('s')}
+          AND ${hasPaid('t.id')}`,
       [partnerId],
     );
     return res.rows[0]?.cnt ?? 0;

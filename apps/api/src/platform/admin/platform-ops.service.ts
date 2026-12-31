@@ -476,6 +476,56 @@ export class PlatformOpsService {
       };
     });
 
+    // Money given back, and commission taken back, count in the month it happened: an approved month stays as it was.
+    const backRes = await tx.query<{
+      payment_id: string;
+      company_name: string;
+      invoice_number: string | null;
+      plan_key: string;
+      refunded: string;
+      returned: string;
+      at: string;
+    }>(
+      `WITH r AS (
+         SELECT payment_id, SUM(amount) AS amt, MAX(refunded_at) AS at FROM billing_refunds
+          WHERE refunded_at >= $1::timestamptz AND refunded_at < $2::timestamptz GROUP BY payment_id
+       ), c AS (
+         SELECT payment_id, -SUM(amount_kobo) AS amt, MAX(created_at) AS at FROM partner_commission_ledger
+          WHERE entry_type = 'reversal' AND payment_id IS NOT NULL
+            AND created_at >= $1::timestamptz AND created_at < $2::timestamptz GROUP BY payment_id
+         HAVING SUM(amount_kobo) <> 0
+       )
+       SELECT bp.id AS payment_id, t.name AS company_name, bi.number AS invoice_number, pl.key AS plan_key,
+              COALESCE(r.amt, 0)::text AS refunded, COALESCE(c.amt, 0)::text AS returned,
+              GREATEST(r.at, c.at)::text AS at
+         FROM r FULL JOIN c ON c.payment_id = r.payment_id
+         JOIN billing_payments bp ON bp.id = COALESCE(r.payment_id, c.payment_id)
+         JOIN tenants t ON t.id = bp.tenant_id
+         JOIN billing_invoices bi ON bi.id = bp.invoice_id
+         JOIN plan_versions pv ON pv.id = bi.plan_version_id
+         JOIN plans pl ON pl.id = pv.plan_id
+        ORDER BY at DESC`,
+      [fromIso, toIso],
+    );
+    let refunds = 0n;
+    let returned = 0n;
+    const adjustments = backRes.rows.map((r) => {
+      refunds += BigInt(r.refunded);
+      returned += BigInt(r.returned);
+      return {
+        paymentId: r.payment_id,
+        companyName: r.company_name,
+        invoiceNumber: r.invoice_number,
+        planKey: r.plan_key,
+        refundedKobo: r.refunded,
+        commissionReturnedKobo: r.returned,
+        netAmountKobo: (BigInt(r.returned) - BigInt(r.refunded)).toString(),
+        at: r.at,
+      };
+    });
+    partner -= returned;
+    net += returned - refunds;
+
     const batchRes = await tx.query<{
       id: string;
       status: string;
@@ -504,12 +554,15 @@ export class PlatformOpsService {
       totals: {
         paymentCount: rows.length,
         grossAmountKobo: gross.toString(),
+        refundsKobo: refunds.toString(),
+        commissionReturnedKobo: returned.toString(),
         partnerAmountKobo: partner.toString(),
         netAmountKobo: net.toString(),
         anomaliesCount: anomalies.length,
       },
       anomalies,
       rows,
+      adjustments,
     };
   }
 
@@ -733,14 +786,15 @@ export class PlatformOpsService {
       const res = await tx.query<{ id: string; approved_at: string }>(
         `INSERT INTO settlement_batches (
            period_year, period_month, gross_amount_kobo, partner_amount_kobo, net_amount_kobo,
-           payment_count, anomalies_count, status, notes, approved_by, approved_at
-         ) VALUES ($1, $2, $3::bigint, $4::bigint, $5::bigint, $6, $7, 'approved', $8, $9, now())
+           payment_count, anomalies_count, status, notes, approved_by, refunds_amount_kobo, approved_at
+         ) VALUES ($1, $2, $3::bigint, $4::bigint, $5::bigint, $6, $7, 'approved', $8, $9, $10::bigint, now())
          ON CONFLICT (period_year, period_month) DO UPDATE
            SET gross_amount_kobo = EXCLUDED.gross_amount_kobo,
                partner_amount_kobo = EXCLUDED.partner_amount_kobo,
                net_amount_kobo = EXCLUDED.net_amount_kobo,
                payment_count = EXCLUDED.payment_count,
                anomalies_count = EXCLUDED.anomalies_count,
+               refunds_amount_kobo = EXCLUDED.refunds_amount_kobo,
                status = 'approved',
                notes = EXCLUDED.notes,
                approved_by = EXCLUDED.approved_by,
@@ -756,6 +810,7 @@ export class PlatformOpsService {
           report.totals.anomaliesCount,
           input.notes?.trim() || null,
           staff.id,
+          report.totals.refundsKobo,
         ],
       );
 
@@ -763,7 +818,7 @@ export class PlatformOpsService {
         action: 'finance.settlement_approved',
         entityType: 'settlement_batch',
         entityId: res.rows[0]!.id,
-        summary: `Approved settlement batch ${input.year}-${String(input.month).padStart(2, '0')} (gross=${report.totals.grossAmountKobo}, partner=${report.totals.partnerAmountKobo}, net=${report.totals.netAmountKobo}).`,
+        summary: `Approved settlement batch ${input.year}-${String(input.month).padStart(2, '0')} (gross=${report.totals.grossAmountKobo}, refunds=${report.totals.refundsKobo}, partner=${report.totals.partnerAmountKobo}, net=${report.totals.netAmountKobo}).`,
         ip,
       });
 
@@ -819,7 +874,24 @@ export class PlatformOpsService {
           csvCell(r.integrityOk ? 'yes' : 'no'),
         ].join(','),
       );
-      return [header, ...lines].join('\n');
+      // money given back, as minus figures, so the columns add up to the totals on the page
+      const back = report.adjustments.map((r) =>
+        [
+          csvCell(r.paymentId),
+          csvCell(r.companyName),
+          csvCell(r.invoiceNumber),
+          csvCell(r.planKey),
+          csvCell(null),
+          csvCell(r.refundedKobo === '0' ? 'commission returned' : 'refund'),
+          csvCell((-BigInt(r.refundedKobo)).toString()),
+          csvCell((-BigInt(r.commissionReturnedKobo)).toString()),
+          csvCell(r.netAmountKobo),
+          csvCell(null),
+          csvCell(r.at),
+          csvCell('yes'),
+        ].join(','),
+      );
+      return [header, ...lines, ...back].join('\n');
     });
   }
 
@@ -855,7 +927,8 @@ export class PlatformOpsService {
       }>(
         `SELECT (SELECT COUNT(*)::int FROM billing_invoices WHERE tenant_id = $1) AS invoice_count,
                 (SELECT COUNT(*)::int FROM billing_invoices WHERE tenant_id = $1 AND status = 'paid') AS paid_invoice_count,
-                COALESCE((SELECT SUM(amount_paid) FROM settlements WHERE tenant_id = $1), 0)::text AS total_paid_kobo,
+                (COALESCE((SELECT SUM(amount_paid) FROM settlements WHERE tenant_id = $1), 0)
+                 - COALESCE((SELECT SUM(amount) FROM billing_refunds WHERE tenant_id = $1), 0))::text AS total_paid_kobo,
                 COALESCE((SELECT SUM(commission_amount_kobo) FROM agent_commissions WHERE tenant_id = $1 AND status <> 'reversed'), 0)::text AS partner_share_kobo`,
         [tenantId],
       );

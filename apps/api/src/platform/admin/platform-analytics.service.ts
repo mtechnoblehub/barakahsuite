@@ -1,3 +1,4 @@
+import { MONEY_IN, refundedOn } from '../../billing/revenue-sql.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { PlatformDbService } from './platform-db.service.js';
 
@@ -110,11 +111,11 @@ export class PlatformAnalyticsService {
           renewal: string;
         }>(
           `SELECT COALESCE(SUM(p.amount), 0)::text AS total,
-                  count(*)::int AS payments,
-                  count(DISTINCT p.tenant_id)::int AS businesses,
+                  COALESCE(SUM(p.n), 0)::int AS payments,
+                  count(DISTINCT p.tenant_id) FILTER (WHERE p.n = 1)::int AS businesses,
                   COALESCE(SUM(p.amount) FILTER (WHERE bi.kind = 'initial'), 0)::text AS initial,
                   COALESCE(SUM(p.amount) FILTER (WHERE bi.kind <> 'initial'), 0)::text AS renewal
-             FROM billing_payments p
+             FROM ${MONEY_IN} p
              JOIN billing_invoices bi ON bi.id = p.invoice_id
             WHERE ${range}`,
           [from, to],
@@ -122,8 +123,8 @@ export class PlatformAnalyticsService {
       ).rows[0]!;
       const byPlan = (
         await tx.query<{ plan: string; total: string; payments: number }>(
-          `SELECT pl.name AS plan, SUM(p.amount)::text AS total, count(*)::int AS payments
-             FROM billing_payments p
+          `SELECT pl.name AS plan, SUM(p.amount)::text AS total, SUM(p.n)::int AS payments
+             FROM ${MONEY_IN} p
              JOIN billing_invoices bi ON bi.id = p.invoice_id
              JOIN plan_versions pv ON pv.id = bi.plan_version_id
              JOIN plans pl ON pl.id = pv.plan_id
@@ -158,7 +159,7 @@ export class PlatformAnalyticsService {
           JOIN billing_payments p ON p.invoice_id = bi.id
           JOIN plan_versions pv ON pv.id = bi.plan_version_id
           LEFT JOIN subscriptions s ON s.tenant_id = bi.tenant_id
-         WHERE bi.status = 'paid' AND bi.total > 0`;
+         WHERE bi.status = 'paid' AND bi.total > 0 AND p.amount > ${refundedOn('p.id')}`;
       // the months, each with its start and end instant (this month ends now)
       const span = `
         SELECT to_char(m, 'YYYY-MM') AS month,

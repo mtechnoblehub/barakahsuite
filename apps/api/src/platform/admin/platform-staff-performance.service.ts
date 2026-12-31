@@ -1,3 +1,4 @@
+import { hasPaid, onPaidPlan, refundedOn } from '../../billing/revenue-sql.js';
 import { Inject, Injectable } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
@@ -200,11 +201,13 @@ export class PlatformStaffPerformanceService {
                        JOIN subscriptions s ON s.tenant_id = t.id
                       WHERE (t.sales_staff_id = pu.id
                              OR (pu.sales_code IS NOT NULL AND UPPER(COALESCE(t.referral_code,'')) = UPPER(pu.sales_code)))
-                        AND s.status = 'active'
-                        AND EXISTS (SELECT 1 FROM settlements st WHERE st.tenant_id = t.id AND st.amount_paid > 0)
+                        AND ${onPaidPlan('s')}
+                        AND ${hasPaid('t.id')}
                         AND (t.created_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date) AS paying_customers,
                     COALESCE((SELECT SUM(st.amount_paid)
-                                FROM settlements st
+                                FROM (SELECT tenant_id, amount_paid, created_at FROM settlements
+                                      UNION ALL
+                                      SELECT tenant_id, -amount, refunded_at FROM billing_refunds) st
                                 JOIN tenants t ON t.id = st.tenant_id
                                WHERE (t.sales_staff_id = pu.id
                                       OR (pu.sales_code IS NOT NULL AND UPPER(COALESCE(t.referral_code,'')) = UPPER(pu.sales_code)))
@@ -1091,7 +1094,7 @@ export class PlatformStaffPerformanceService {
                 LIMIT 1
              ) o ON true
              LEFT JOIN LATERAL (
-               SELECT SUM(st.amount_paid) AS total_paid,
+               SELECT SUM(st.amount_paid - ${refundedOn('st.payment_id')}) AS total_paid,
                       COUNT(*)::int AS payment_count
                  FROM settlements st
                 WHERE st.tenant_id = t.id AND st.amount_paid > 0
@@ -1195,7 +1198,7 @@ export class PlatformStaffPerformanceService {
                 LIMIT 1
              ) o ON true
              LEFT JOIN LATERAL (
-               SELECT SUM(st.amount_paid) AS total_paid,
+               SELECT SUM(st.amount_paid - ${refundedOn('st.payment_id')}) AS total_paid,
                       COUNT(*)::int AS payment_count,
                       MAX(st.created_at) AS last_payment_at
                  FROM settlements st
@@ -1473,6 +1476,17 @@ export class PlatformStaffPerformanceService {
         ],
       );
     });
+  }
+
+  /** A payment refunded in full earns no sales commission. One already paid out is left for staff to recover. */
+  async reverseRefunded(paymentId: string) {
+    if (!this.db.enabled) return;
+    await this.db.tx((tx) =>
+      tx.query(
+        `UPDATE staff_sales_commissions SET status = 'reversed' WHERE payment_id = $1 AND status = 'earned'`,
+        [paymentId],
+      ),
+    );
   }
 
   async exportExcel(filters: PerformanceFilters): Promise<Buffer> {

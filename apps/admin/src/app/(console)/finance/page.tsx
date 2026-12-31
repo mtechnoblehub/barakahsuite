@@ -55,12 +55,23 @@ interface SettlementReport {
   totals: {
     paymentCount: number;
     grossAmountKobo: string;
+    refundsKobo: string;
     partnerAmountKobo: string;
     netAmountKobo: string;
     anomaliesCount: number;
   };
   anomalies: Array<{ settlementId: string; invoiceNumber: string | null; reason: string }>;
   rows: SettlementRow[];
+  /** money given back this month, whenever it was paid */
+  adjustments: Array<{
+    paymentId: string;
+    companyName: string;
+    invoiceNumber: string | null;
+    refundedKobo: string;
+    commissionReturnedKobo: string;
+    netAmountKobo: string;
+    at: string;
+  }>;
 }
 
 interface CompanyFinance {
@@ -757,6 +768,11 @@ export default function AdminFinancePage() {
                   value={formatNaira(report.totals.grossAmountKobo)}
                 />
                 <Stat
+                  label="Refunds"
+                  icon="wallet"
+                  value={formatNaira(report.totals.refundsKobo)}
+                />
+                <Stat
                   label="Partner commission"
                   icon="handshake"
                   chip="gold"
@@ -828,6 +844,42 @@ export default function AdminFinancePage() {
                   </div>
                 )}
               </Card>
+
+              {report.adjustments.length > 0 && (
+                <Card title="Refunds and commission taken back">
+                  <p className="small muted">
+                    These count in the month the money was returned, so earlier approved months do
+                    not change.
+                  </p>
+                  <div className="table-wrap">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Company</th>
+                          <th>Invoice</th>
+                          <th className="num-col">Refunded</th>
+                          <th className="num-col">Commission taken back</th>
+                          <th className="num-col">Effect on platform net</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {report.adjustments.map((r) => (
+                          <tr key={r.paymentId}>
+                            <td>
+                              <strong>{r.companyName}</strong>
+                              <div className="small muted">{r.at.slice(0, 10)}</div>
+                            </td>
+                            <td>{r.invoiceNumber ?? '—'}</td>
+                            <td className="num num-col">{formatNaira(r.refundedKobo)}</td>
+                            <td className="num num-col">{formatNaira(r.commissionReturnedKobo)}</td>
+                            <td className="num num-col">{formatNaira(r.netAmountKobo)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </Card>
+              )}
 
               <Card title="Read-Only Company Finance Inspector">
                 <p className="small muted">

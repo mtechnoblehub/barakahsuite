@@ -134,6 +134,28 @@ test.describe('requisitions and waybills', () => {
     }
   });
 
+  test('the figures above the waybills filter the list and look like text, not grey browser buttons', async ({
+    page,
+  }) => {
+    await signUpAndLogIn(page);
+    for (const path of ['/accounting/waybills', '/inventory/waybills']) {
+      await page.goto(path);
+      const figure = page
+        .getByRole('region', { name: 'Orders at a glance' })
+        .getByRole('button')
+        .nth(1);
+      await expect(figure).toHaveCSS('border-top-width', '0px');
+      await expect(figure).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+      // the same size as the figure beside them that is not a button
+      const size = await page
+        .getByTestId(/waybills-pending$/)
+        .evaluate((e) => getComputedStyle(e).fontSize);
+      await expect(figure).toHaveCSS('font-size', size);
+      await figure.click();
+      await expect(page.getByLabel('Status')).toHaveValue('packed');
+    }
+  });
+
   test('the public waybill scan page rejects invalid links cleanly on mobile', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 800 });
     await page.goto('/waybill/invalid-token-link');

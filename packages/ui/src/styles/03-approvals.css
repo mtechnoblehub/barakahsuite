@@ -120,6 +120,11 @@
   font-size: var(--text-2xl);
   line-height: 1.2;
 }
+/* a figure that filters the list looks like the figures beside it */
+.approval-summary button.approval-big {
+  color: inherit;
+  font-weight: 700;
+}
 .steps {
   display: flex;
   gap: 4px;

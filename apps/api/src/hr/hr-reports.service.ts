@@ -1,3 +1,4 @@
+import { workingDaysOf } from './hr.logic.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { Clock } from '../common/clock.js';
 import { DbService, type Tx } from '../db/db.service.js';
@@ -105,7 +106,8 @@ export class HrReportsService {
       const r = await tx.query(
         `SELECT e.id AS employee_id, e.staff_no, e.full_name,
                 lt.id AS leave_type_id, lt.name AS leave_type, lt.days_per_year AS entitled,
-                COALESCE(SUM(lr.days) FILTER (WHERE lr.status='approved' AND EXTRACT(YEAR FROM lr.start_date) = $1), 0) AS used
+                COALESCE(SUM(leave_days_in_year(lr.start_date, lr.end_date, lr.days, ${workingDaysOf('e.id')}, $1::int))
+                           FILTER (WHERE lr.status='approved'), 0) AS used
            FROM employees e
            CROSS JOIN leave_types lt
            LEFT JOIN leave_requests lr

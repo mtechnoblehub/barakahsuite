@@ -27,6 +27,7 @@ import {
   periodEnd,
   planChange,
   priceFor,
+  upgradeDue,
   type SubState,
 } from './subscription.logic.js';
 import { formatNaira } from '../notifications/format.js';
@@ -387,11 +388,12 @@ export class BillingService {
             return { kind: 'applied' as const, planName: target.name };
           }
           kind = 'upgrade';
-          amount = change.amount;
+          const until = new Date(sub.current_period_end);
+          amount = upgradeDue(change.amount, now, until, input.period);
           const gap =
             priceFor(partnerPrices(target), input.period) -
             priceFor(partnerPrices(current), input.period);
-          partner = gap > 0n ? gap : 0n;
+          partner = gap > 0n ? upgradeDue(gap, now, until, input.period) : 0n;
         } else {
           kind = 'period_change';
           amount = change.amount;
@@ -727,22 +729,40 @@ export class BillingService {
   }
 
   /**
-   * The provider has returned a customer's money. A full refund takes back the partner commission on that payment.
+   * The provider has returned a customer's money: it no longer counts as revenue. A full refund, in one go or in parts, also
+   * takes back the commission on that payment.
    * The plan is left alone: whether it ends, and what a part refund means, is for staff to decide.
    */
-  private async refunded(reference: string, amountKobo: bigint): Promise<string> {
+  private async refunded(reference: string, amountKobo: bigint, eventKey: string): Promise<string> {
     const tenantId = tenantOfReference(reference);
     if (!tenantId) return 'ignored';
     const p = await this.db.forTenant(tenantId, async (tx) => {
       const row = (
         await tx.query(
           `SELECT p.id, p.amount, i.id AS invoice_id, i.number FROM billing_payments p
-             JOIN billing_invoices i ON i.id = p.invoice_id WHERE i.reference=$1`,
+             JOIN billing_invoices i ON i.id = p.invoice_id WHERE i.reference=$1 FOR UPDATE OF i`,
           [reference],
         )
       ).rows[0];
       if (!row) return null;
-      const full = amountKobo >= BigInt(row.amount);
+      const paid = BigInt(row.amount);
+      const before = await this.refundedSoFar(tx, row.id);
+      // never more than was paid; the same refund told twice is one refund
+      const amount = amountKobo < paid - before ? amountKobo : paid - before;
+      if (amount > 0n)
+        await tx.query(
+          `INSERT INTO billing_refunds (id, tenant_id, payment_id, provider_ref, amount, refunded_at)
+           VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (provider_ref) DO NOTHING`,
+          [
+            randomUUID(),
+            tenantId,
+            row.id,
+            `${this.gateway.name}:${eventKey}`,
+            amount.toString(),
+            this.clock.now().toISOString(),
+          ],
+        );
+      const full = (await this.refundedSoFar(tx, row.id)) >= paid;
       await this.tellStaff(tx, tenantId, row.invoice_id, {
         action: full ? 'payment_refunded' : 'payment_part_refunded',
         summary: full
@@ -756,6 +776,14 @@ export class BillingService {
     if (p.full)
       for (const listener of this.refundListeners) await listener({ tenantId, paymentId: p.id });
     return 'refunded';
+  }
+
+  private async refundedSoFar(tx: Tx, paymentId: string): Promise<bigint> {
+    const r = await tx.query(
+      `SELECT COALESCE(SUM(amount), 0)::text AS t FROM billing_refunds WHERE payment_id=$1`,
+      [paymentId],
+    );
+    return BigInt(r.rows[0].t);
   }
 
   private async apply(
@@ -810,7 +838,12 @@ export class BillingService {
     if (inv.kind === 'upgrade') {
       const gap =
         priceFor(prices(bought), sub.billing_period) - priceFor(prices(held), sub.billing_period);
-      if (sub.billing_period !== inv.billing_period || gap <= 0n || gap > BigInt(inv.total)) {
+      // priced again from the moment it was raised (it falls due a day later), for the time paid for as it is now
+      const raisedAt = new Date(new Date(inv.due_at).getTime() - 86_400_000);
+      const due = sub.current_period_end
+        ? upgradeDue(gap, raisedAt, new Date(sub.current_period_end), inv.billing_period)
+        : gap;
+      if (sub.billing_period !== inv.billing_period || gap <= 0n || due > BigInt(inv.total)) {
         await tx.query(`UPDATE billing_invoices SET status='void' WHERE id=$1`, [inv.id]);
         await this.tellStaff(tx, tenantId, inv.id, {
           action: 'payment_needs_review',
@@ -972,7 +1005,7 @@ export class BillingService {
       );
     if (event.type === 'refund.processed' && event.reference && event.amountKobo !== undefined) {
       try {
-        const status = await this.refunded(event.reference, event.amountKobo);
+        const status = await this.refunded(event.reference, event.amountKobo, event.eventKey);
         await finish(status === 'ignored' ? 'ignored' : 'processed', status);
         return { status };
       } catch (e) {

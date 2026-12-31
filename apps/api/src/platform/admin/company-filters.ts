@@ -146,7 +146,7 @@ export function filterSql(
   else if (f.state) w.push(`state = ${p(f.state)}`);
   if (f.lga) w.push(`lga = ${p(f.lga)}`);
   if (f.tag) w.push(`${p(f.tag)} = ANY(tags)`);
-  if (f.referral) w.push(`referral_code = ${p(f.referral)}`);
+  if (f.referral) w.push(`UPPER(TRIM(referral_code)) = UPPER(TRIM(${p(f.referral)}))`);
   if (f.salesStaffId) w.push(`sales_staff_id = ${p(f.salesStaffId)}::uuid`);
   if (f.assignee === 'none') w.push('assignee_id IS NULL');
   else if (f.assignee) w.push(`assignee_id = ${p(f.assignee)}::uuid`);

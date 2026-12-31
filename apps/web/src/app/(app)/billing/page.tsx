@@ -293,7 +293,8 @@ export default function BillingPage() {
       </div>
       <p className="muted small">
         Yearly billing charges the plan’s yearly price exactly. Upgrades charge the difference for
-        the current period; downgrades apply at renewal. Prices are shown in naira.
+        all the time you have already paid for; downgrades apply at renewal. Prices are shown in
+        naira.
       </p>
 
       <Modal

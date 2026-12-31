@@ -1,3 +1,4 @@
+import { onPaidPlan } from '../billing/revenue-sql.js';
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
@@ -527,7 +528,7 @@ export class PartnerPortalService {
                      FROM tenants t
                      JOIN subscriptions s ON s.tenant_id = t.id
                     WHERE UPPER(COALESCE(t.referral_code,'')) = UPPER(a.referral_code)
-                      AND s.status = 'active') AS active_customers,
+                      AND ${onPaidPlan('s')}) AS active_customers,
                   COALESCE((SELECT SUM(l.amount_kobo)
                               FROM partner_commission_ledger l
                              WHERE l.partner_id = $1

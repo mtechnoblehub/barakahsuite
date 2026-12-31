@@ -30,6 +30,12 @@ export function attendanceDay(s: ShiftRule, at: Date): string {
   return wat.toISOString().slice(0, 10);
 }
 
+/** SQL for the days someone works: their own shift, else the company's usual one, else Monday to Friday. */
+export const workingDaysOf = (employeeId: string) =>
+  `COALESCE((SELECT sh.working_days FROM employees we JOIN shifts sh ON sh.id = we.shift_id WHERE we.id = ${employeeId}),
+            (SELECT sh.working_days FROM shifts sh WHERE sh.is_default AND sh.is_active LIMIT 1),
+            '{1,2,3,4,5}'::smallint[])`;
+
 export function countWorkingDays(
   startDate: string,
   endDate: string,

@@ -127,6 +127,21 @@ export function planChange(
   return { kind: 'downgrade', amount: 0n, atRenewal: true };
 }
 
+/**
+ * What moving up costs for all the time already paid for. `gap` is the difference for one period. Anything up to one
+ * period costs one difference; time paid for beyond that is charged by the part of a period it covers.
+ */
+export function upgradeDue(gap: bigint, from: Date, until: Date, period: Period): bigint {
+  const step = period === 'monthly' ? 1 : 12;
+  let whole = 0;
+  while (addMonths(from, (whole + 1) * step) <= until) whole++;
+  if (gap <= 0n || whole === 0) return gap;
+  const a = addMonths(from, whole * step).getTime();
+  const b = addMonths(from, (whole + 1) * step).getTime();
+  const part = (gap * BigInt(until.getTime() - a)) / BigInt(b - a);
+  return gap * BigInt(whole) + (part / 100n) * 100n; // no odd kobo
+}
+
 // ----------------------------------------------------------------------------- reminders
 
 export function reminderKind(now: Date, anchor: Date): string | null {

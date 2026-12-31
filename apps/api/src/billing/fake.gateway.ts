@@ -112,7 +112,11 @@ export class FakeGateway extends PaymentGateway {
         },
       }),
     );
-    return { body, signature: createHmac('sha512', this.secret).update(body).digest('hex') };
+    return { body, signature: this.sign(body) };
+  }
+
+  sign(body: Buffer): string {
+    return createHmac('sha512', this.secret).update(body).digest('hex');
   }
 
   verifyWebhookSignature(rawBody: Buffer, signature: string | undefined): boolean {

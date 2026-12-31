@@ -141,5 +141,6 @@ export class PlatformModule implements OnModuleInit {
 
   onModuleInit(): void {
     this.billing.registerPaymentListener((ev) => this.staffPerf.accrueFromPayment(ev));
+    this.billing.registerRefundListener((ev) => this.staffPerf.reverseRefunded(ev.paymentId));
   }
 }

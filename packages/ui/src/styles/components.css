@@ -374,7 +374,8 @@ table.table {
   font-weight: 600;
   background: var(--surface-subtle);
 }
-.table a.link:hover {
+.table a.link:hover,
+.table button.link:hover {
   text-decoration: underline;
 }
 

@@ -287,6 +287,43 @@ test('staff who may read finance open Analytics, which fits a phone and passes t
   await expectNoHorizontalScroll(page);
 });
 
+// money given back counts in the month it was returned
+test('the settlement report shows refunds and commission taken back, and fits a phone', async ({
+  page,
+}) => {
+  const s = createStaff(staffEmail(), 'Fatima Finance');
+  await signIn(page, s);
+  // the real report, with one refund added to it
+  await page.route('**/admin/finance/settlements?*', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    body.totals.refundsKobo = '1500000';
+    body.adjustments = [
+      {
+        paymentId: 'refund-example',
+        companyName: 'Refunded Traders',
+        invoiceNumber: 'BS-INV-900',
+        refundedKobo: '1500000',
+        commissionReturnedKobo: '300000',
+        netAmountKobo: '-1200000',
+        at: '2026-12-31T09:00:00Z',
+      },
+    ];
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.goto(`${ADMIN}/finance`);
+  await page.getByRole('tab', { name: /settlement/i }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Refunds and commission taken back' }),
+  ).toBeVisible();
+  const row = page.getByRole('row', { name: /Refunded Traders/ });
+  await expect(row).toContainText('15,000.00');
+  await expect(row).toContainText('3,000.00');
+  await expect(row).toContainText('12,000.00');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectNoHorizontalScroll(page);
+});
+
 // OPS-02: an error reported from a browser is grouped, shown with what happened, and can be resolved
 test('staff see a reported error in System health, open it, and mark it resolved [OPS-02]', async ({
   page,
