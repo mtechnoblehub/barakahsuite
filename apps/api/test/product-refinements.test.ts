@@ -65,7 +65,7 @@ describe('Product refinements (WHT quick sale, external commission, marketplace 
     const mkt = await P.post(token, '/accounting/marketplace-integrations', {
       provider: 'jumia',
       storeName: 'Barakah Jumia Store',
-      apiKey: 'jumia_live_1234567890',
+      apiKey: 'test-placeholder',
       syncInventory: true,
       autoInvoice: true,
       autoReceipt: true,

@@ -18,4 +18,5 @@ regexes = [
   '''MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=''', # the example TOTP_ENC_KEY (base64 of 0123456789abcdef twice)
   '''rehearsal-jwt-secret''',                         # infra/scripts/rehearse.sh
   '''ci0123456789abcdef''',                           # CI's throwaway database passwords
+  '''jumia_live_1234567890''',                        # made-up marketplace test key in product-refinements.test.ts
 ]
