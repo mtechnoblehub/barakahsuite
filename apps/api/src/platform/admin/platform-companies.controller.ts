@@ -22,6 +22,7 @@ import { FinancierScopeService } from './financier-scope.service.js';
 import { PlatformCompaniesService } from './platform-companies.service.js';
 import { PlatformGuard, type StaffRequest } from './platform.guard.js';
 import { forbidFinancier, isFinancier, need, permissionsOf } from './staff-permissions.js';
+import { lagosDate } from '../../accounting/shared.js';
 
 const assignFinancierBody = z
   .object({
@@ -120,7 +121,7 @@ export class PlatformCompaniesController {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="companies-${new Date().toISOString().slice(0, 10)}.csv"`,
+      `attachment; filename="companies-${lagosDate(new Date())}.csv"`,
     );
     res.setHeader('Cache-Control', 'no-store');
     return csv;

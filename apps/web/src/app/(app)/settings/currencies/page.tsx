@@ -7,6 +7,7 @@ import { type FormEvent, useState } from 'react';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface CurrencyInfo {
   code: string;
@@ -43,7 +44,7 @@ export default function CurrenciesSettingsPage() {
 
   const [currencyCode, setCurrencyCode] = useState('USD');
   const [rateToNgn, setRateToNgn] = useState('');
-  const [effectiveDate, setEffectiveDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [effectiveDate, setEffectiveDate] = useState(() => lagosToday());
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);

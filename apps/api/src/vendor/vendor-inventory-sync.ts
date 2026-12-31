@@ -1,9 +1,49 @@
+import { DomainError } from '../common/domain-error.js';
 import type { Tx } from '../db/db.service.js';
+
+/**
+ * Whether the vendor's plan has room for this product. One already in the catalogue is always welcome, so a vendor
+ * over the limit after a change of plan can still edit what they have; an archived one coming back needs room.
+ */
+async function hasProductRoom(
+  tx: Tx,
+  vendorId: string,
+  product: { id: string } | { sku: string | null },
+): Promise<{ room: boolean; max: number }> {
+  const r = (
+    await tx.query<{ max: number | null; used: number; mine: boolean }>(
+      `SELECT (SELECT p.max_products FROM vendor_subscription_plans p WHERE p.tier = vp.tier) AS max,
+              (SELECT COUNT(*)::int FROM vendor_products x WHERE x.vendor_id = vp.id AND x.status <> 'archived') AS used,
+              EXISTS (SELECT 1 FROM vendor_products x WHERE x.vendor_id = vp.id AND x.status <> 'archived'
+                         AND (x.id = $2::uuid OR x.sku = $3)) AS mine
+         FROM vendor_profiles vp WHERE vp.id = $1`,
+      [vendorId, 'id' in product ? product.id : null, 'sku' in product ? product.sku : null],
+    )
+  ).rows[0];
+  const max = r?.max ?? null;
+  return { room: max === null || r!.mine || r!.used < max, max: max ?? 0 };
+}
+
+export async function assertProductRoom(
+  tx: Tx,
+  vendorId: string,
+  product: { id: string } | { sku: string | null },
+): Promise<void> {
+  const { room, max } = await hasProductRoom(tx, vendorId, product);
+  if (!room)
+    throw new DomainError(
+      'PRODUCT_LIMIT',
+      409,
+      `Your vendor plan allows ${max} product${max === 1 ? '' : 's'}. Archive one, or choose a larger plan`,
+    );
+}
 
 export async function syncInventoryItemToVendor(
   tx: Tx,
   tenantId: string,
   itemId: string,
+  /** when someone is adding the item themselves: say the plan is full, rather than leave it out quietly */
+  opts: { refuseOverLimit?: boolean } = {},
 ): Promise<{ synced: boolean; status?: string; availableQty?: number }> {
   const vpQ = await tx.query<{ id: string }>(
     `SELECT id FROM vendor_profiles WHERE tenant_id = $1`,
@@ -57,6 +97,9 @@ export async function syncInventoryItemToVendor(
   const nextStatus = isService || availableQty > 0 ? 'published' : 'hidden';
   const sku = item.sku?.trim() || `ERP-${item.id.slice(0, 8).toUpperCase()}`;
   const unitLabel = item.unit?.trim() || 'unit';
+  if (opts.refuseOverLimit) await assertProductRoom(tx, vendor.id, { sku });
+  // a sale or a delivery changes stock levels too, and must never fail over the vendor's plan
+  else if (!(await hasProductRoom(tx, vendor.id, { sku })).room) return { synced: false };
 
   await tx.query(
     `INSERT INTO vendor_products (

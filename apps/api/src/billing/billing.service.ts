@@ -65,6 +65,21 @@ const partnerPrices = (v: VersionRow) => ({
   yearly: BigInt(v.partner_yearly_price),
 });
 
+/** How long `leftMs` of one plan lasts on another, by what a month of each costs. */
+function worthOf(
+  leftMs: number,
+  held: VersionRow,
+  heldPeriod: Period,
+  bought: VersionRow,
+  inv: { billing_period: Period },
+): number {
+  // in twelfths, so a yearly price and a monthly one compare without rounding
+  const yearly = (v: VersionRow, p: Period) =>
+    p === 'yearly' ? prices(v).yearly : prices(v).monthly * 12n;
+  const now = yearly(bought, inv.billing_period);
+  return now > 0n ? Number((BigInt(Math.round(leftMs)) * yearly(held, heldPeriod)) / now) : 0;
+}
+
 export const newReference = (tenantId: string) =>
   `bsb-${tenantId}-${randomBytes(6).toString('hex')}`;
 export function tenantOfReference(ref: string): string | null {
@@ -636,7 +651,7 @@ export class BillingService {
     );
     if (!peek) return { outcome: 'ignored', note: 'no such invoice' };
     if (peek.status === 'paid') return { outcome: 'already_paid' };
-    if (peek.status === 'void') return { outcome: 'ignored', note: 'invoice is void' };
+    // a void invoice is still asked about: its payment page can outlive it, and money taken must never be dropped
 
     const v = await this.gateway.verify(reference); // may throw GatewayError: the caller decides whether to retry
     if (!v) return { outcome: 'ignored', note: 'the provider does not know this reference' };
@@ -671,6 +686,78 @@ export class BillingService {
     return outcome;
   }
 
+  /** Money arrived that could not be used. Recorded once for each invoice, and shown to staff in monitoring. */
+  private async tellStaff(
+    tx: Tx,
+    tenantId: string,
+    invoiceId: string,
+    e: {
+      action: string;
+      summary: string;
+      changes: Record<string, { from: unknown; to: unknown }>;
+    },
+  ) {
+    const told = await tx.query(
+      `SELECT 1 FROM audit_log WHERE entity_id=$1 AND action=$2 LIMIT 1`,
+      [invoiceId, e.action],
+    );
+    if (told.rowCount) return;
+    await this.audit.record(tx, {
+      actorType: 'system',
+      actorId: null,
+      module: 'billing',
+      category: 'security',
+      entityType: 'billing_invoice',
+      entityId: invoiceId,
+      ...e,
+    });
+    this.reporter?.capture({
+      source: 'api',
+      error: new Error(e.summary),
+      location: 'billing payment',
+      companyId: tenantId,
+    });
+  }
+
+  private readonly refundListeners: Array<
+    (ev: { tenantId: string; paymentId: string }) => Promise<unknown>
+  > = [];
+  registerRefundListener(fn: (ev: { tenantId: string; paymentId: string }) => Promise<unknown>) {
+    this.refundListeners.push(fn);
+  }
+
+  /**
+   * The provider has returned a customer's money. A full refund takes back the partner commission on that payment.
+   * The plan is left alone: whether it ends, and what a part refund means, is for staff to decide.
+   */
+  private async refunded(reference: string, amountKobo: bigint): Promise<string> {
+    const tenantId = tenantOfReference(reference);
+    if (!tenantId) return 'ignored';
+    const p = await this.db.forTenant(tenantId, async (tx) => {
+      const row = (
+        await tx.query(
+          `SELECT p.id, p.amount, i.id AS invoice_id, i.number FROM billing_payments p
+             JOIN billing_invoices i ON i.id = p.invoice_id WHERE i.reference=$1`,
+          [reference],
+        )
+      ).rows[0];
+      if (!row) return null;
+      const full = amountKobo >= BigInt(row.amount);
+      await this.tellStaff(tx, tenantId, row.invoice_id, {
+        action: full ? 'payment_refunded' : 'payment_part_refunded',
+        summary: full
+          ? `Payment for ${row.number} was refunded in full. Check whether the plan should end`
+          : `Payment for ${row.number} was refunded in part. Check the plan and any partner commission`,
+        changes: { refunded: { from: null, to: amountKobo.toString() } },
+      });
+      return { id: row.id as string, full };
+    });
+    if (!p) return 'ignored';
+    if (p.full)
+      for (const listener of this.refundListeners) await listener({ tenantId, paymentId: p.id });
+    return 'refunded';
+  }
+
   private async apply(
     tx: Tx,
     tenantId: string,
@@ -689,7 +776,6 @@ export class BillingService {
     ).rows[0];
     if (!inv) return { outcome: 'ignored', note: 'no such invoice' };
     if (inv.status === 'paid') return { outcome: 'already_paid' };
-    if (inv.status === 'void') return { outcome: 'ignored', note: 'invoice is void' };
 
     if (
       v.amountKobo !== BigInt(inv.total) ||
@@ -697,14 +783,8 @@ export class BillingService {
       v.reference !== reference
     ) {
       // Wrong amount or currency: money moved but it is not what we billed. Nothing is activated, and a human is told.
-      await this.audit.record(tx, {
-        actorType: 'system',
-        actorId: null,
-        module: 'billing',
+      await this.tellStaff(tx, tenantId, inv.id, {
         action: 'payment_mismatch',
-        category: 'security',
-        entityType: 'billing_invoice',
-        entityId: inv.id,
         summary: `Payment for ${inv.number} did not match the invoice`,
         changes: {
           expected: { from: null, to: `${inv.total} ${inv.currency}` },
@@ -722,6 +802,24 @@ export class BillingService {
         [inv.subscription_id],
       )
     ).rows[0];
+    const bought = await this.versionById(tx, inv.plan_version_id);
+    const held = await this.versionById(tx, sub.plan_version_id);
+
+    // An upgrade is priced for the plan and period held when it was raised. If those have changed since, the
+    // amount no longer pays for it: nothing is activated, and staff decide what the money is for.
+    if (inv.kind === 'upgrade') {
+      const gap =
+        priceFor(prices(bought), sub.billing_period) - priceFor(prices(held), sub.billing_period);
+      if (sub.billing_period !== inv.billing_period || gap <= 0n || gap > BigInt(inv.total)) {
+        await tx.query(`UPDATE billing_invoices SET status='void' WHERE id=$1`, [inv.id]);
+        await this.tellStaff(tx, tenantId, inv.id, {
+          action: 'payment_needs_review',
+          summary: `Payment for ${inv.number} was received, but the plan has changed since that upgrade was priced. Refund it or apply it by hand`,
+          changes: { received: { from: null, to: `${v.amountKobo} ${v.currency}` } },
+        });
+        return { outcome: 'rejected', note: 'the plan has changed since this upgrade was priced' };
+      }
+    }
 
     const payment = randomUUID();
     await tx.query(
@@ -758,14 +856,21 @@ export class BillingService {
         sub.status !== 'trialing' && sub.current_period_end
           ? new Date(sub.current_period_end)
           : null;
-      const extending = inv.kind === 'renewal' && paidUntil !== null && paidUntil > paidAt;
-      start = extending ? paidUntil : paidAt;
+      const left = paidUntil ? Math.max(0, paidUntil.getTime() - paidAt.getTime()) : 0;
+      // the first move from monthly to yearly starts the year at once; a second payment for it adds to it
+      const switching = inv.kind === 'period_change' && sub.billing_period !== inv.billing_period;
+      const extending = left > 0 && !switching && held.version_id === bought.version_id;
+      start = extending ? paidUntil! : paidAt;
       // a promo code's free time comes on top of the period paid for
       end = addBonus(
         periodEnd(start, inv.billing_period),
         Number(inv.bonus_months ?? 0),
         Number(inv.bonus_days ?? 0),
       );
+      // two invoices for different plans, both paid: what was left of the first plan counts towards the second, at
+      // what each costs, so no money is lost and no dearer plan is had at the cheaper one's price
+      if (left > 0 && !switching && !extending)
+        end = new Date(end.getTime() + worthOf(left, held, sub.billing_period, bought, inv));
       await tx.query(
         `UPDATE subscriptions SET status='active', plan_version_id=$2, billing_period=$3, current_period_start=$4, current_period_end=$5, cancel_at_period_end=false,
                 pending_plan_version_id=NULL, pending_billing_period=NULL, version=version+1, updated_at=$6 WHERE id=$1`,
@@ -793,7 +898,7 @@ export class BillingService {
       [randomUUID(), tenantId, payment, inv.plan_version_id, inv.total, '0', inv.total, referral],
     );
 
-    const plan = await this.versionById(tx, inv.plan_version_id);
+    const plan = bought;
     await this.audit.record(tx, {
       actorType: 'system',
       actorId: null,
@@ -865,6 +970,16 @@ export class BillingService {
           [stored.id, status, note ?? null, this.clock.now().toISOString()],
         ),
       );
+    if (event.type === 'refund.processed' && event.reference && event.amountKobo !== undefined) {
+      try {
+        const status = await this.refunded(event.reference, event.amountKobo);
+        await finish(status === 'ignored' ? 'ignored' : 'processed', status);
+        return { status };
+      } catch (e) {
+        await finish('failed', e instanceof Error ? e.message.slice(0, 200) : 'error');
+        throw e;
+      }
+    }
     if (event.type !== 'charge.success' || !event.reference) {
       await finish('ignored', 'not a payment confirmation');
       return { status: 'ignored' };

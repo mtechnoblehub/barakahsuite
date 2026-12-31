@@ -11,7 +11,7 @@ import { addLayer, costingMethod, issueFromLayers, takeLayers } from '../invento
 import { applyReceipt, divHalfUp } from '../inventory/inventory.logic.js';
 import { InventoryService } from '../inventory/inventory.service.js';
 import { spreadByWeight } from './sales.logic.js';
-import { fail, lagosDate } from './shared.js';
+import { ensureMapped, fail, lagosDate } from './shared.js';
 import { syncInventoryItemToVendor } from '../vendor/vendor-inventory-sync.js';
 
 export type StockKind =
@@ -44,6 +44,8 @@ interface Movement {
   note?: string;
   /** for stock coming in: when this batch expires */
   expiryDate?: string | null;
+  /** cancelling a document: the value its goods moved at, so the stock is put back exactly as it was */
+  undoes?: bigint;
 }
 
 /** Goods a landed cost is added to, and the stock record they came in on. */
@@ -220,8 +222,30 @@ export class StockService {
         }
         if (opts.checkNegative && negPolicy === 'block')
           await this.inventory.assertThereSince(tx, m, cur.quantityMilli, outQty, info);
-        const taken = await takeLayers(tx, m.itemId, m.warehouseId, outQty, method);
-        const moved = issueFromLayers(cur, outQty, taken, method, m.unitCost ?? info.costPrice);
+        const taken = await takeLayers(
+          tx,
+          m.itemId,
+          m.warehouseId,
+          outQty,
+          method,
+          m.undoes === undefined ? undefined : m,
+        );
+        let moved = issueFromLayers(cur, outQty, taken, method, m.unitCost ?? info.costPrice);
+        const keepQty = cur.quantityMilli - outQty;
+        // Goods still here leave at what they came in at. If some have been sold since, what is left may not hold
+        // that much value: they then leave at what they are held at, and the caller posts the difference.
+        if (m.undoes !== undefined && keepQty > 0n && cur.value >= m.undoes) {
+          const value = cur.value - m.undoes;
+          moved = {
+            unitCost: divHalfUp(m.undoes * 1000n, outQty),
+            valueDelta: -m.undoes,
+            next: {
+              quantityMilli: keepQty,
+              avgCost: divHalfUp(value * 1000n, keepQty),
+              value,
+            },
+          };
+        }
         balances.set(key, moved.next);
         totalAbsValue += -moved.valueDelta;
 
@@ -250,6 +274,14 @@ export class StockService {
       } else {
         const unitCost = m.unitCost ?? (cur.avgCost > 0n ? cur.avgCost : info.costPrice);
         const moved = applyReceipt(cur, m.quantityMilli, unitCost);
+        if (m.undoes !== undefined) {
+          // back in at exactly the value that left, not at a unit cost that was rounded
+          const n = moved.next;
+          n.value += m.undoes - moved.valueDelta;
+          if (n.quantityMilli > 0n && n.value > 0n)
+            n.avgCost = divHalfUp(n.value * 1000n, n.quantityMilli);
+          moved.valueDelta = m.undoes;
+        }
         balances.set(key, moved.next);
         totalAbsValue += moved.valueDelta;
         // stock that only fills a shortfall below zero is already gone; only what is left over is a layer
@@ -479,29 +511,76 @@ export class StockService {
     date: string,
   ) {
     const r = await tx.query(
-      `SELECT item_id, warehouse_id, SUM(quantity_milli) AS q, MAX(unit_cost) AS uc
+      `SELECT item_id, warehouse_id, SUM(quantity_milli) AS q, MAX(unit_cost) AS uc, SUM(value) AS v
          FROM stock_movements
         WHERE source_type=$1 AND source_id=$2
         GROUP BY item_id, warehouse_id
        HAVING SUM(quantity_milli) <> 0`,
       [sourceType, sourceId],
     );
-    await this.record(
-      tx,
-      tenantId,
-      userId,
-      r.rows.map((x) => ({
+    const back = r.rows.map((x) => {
+      const worth = BigInt(x.v ?? 0);
+      const unitCost = BigInt(x.uc ?? 0);
+      return {
         itemId: x.item_id as string,
         warehouseId: (x.warehouse_id as string | null) ?? undefined,
         quantityMilli: -BigInt(x.q),
-        unitCost: BigInt(x.uc ?? 0),
+        unitCost,
+        // a movement from before values were kept has none: it is worked out from the unit cost as before
+        undoes: worth === 0n && unitCost > 0n ? undefined : worth < 0n ? -worth : worth,
         kind: 'cancellation' as const,
         sourceType,
         sourceId,
         date,
-      })),
-      { checkNegative: false },
+      };
+    });
+    const loose = { checkNegative: false };
+    await this.record(
+      tx,
+      tenantId,
+      userId,
+      back.filter((m) => m.quantityMilli > 0n),
+      loose,
     );
+    const out = back.filter((m) => m.quantityMilli < 0n);
+    const left = await this.record(tx, tenantId, userId, out, loose);
+    if (out.some((m) => m.undoes === undefined)) return;
+
+    // The ledger gave back what the goods were bought for. Where the stock could not, the difference is a cost of the
+    // goods already sold, so the stock account and the stock itself still agree.
+    const tracked = new Set(
+      (
+        await tx.query(`SELECT id FROM items WHERE track_stock AND id = ANY($1::uuid[])`, [
+          out.map((m) => m.itemId),
+        ])
+      ).rows.map((x) => x.id as string),
+    );
+    const bought = out.reduce((t, m) => (tracked.has(m.itemId) ? t + m.undoes! : t), 0n);
+    const gap = bought - left;
+    if (gap === 0n) return;
+    await ensureMapped(tx, tenantId, ['PURCHASE_VARIANCE']);
+    const size = gap < 0n ? -gap : gap;
+    await this.posting.post(tx, tenantId, {
+      entryDate: date,
+      sourceType: 'stock_cancellation',
+      sourceId,
+      branchId: out[0]!.warehouseId
+        ? ((await this.warehouseBranch(tx, out[0]!.warehouseId)) ?? undefined)
+        : undefined,
+      currency: 'NGN',
+      memo: 'Cost difference on cancelled goods that were partly used',
+      postedBy: userId,
+      lines:
+        gap > 0n
+          ? [
+              { accountKey: 'INVENTORY', debit: size },
+              { accountKey: 'PURCHASE_VARIANCE', credit: size },
+            ]
+          : [
+              { accountKey: 'PURCHASE_VARIANCE', debit: size },
+              { accountKey: 'INVENTORY', credit: size },
+            ],
+    });
   }
 
   private async movesStock(

@@ -7,7 +7,8 @@ const base = {
   host: process.env.TEST_DB_HOST ?? 'localhost',
   port: Number(process.env.TEST_DB_PORT ?? 5440),
 };
-const TEST_DB = 'barakah_test';
+// a name of its own for each part when the suite is split across processes
+const TEST_DB = process.env.TEST_DB_NAME ?? 'barakah_test';
 export const url = (user: string, pass: string, db = TEST_DB) =>
   `postgres://${user}:${pass}@${base.host}:${base.port}/${db}`;
 

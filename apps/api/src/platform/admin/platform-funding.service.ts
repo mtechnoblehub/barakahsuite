@@ -35,6 +35,7 @@ import type { StaffProfile } from './platform-auth.service.js';
 import { PlatformDbService } from './platform-db.service.js';
 import { pageSql, type Page } from './paging.js';
 import { staffCan } from './staff-permissions.js';
+import { lagosDate } from '../../accounting/shared.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 
@@ -482,7 +483,7 @@ export class PlatformFundingService {
   // ---------------------------------------------------------------- Facilities & Repayments
 
   async listFacilities(status = 'all', page: Page = { limit: 50, offset: 0 }) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = lagosDate(new Date());
     return this.pdb.tx(async (tx) => {
       const facQ = await tx.query<{
         id: string;
@@ -1295,7 +1296,7 @@ export class PlatformFundingService {
   ) {
     if (staff.role !== 'super_admin')
       throw fail('FORBIDDEN', 403, 'Only a super admin can set an Amanah score.');
-    const today = new Date().toISOString().slice(0, 10);
+    const today = lagosDate(new Date());
     const latest = new Date(Date.now() + 366 * 86_400_000).toISOString().slice(0, 10);
     if (input.until < today || input.until > latest)
       throw new DomainError(

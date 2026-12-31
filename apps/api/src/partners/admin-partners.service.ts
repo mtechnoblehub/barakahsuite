@@ -5,6 +5,7 @@ import { PlatformAuditService } from '../platform/admin/platform-audit.service.j
 import type { StaffProfile } from '../platform/admin/platform-auth.service.js';
 import { PlatformDbService, type PTx } from '../platform/admin/platform-db.service.js';
 import { PartnerCommissionService } from './partner-commission.service.js';
+import { reverseCommission } from './partner-ledger.js';
 import { formatNaira } from '../notifications/format.js';
 
 @Injectable()
@@ -941,6 +942,16 @@ export class AdminPartnersService {
         throw new DomainError('INVALID_STATE', 409, 'Payout has already been finalized.');
       }
 
+      // The bank transfer is confirmed only on a payout already approved, so the second person is never skipped.
+      if (input.decision === 'paid' && p.status !== 'approved')
+        throw new DomainError(
+          'APPROVAL_REQUIRED',
+          409,
+          'Approve this payout before you confirm it was paid.',
+        );
+      if (input.decision === 'approved' && p.status !== 'pending')
+        throw new DomainError('INVALID_STATE', 409, 'This payout is already approved.');
+
       const initiator = p.initiated_by ?? p.requested_by;
       if (
         input.decision === 'approved' &&
@@ -1063,7 +1074,40 @@ export class AdminPartnersService {
    * to a partner's referral code after payment). Safe to run repeatedly.
    */
   async backfillMissingCommissions(staff: StaffProfile, ip?: string) {
-    const candidates = await this.db.tx(async (tx) => {
+    let accrued = 0;
+    let skipped = 0;
+    // in pages by payment id, so payments that never earn commission cannot hold back the ones after them
+    for (let after: string | null = null; ; ) {
+      const page = await this.missingCommissions(after);
+      for (const c of page) {
+        const res = await this.commissions.accrueFromPayment({
+          tenantId: c.tenant_id,
+          paymentId: c.payment_id,
+          grossAmountKobo: BigInt(c.amount_paid),
+          referralCode: c.referral_code,
+        });
+        if (res.accrued) accrued++;
+        else skipped++;
+      }
+      if (page.length < 500) break;
+      after = page[page.length - 1]!.payment_id;
+    }
+    const scanned = accrued + skipped;
+
+    await this.db.tx(async (tx) => {
+      await this.audit.record(tx, staff, {
+        action: 'partner.commissions_backfilled',
+        entityType: 'partner_commission',
+        summary: `Synced missing partner commissions: ${accrued} accrued, ${skipped} skipped (of ${scanned} settled referred payments)`,
+        ip,
+      });
+    });
+
+    return { scanned, accrued, skipped };
+  }
+
+  private missingCommissions(after: string | null) {
+    return this.db.tx(async (tx) => {
       const r = await tx.query<{
         tenant_id: string;
         payment_id: string;
@@ -1080,35 +1124,69 @@ export class AdminPartnersService {
               SELECT 1 FROM agent_commissions ac
                WHERE ac.payment_id = s.payment_id AND ac.level = 1
             )
-          ORDER BY s.created_at ASC
+            AND ($1::uuid IS NULL OR s.payment_id > $1)
+          ORDER BY s.payment_id
           LIMIT 500`,
+        [after],
       );
       return r.rows;
     });
+  }
 
-    let accrued = 0;
-    let skipped = 0;
-    for (const c of candidates) {
-      const res = await this.commissions.accrueFromPayment({
-        tenantId: c.tenant_id,
-        paymentId: c.payment_id,
-        grossAmountKobo: BigInt(c.amount_paid),
-        referralCode: c.referral_code,
-      });
-      if (res.accrued) accrued++;
-      else skipped++;
-    }
-
-    await this.db.tx(async (tx) => {
+  /** Staff taking commission back, for a payment refunded outside the payment provider or recorded in error. */
+  async reverseCommission(staff: StaffProfile, commissionId: string, reason: string, ip?: string) {
+    return this.db.tx(async (tx) => {
+      const c = (
+        await tx.query<{
+          id: string;
+          agent_id: string;
+          tenant_id: string;
+          payment_id: string | null;
+          commission_amount_kobo: string;
+          status: string;
+          level: number;
+        }>(
+          `SELECT id, agent_id, tenant_id, payment_id, commission_amount_kobo::text, status, level
+             FROM agent_commissions WHERE id = $1 FOR UPDATE`,
+          [commissionId],
+        )
+      ).rows[0];
+      if (!c) throw new DomainError('NOT_FOUND', 404, 'Commission not found.');
+      if (c.status === 'reversed')
+        throw new DomainError('INVALID_STATE', 409, 'This commission is already reversed.');
+      let count = 1;
+      if (c.payment_id)
+        // the recruiter's share is on the same payment, so it goes too
+        count = await this.commissions.reverseForPayment(tx, c.payment_id, staff.id, reason);
+      else {
+        await tx.query(
+          `UPDATE agent_commissions SET status = 'reversed', updated_at = now() WHERE id = $1`,
+          [c.id],
+        );
+        await reverseCommission(
+          tx,
+          {
+            id: c.id,
+            partnerId: c.agent_id,
+            tenantId: c.tenant_id,
+            paymentId: null,
+            amount: BigInt(c.commission_amount_kobo),
+            status: c.status,
+            level: c.level,
+          },
+          { type: 'staff', id: staff.id },
+          reason,
+        );
+      }
       await this.audit.record(tx, staff, {
-        action: 'partner.commissions_backfilled',
-        entityType: 'partner_commission',
-        summary: `Synced missing partner commissions: ${accrued} accrued, ${skipped} skipped (of ${candidates.length} settled referred payments)`,
+        action: 'partner.commission_reversed',
+        entityType: 'agent_commission',
+        entityId: commissionId,
+        summary: `Reversed ${count} partner commission${count === 1 ? '' : 's'}: ${reason}`,
         ip,
       });
+      return { reversed: count };
     });
-
-    return { scanned: candidates.length, accrued, skipped };
   }
 
   // ---- Attribution Disputes ----

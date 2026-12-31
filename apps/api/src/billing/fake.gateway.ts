@@ -127,6 +127,11 @@ export class FakeGateway extends PaymentGateway {
     const id = body.data.id ?? body.data.reference;
     return id === undefined
       ? null
-      : { eventKey: `${body.event}:${id}`, type: body.event, reference: body.data.reference };
+      : {
+          eventKey: `${body.event}:${id}`,
+          type: body.event,
+          reference: body.data.reference,
+          ...(body.event === 'refund.processed' ? { amountKobo: BigInt(body.data.amount) } : {}),
+        };
   }
 }

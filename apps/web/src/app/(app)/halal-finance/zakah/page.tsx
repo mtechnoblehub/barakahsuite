@@ -26,6 +26,7 @@ import { useSession } from '@/lib/session';
 import { ExportRows, nairaCell } from '@/components/list-export';
 import { useBanks } from '@/components/foundation/fund-fields';
 import { Actions, formStyle } from '@/components/foundation/forms';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface ZakahOverview {
   nisabRates: Array<{
@@ -113,7 +114,7 @@ interface ZakahRemittance {
   decision_note: string | null;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 
 export default function ZakahPage() {
   const toast = useToast();

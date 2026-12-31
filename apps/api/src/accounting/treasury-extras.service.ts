@@ -178,7 +178,7 @@ export class TreasuryExtrasService {
       if (t.status !== 'in_transit') {
         throw fail('TRANSFER_NOT_IN_TRANSIT', 409, `Transfer ${t.number} is already ${t.status}`);
       }
-      const dispatchDate = new Date(t.dispatch_date).toISOString().slice(0, 10);
+      const dispatchDate = lagosDate(new Date(t.dispatch_date));
       if (input.date < dispatchDate) {
         throw fail('DATE_BEFORE_DISPATCH', 422, 'Receipt date cannot be before dispatch date');
       }

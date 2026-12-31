@@ -10,6 +10,7 @@ import { DomainError } from '../common/domain-error.js';
 import { acceptedTermsVersion } from '../common/product-terms.js';
 import { DbService } from '../db/db.service.js';
 import { AmanahService } from './amanah.service.js';
+import { lagosDate } from '../accounting/shared.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 
@@ -23,11 +24,7 @@ export class InvestmentsService {
 
   async listOpenListings(tenantId: string) {
     return this.db.forTenant(tenantId, async (tx) => {
-      const snap = await this.amanah.computeAndPersistSnapshot(
-        tx,
-        tenantId,
-        new Date().toISOString().slice(0, 10),
-      );
+      const snap = await this.amanah.computeAndPersistSnapshot(tx, tenantId, lagosDate(new Date()));
       const { rows } = await tx.query<{
         id: string;
         title: string;
@@ -183,11 +180,7 @@ export class InvestmentsService {
     input: z.infer<typeof createInvestmentApplicationSchema>,
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
-      const snap = await this.amanah.computeAndPersistSnapshot(
-        tx,
-        tenantId,
-        new Date().toISOString().slice(0, 10),
-      );
+      const snap = await this.amanah.computeAndPersistSnapshot(tx, tenantId, lagosDate(new Date()));
       const lQ = await tx.query<{
         id: string;
         title: string;

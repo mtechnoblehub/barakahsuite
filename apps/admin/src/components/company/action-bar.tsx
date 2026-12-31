@@ -506,7 +506,7 @@ function BankForm({ base, current, onClose, onDone }: FormProps & { current?: st
         label="Paid on (optional)"
         type="date"
         value={paidOn}
-        max={new Date().toISOString().slice(0, 10)}
+        max={lagosDay(Date.now())}
         onChange={(e) => setPaidOn(e.target.value)}
       />
     </ActionForm>

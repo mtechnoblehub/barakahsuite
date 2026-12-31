@@ -23,6 +23,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { SectionTabs } from '@/components/console';
 import { act, ApiError, get } from '@/lib/api';
 import { useSession } from '@/lib/session';
+import { today } from '@/lib/funding-admin';
 
 interface PlatformSettings {
   platform_name: string;
@@ -113,7 +114,7 @@ export default function AdminSettingsPage() {
   // Nisab form
   const [nStd, setNStd] = useState<'gold' | 'silver'>('gold');
   const [nPrice, setNPrice] = useState('110000');
-  const [nDate, setNDate] = useState(new Date().toISOString().slice(0, 10));
+  const [nDate, setNDate] = useState(today());
   const [nNote, setNNote] = useState('Updated spot benchmark');
 
   const load = useCallback(async () => {

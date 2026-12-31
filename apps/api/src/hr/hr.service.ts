@@ -29,6 +29,7 @@ import { userById } from '../notifications/recipients.js';
 import { WorkflowService } from '../workflow/workflow.service.js';
 import {
   countWorkingDays,
+  attendanceDay,
   evaluateAttendance,
   maskBankAccount,
   type ShiftRule,
@@ -73,10 +74,14 @@ export class HrService implements OnModuleInit {
   onModuleInit() {
     this.workflow.registerApprovedHook('leave_request', async (tx, doc) => {
       const lr = (
-        await tx.query(`SELECT * FROM leave_requests WHERE id=$1 FOR UPDATE`, [doc.docId])
+        await tx.query(
+          // the year comes from the database: a date read into JavaScript does not start with it
+          `SELECT *, EXTRACT(YEAR FROM start_date)::int AS start_year FROM leave_requests WHERE id=$1 FOR UPDATE`,
+          [doc.docId],
+        )
       ).rows[0];
       if (!lr || lr.status === 'approved') return;
-      const year = Number(String(lr.start_date).slice(0, 4));
+      const year = Number(lr.start_year);
       const bal = await this.leaveBalanceIn(
         tx,
         lr.employee_id as string,
@@ -1031,20 +1036,27 @@ export class HrService implements OnModuleInit {
     });
   }
 
-  async createLeaveRequest(a: HrActor, i: z.infer<typeof leaveRequestSchema>) {
+  async createLeaveRequest(a: HrActor, i: z.infer<typeof leaveRequestSchema>, own = false) {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const emp = (
         await tx.query(
-          `SELECT e.id, e.full_name, e.shift_id, s.working_days
-             FROM employees e LEFT JOIN shifts s ON s.id = e.shift_id
-            WHERE e.id=$1`,
+          // locked, so two requests at once cannot both use the same days
+          `SELECT e.id, e.full_name FROM employees e WHERE e.id=$1 FOR UPDATE`,
           [i.employeeId],
         )
       ).rows[0];
       if (!emp) throw fail('EMPLOYEE_NOT_FOUND', 404, 'Employee not found');
 
-      const workingDays = (emp.working_days as number[] | null) ?? [1, 2, 3, 4, 5];
-      const days = i.days ?? countWorkingDays(i.startDate, i.endDate, workingDays);
+      const { rule } = await this.shiftForEmployee(tx, a.tenantId, i.employeeId);
+      const counted = countWorkingDays(i.startDate, i.endDate, rule.workingDays);
+      // HR may set the days, for a public holiday inside the leave. Someone asking for their own may take a half day.
+      if (own && i.days !== undefined && (i.days <= counted - 1 || i.days > counted))
+        throw fail(
+          'LEAVE_DAYS_MISMATCH',
+          422,
+          `Those dates cover ${counted} working day${counted === 1 ? '' : 's'}, not ${i.days}`,
+        );
+      const days = i.days ?? counted;
       if (days <= 0) {
         throw fail(
           'NO_WORKING_DAYS',
@@ -1157,8 +1169,12 @@ export class HrService implements OnModuleInit {
 
   async approveLeaveRequest(a: HrActor, id: string, i: z.infer<typeof leaveDecisionSchema>) {
     return this.db.forTenant(a.tenantId, async (tx) => {
-      const lr = (await tx.query(`SELECT * FROM leave_requests WHERE id=$1 FOR UPDATE`, [id]))
-        .rows[0];
+      const lr = (
+        await tx.query(
+          `SELECT *, EXTRACT(YEAR FROM start_date)::int AS start_year FROM leave_requests WHERE id=$1 FOR UPDATE`,
+          [id],
+        )
+      ).rows[0];
       if (!lr) throw fail('LEAVE_REQUEST_NOT_FOUND', 404, 'Leave request not found');
       if (lr.status !== 'pending') {
         throw fail(
@@ -1190,7 +1206,7 @@ export class HrService implements OnModuleInit {
         return { id, status: 'approved' };
       }
 
-      const year = Number(String(lr.start_date).slice(0, 4));
+      const year = Number(lr.start_year);
       const bal = await this.leaveBalanceIn(
         tx,
         lr.employee_id as string,
@@ -1568,8 +1584,9 @@ export class HrService implements OnModuleInit {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const empId = await this.resolveSelfOrTargetEmployee(tx, a.userId, i.employeeId);
       const now = this.clock.now();
-      const today = lagosDate(now);
       const shift = await this.shiftForEmployee(tx, a.tenantId, empId);
+      // arriving late, after midnight, still counts for the night that began the day before
+      const today = attendanceDay(shift.rule, now);
       const evaluated = evaluateAttendance(shift.rule, now, null);
 
       const existing = await tx.query(
@@ -1616,10 +1633,15 @@ export class HrService implements OnModuleInit {
       const empId = await this.resolveSelfOrTargetEmployee(tx, a.userId, i.employeeId);
       const now = this.clock.now();
       const today = lagosDate(now);
+      // today's record, or a shift that began yesterday evening and has not been closed
       const cur = (
         await tx.query(
-          `SELECT id, clock_in, clock_out FROM attendance_records WHERE employee_id=$1 AND work_date=$2 FOR UPDATE`,
-          [empId, today],
+          `SELECT id, clock_in, clock_out, work_date::text AS day FROM attendance_records
+            WHERE employee_id=$1
+              AND (work_date=$2::date
+                   OR (work_date=$2::date - 1 AND clock_out IS NULL AND clock_in > $3::timestamptz - interval '18 hours'))
+            ORDER BY (clock_in IS NOT NULL AND clock_out IS NULL) DESC, work_date DESC LIMIT 1 FOR UPDATE`,
+          [empId, today, now.toISOString()],
         )
       ).rows[0];
       if (!cur || !cur.clock_in) {
@@ -1647,7 +1669,7 @@ export class HrService implements OnModuleInit {
       return {
         id: cur.id as string,
         employeeId: empId,
-        workDate: today,
+        workDate: cur.day as string,
         clockOut: now.toISOString(),
         status: evaluated.status,
         workedMinutes: evaluated.workedMinutes,

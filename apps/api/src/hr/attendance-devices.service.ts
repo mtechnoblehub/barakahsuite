@@ -7,7 +7,7 @@ import { safeEqual, sha256Hex } from '../auth/crypto.js';
 import { DomainError } from '../common/domain-error.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { PlatformDbService } from '../platform/admin/platform-db.service.js';
-import { evaluateAttendance } from './hr.logic.js';
+import { dayBoundary, evaluateAttendance } from './hr.logic.js';
 import { HrService } from './hr.service.js';
 
 const fail = (code: string, status: number, message: string) =>
@@ -290,6 +290,7 @@ export class AttendanceDevicesService {
       let stored = 0;
       let unmatched = 0;
       const days = new Set<string>();
+      const boundary = new Map<string, number>();
       for (const p of punches) {
         const employeeId = staff.get(p.pin.trim().toLowerCase()) ?? null;
         const r = await tx.query(
@@ -307,8 +308,15 @@ export class AttendanceDevicesService {
         );
         if (!r.rowCount) continue;
         stored++;
-        if (employeeId) days.add(`${employeeId}|${lagosDate(p.at)}`);
-        else unmatched++;
+        if (employeeId) {
+          if (!boundary.has(employeeId))
+            boundary.set(
+              employeeId,
+              dayBoundary((await this.hr.shiftForEmployee(tx, tenantId, employeeId)).rule),
+            );
+          const from = new Date(p.at.getTime() - boundary.get(employeeId)! * 60_000);
+          days.add(`${employeeId}|${lagosDate(from)}`);
+        } else unmatched++;
       }
       for (const k of days) {
         const [emp, day] = k.split('|');
@@ -330,12 +338,13 @@ export class AttendanceDevicesService {
 
   /** One employee's day from their punches: first is clock-in, last is clock-out. Hand-entered records win. */
   private async applyDay(tx: Tx, tenantId: string, employeeId: string, day: string) {
+    const shift = await this.hr.shiftForEmployee(tx, tenantId, employeeId);
     const span = (
       await tx.query<{ first: Date; last: Date; n: number }>(
         `SELECT min(punched_at) AS first, max(punched_at) AS last, count(*)::int AS n
            FROM attendance_punches
-          WHERE employee_id = $1 AND (punched_at AT TIME ZONE 'Africa/Lagos')::date = $2::date`,
-        [employeeId, day],
+          WHERE employee_id = $1 AND ((punched_at AT TIME ZONE 'Africa/Lagos') - make_interval(mins => $3))::date = $2::date`,
+        [employeeId, day, dayBoundary(shift.rule)],
       )
     ).rows[0];
     if (!span?.first) return;
@@ -348,7 +357,6 @@ export class AttendanceDevicesService {
     if (existing?.source === 'manual') return;
     const clockIn = new Date(span.first);
     const clockOut = span.n > 1 ? new Date(span.last) : null;
-    const shift = await this.hr.shiftForEmployee(tx, tenantId, employeeId);
     const e = evaluateAttendance(shift.rule, clockIn, clockOut);
     await tx.query(
       `INSERT INTO attendance_records

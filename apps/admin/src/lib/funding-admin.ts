@@ -383,4 +383,5 @@ export const APP_TONE: Record<
   disbursed: 'success',
 };
 
-export const today = () => new Date().toISOString().slice(0, 10);
+/** Today in Nigeria, which is an hour ahead of the clock the browser's ISO dates use. */
+export const today = () => new Date(Date.now() + 3_600_000).toISOString().slice(0, 10);

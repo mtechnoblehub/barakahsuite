@@ -25,6 +25,7 @@ import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { useSubmit } from '@/lib/use-submit';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface MemorandumRecord {
   id: string;
@@ -52,7 +53,7 @@ interface MemorandumResponse {
   records: MemorandumRecord[];
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 
 export default function MemorandumRegistersPage() {
   const { can } = useSession();

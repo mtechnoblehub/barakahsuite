@@ -279,7 +279,7 @@ export default function StaffPerformancePage() {
   const [busy, setBusy] = useState(false);
 
   // Filters
-  const now = new Date();
+  const now = new Date(Date.now() + 3_600_000); // the calendar in Lagos, read through the UTC fields
   const [fDept, setFDept] = useState('');
   const [fStaff, setFStaff] = useState('');
   const [fStatus, setFStatus] = useState<'' | PerformanceStatus>('');

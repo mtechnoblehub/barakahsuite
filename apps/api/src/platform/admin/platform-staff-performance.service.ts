@@ -67,7 +67,7 @@ export class PlatformStaffPerformanceService {
   ) {}
 
   async getAnalytics(filters: PerformanceFilters) {
-    const now = new Date();
+    const now = new Date(Date.now() + 3_600_000); // the calendar in Lagos, read through the UTC fields
     const defaultFrom = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`;
     const fromDate = filters.from || defaultFrom;
     const toDate = filters.to || now.toISOString().slice(0, 10);

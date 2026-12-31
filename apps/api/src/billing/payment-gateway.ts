@@ -26,6 +26,8 @@ export interface ParsedWebhook {
   eventKey: string;
   type: string;
   reference?: string;
+  /** what was returned to the customer, on a refund */
+  amountKobo?: bigint;
 }
 
 export class GatewayError extends Error {

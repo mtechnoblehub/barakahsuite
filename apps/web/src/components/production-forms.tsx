@@ -7,8 +7,9 @@ import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import type { Item } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
+import { lagosToday } from '@/lib/invoice-form';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 const QTY = /^\d{1,9}(\.\d{1,3})?$/;
 const okQty = (v: string) => QTY.test(v.trim()) && Number(v) > 0;
 const inStock = (i: Item) =>

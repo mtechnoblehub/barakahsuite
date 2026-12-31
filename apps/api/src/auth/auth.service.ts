@@ -457,11 +457,10 @@ export class AuthService {
         403,
         'Confirm your e-mail first. We can send the link again',
       );
-    if (u.failed_login_count > 0)
-      await this.db.forUser(u.id, (tx) =>
-        tx.query('UPDATE users SET failed_login_count=0, locked_until=NULL WHERE id=$1', [u.id]),
-      );
+    // With two-step sign-in the password is only half of it: clearing the count here would let someone who knows the
+    // password guess codes for ever. It is cleared once the code is right.
     if (u.totp_enabled_at) return { mfaRequired: true, mfaToken: await this.tokens.signMfa(u.id) };
+    await this.clearFailures(u);
     const session = await this.startSession(u.id, meta, 'password');
     await this.auditSignIn(u.id, session, 'password');
     return session;
@@ -494,6 +493,13 @@ export class AuthService {
         `Too many attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}, or reset your password`,
       );
     }
+  }
+
+  private async clearFailures(u: UserRow) {
+    if (u.failed_login_count > 0)
+      await this.db.forUser(u.id, (tx) =>
+        tx.query('UPDATE users SET failed_login_count=0, locked_until=NULL WHERE id=$1', [u.id]),
+      );
   }
 
   private async recordFailure(userId: string, via: 'password' | 'two-factor' = 'password') {
@@ -550,6 +556,7 @@ export class AuthService {
       await this.recordFailure(u.id, 'two-factor');
       throw fail('INVALID_MFA_CODE', 401, 'That code is not correct or was already used');
     }
+    await this.clearFailures(u);
     const session = await this.startSession(u.id, meta, signInMethod);
     await this.auditSignIn(u.id, session, input.recoveryCode ? 'recovery-code' : 'two-factor');
     return session;

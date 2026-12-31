@@ -17,6 +17,7 @@ import { humanize, PAGE_SIZE, Pager, Toolbar } from '@/components/console';
 import { ApiError, download, get, qs } from '@/lib/api';
 import { useDebounced } from '@/lib/use-debounced';
 import { useSession } from '@/lib/session';
+import { today } from '@/lib/funding-admin';
 
 interface Entry {
   id: string;
@@ -95,7 +96,7 @@ export default function StaffAuditPage() {
     try {
       await download(
         `/admin/audit/export.csv${qs(JSON.parse(filterKey))}`,
-        `staff-audit-${new Date().toISOString().slice(0, 10)}.csv`,
+        `staff-audit-${today()}.csv`,
       );
       toast('Audit trail exported', 'success');
     } catch (e) {

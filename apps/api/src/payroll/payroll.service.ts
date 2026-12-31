@@ -1064,6 +1064,36 @@ export class PayrollService implements OnModuleInit {
         ORDER BY lower(e.full_name)`,
       [endDate, run.branch_id ?? null, run.department_id ?? null, scopeEmpIds ?? null],
     );
+    // A person's salary for a month belongs to one regular run. Two runs worked out at the same moment take turns.
+    let skipped: Array<{ employeeName: string; runNumber: string }> = [];
+    if (run.run_type === 'regular' && empRes.rows.length) {
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+        `payroll:${tenantId}:${run.period_year}-${run.period_month}`,
+      ]);
+      const elsewhere = new Map(
+        (
+          await tx.query(
+            `SELECT i.employee_id, r.number FROM payroll_run_items i JOIN payroll_runs r ON r.id = i.run_id
+              WHERE r.run_type = 'regular' AND r.status <> 'cancelled' AND r.id <> $1
+                AND r.period_year = $2 AND r.period_month = $3 AND i.employee_id = ANY($4::uuid[])`,
+            [runId, run.period_year, run.period_month, empRes.rows.map((e) => e.id)],
+          )
+        ).rows.map((x) => [x.employee_id as string, x.number as string]),
+      );
+      skipped = empRes.rows
+        .filter((e) => elsewhere.has(e.id as string))
+        .map((e) => ({
+          employeeName: e.full_name as string,
+          runNumber: elsewhere.get(e.id as string)!,
+        }));
+      empRes.rows = empRes.rows.filter((e) => !elsewhere.has(e.id as string));
+      if (!empRes.rows.length)
+        throw fail(
+          'ALREADY_IN_PAYROLL',
+          409,
+          `Everyone in this run is already in payroll run ${[...new Set(skipped.map((x) => x.runNumber))].join(', ')} for this month`,
+        );
+    }
 
     if (empRes.rows.length === 0) {
       throw fail(
@@ -1284,6 +1314,13 @@ export class PayrollService implements OnModuleInit {
         totalNhf.toString(),
       ],
     );
+    // the approval rules look at this amount, so it follows every recalculation and adjustment
+    if (run.workflow_id)
+      await tx.query(`UPDATE workflow_instances SET amount=$2 WHERE id=$1`, [
+        run.workflow_id,
+        totalGross.toString(),
+      ]);
+    return { skipped };
   }
 
   async createRun(a: PayrollActor, i: z.infer<typeof createPayrollRunSchema>) {
@@ -1331,15 +1368,7 @@ export class PayrollService implements OnModuleInit {
           ],
         );
 
-        await this.calculateRunIn(tx, a.tenantId, id, i.employeeIds);
-
-        // Update workflow amount to total gross for threshold-based 2-step approval
-        const totals = (await tx.query(`SELECT total_gross FROM payroll_runs WHERE id=$1`, [id]))
-          .rows[0]!;
-        await tx.query(`UPDATE workflow_instances SET amount=$2 WHERE id=$1`, [
-          wf.id,
-          totals.total_gross,
-        ]);
+        const { skipped } = await this.calculateRunIn(tx, a.tenantId, id, i.employeeIds);
 
         await this.audit.record(tx, {
           module: 'payroll',
@@ -1349,7 +1378,7 @@ export class PayrollService implements OnModuleInit {
           summary: `Payroll run ${number} created for ${i.periodYear}-${String(i.periodMonth).padStart(2, '0')}`,
         });
 
-        return this.getRunIn(tx, id);
+        return { ...(await this.getRunIn(tx, id)), skippedEmployees: skipped };
       });
     } catch (e) {
       if (isUnique(e, 'payroll_runs_period_scope_uniq')) {

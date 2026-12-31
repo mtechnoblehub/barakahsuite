@@ -669,16 +669,25 @@ export class PartnerPortalService {
       const tRes = await tx.query<{ id: string; referral_code: string | null }>(
         `SELECT t.id, t.referral_code
            FROM tenants t
-          WHERE t.id::text = $1 OR LOWER(t.name) = LOWER($1)
-          LIMIT 1`,
+          WHERE t.id::text = $1 OR LOWER(t.name) = LOWER($1) OR LOWER(t.email) = LOWER($1)
+             OR EXISTS (SELECT 1 FROM tenant_users tu JOIN users u ON u.id = tu.user_id
+                                JOIN roles r ON r.id = tu.role_id
+                         WHERE tu.tenant_id = t.id AND r.key = 'owner' AND LOWER(u.email) = LOWER($1))
+          LIMIT 2`,
         [q],
       );
+      if (tRes.rows.length > 1)
+        throw new DomainError(
+          'SEVERAL_MATCHES',
+          409,
+          'More than one business matches that. Enter the e-mail address of the business you mean.',
+        );
       const tenant = tRes.rows[0];
       if (!tenant) {
         throw new DomainError(
           'NOT_FOUND',
           404,
-          'Could not find a registered business matching that name or ID.',
+          'Could not find a registered business with that name or e-mail address.',
         );
       }
       const id = randomUUID();

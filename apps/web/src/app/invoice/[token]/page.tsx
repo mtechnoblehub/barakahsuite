@@ -4,6 +4,7 @@ import { Suspense } from 'react';
 import { PayOnline } from '@/components/pay-online';
 import { API_URL } from '@/lib/api';
 import { bpToPercent, showDate } from '@/lib/invoice-form';
+import { lagosToday } from '@/lib/invoice-form';
 
 export const metadata: Metadata = { title: 'Invoice', robots: { index: false, follow: false } };
 export const dynamic = 'force-dynamic';
@@ -92,7 +93,7 @@ export default async function PublicInvoicePage({
   const pdf = `${API_URL}/public/invoices/${encodeURIComponent(token)}/pdf`;
 
   const settled = inv.balanceDue === '0';
-  const late = !settled && inv.dueDate < new Date().toISOString().slice(0, 10);
+  const late = !settled && inv.dueDate < lagosToday();
 
   const show = inCurrency(inv.currency);
   return (

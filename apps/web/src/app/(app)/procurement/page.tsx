@@ -23,6 +23,7 @@ import { api } from '@/lib/api';
 import { ReasonModal } from '@/components/credit-refund';
 import { ExportRows, nairaCell } from '@/components/list-export';
 import { useSession } from '@/lib/session';
+import { lagosToday } from '@/lib/invoice-form';
 
 type Tab = 'rfqs' | 'pos' | 'grns' | 'contracts' | 'evaluations' | 'biddings';
 
@@ -137,7 +138,7 @@ interface BiddingRow {
   submissions: BiddingSubmission[];
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 
 export default function ProcurementPage() {
   const toast = useToast();

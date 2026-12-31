@@ -30,6 +30,7 @@ import {
   STATUS_TONE,
 } from '@/components/blog/types';
 import { act, API_URL, get, patch } from '@/lib/api';
+import { today } from '@/lib/funding-admin';
 
 type Tab = 'posts' | 'comments' | 'subscribers' | 'performance';
 type StatusFilter = 'all' | BlogStatus;
@@ -236,7 +237,7 @@ export default function AdminBlogPage() {
     const url = URL.createObjectURL(new Blob([header + rows], { type: 'text/csv;charset=utf-8;' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `barakah-blog-subscribers-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `barakah-blog-subscribers-${today()}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   }

@@ -20,6 +20,7 @@ import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { ProductTermsAccept } from '@/components/product-terms';
 import { api } from '@/lib/api';
 import { COVERAGE_TYPES, coverageLabel } from '@/lib/takaful';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface TakafulProvider {
   id: string;
@@ -44,7 +45,7 @@ interface TakafulPolicy {
   notes: string | null;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 
 function addOneYear(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number);

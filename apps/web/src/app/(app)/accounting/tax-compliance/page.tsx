@@ -29,6 +29,7 @@ import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { useSubmit } from '@/lib/use-submit';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface TaxComplianceOverview {
   filings: Array<{
@@ -75,7 +76,7 @@ interface TaxComplianceOverview {
   }>;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 
 export default function TaxCompliancePage() {
   const { can } = useSession();

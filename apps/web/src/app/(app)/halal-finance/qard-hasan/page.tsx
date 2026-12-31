@@ -31,6 +31,7 @@ import {
   stillOwed,
 } from '@/components/islamic/qard-dialogs';
 import type { FundsData } from '@/lib/foundation';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface QardData {
   loans: Array<{
@@ -61,7 +62,7 @@ interface QardData {
   }>;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 
 export default function QardHasanPage() {
   const toast = useToast();

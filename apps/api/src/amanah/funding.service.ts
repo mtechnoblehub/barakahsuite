@@ -21,6 +21,7 @@ import { DomainError } from '../common/domain-error.js';
 import { DbService } from '../db/db.service.js';
 import { diffCalendarDays } from './afcr-engine.js';
 import { AmanahService, type AmanahComplianceStateView } from './amanah.service.js';
+import { lagosDate } from '../accounting/shared.js';
 
 export interface FinancingPartnerView {
   id: string;
@@ -115,7 +116,7 @@ export interface FundingOverviewResponse {
   complianceState: AmanahComplianceStateView;
 }
 
-const todayIso = (): string => new Date().toISOString().slice(0, 10);
+const todayIso = (): string => lagosDate(new Date());
 
 function nextAppNo(): string {
   const year = new Date().getUTCFullYear();

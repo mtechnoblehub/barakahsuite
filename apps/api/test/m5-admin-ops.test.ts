@@ -143,10 +143,28 @@ describe('PRD Module 15: Admin Console Operations (Plans, Finance, Agents, Suppo
       notes: 'Monthly settlement batch',
     }).expect(201);
 
-    await P.post(fin.token, `/admin/agents/payouts/${validPayout.body.id}/approve`, {
-      decision: 'paid',
-      bankReference: `NIBSS-${P.stamp}`,
-    }).expect(200);
+    // the money is set aside at once, so it cannot be paid out twice
+    await P.post(fin.token, '/admin/agents/payouts', { agentId, amountKobo: 50000 }).expect(409);
+
+    // paying needs an approval first, and whoever asked for the payout cannot give it
+    const decide = `/admin/partner-hub/payouts/${validPayout.body.id}/decide`;
+    const paid = { decision: 'paid', bankReference: `NIBSS-${P.stamp}` };
+    expect((await P.post(fin.token, decide, paid).expect(409)).body.code).toBe('APPROVAL_REQUIRED');
+    expect((await P.post(fin.token, decide, { decision: 'approved' }).expect(403)).body.code).toBe(
+      'SEPARATION_OF_DUTIES',
+    );
+    const fin2 = await P.staff('finance', 'Second Finance');
+    await P.post(fin2.token, decide, { decision: 'approved' }).expect(201);
+    await P.post(fin.token, decide, paid).expect(201);
+    const buckets = await P.pool.query(
+      `SELECT bucket, SUM(amount_kobo)::text AS total FROM partner_commission_ledger WHERE partner_id = $1 GROUP BY bucket ORDER BY bucket`,
+      [agentId],
+    );
+    expect(buckets.rows).toEqual([
+      { bucket: 'available', total: '0' },
+      { bucket: 'paid', total: '50000' },
+      { bucket: 'reserved', total: '0' },
+    ]);
 
     const leaderboard = await P.get(fin.token, '/admin/agents/leaderboard').expect(200);
     expect(

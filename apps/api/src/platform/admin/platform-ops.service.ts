@@ -13,6 +13,12 @@ import { PlatformDbService, type PTx } from './platform-db.service.js';
 import { csvCell } from '../../common/csv.js';
 import { paged, pageSql, type Page } from './paging.js';
 import { formatNaira } from '../../notifications/format.js';
+import {
+  partnerBalances,
+  reservePayout,
+  reverseCommission,
+  writeLedger,
+} from '../../partners/partner-ledger.js';
 
 /** Who a broadcast reaches: every business not closed or deleted, narrowed by status and plan. Sending and the preview count share it. */
 const BROADCAST_AUDIENCE = `FROM tenants t
@@ -1171,6 +1177,20 @@ export class PlatformOpsService {
         ],
       );
 
+      // the same ledger the partner's balance is read from
+      if (commissionKobo > 0)
+        await writeLedger(tx, input.agentId, {
+          type: 'accrual',
+          amounts: [[status === 'approved' ? 'available' : 'pending', BigInt(commissionKobo)]],
+          level: 1,
+          tenantId: input.tenantId,
+          paymentId: input.paymentId,
+          commissionId: ins.rows[0]!.id,
+          reference: `ACC-M-${ins.rows[0]!.id.slice(0, 8).toUpperCase()}`,
+          actor: { type: 'staff', id: staff.id },
+          notes: input.notes?.trim() || 'Commission recorded by staff',
+        });
+
       // Recording a commission automatically locks the agent's referral code
       await tx.query(
         `UPDATE platform_agents SET code_locked = true, updated_at = now() WHERE id = $1`,
@@ -1196,8 +1216,17 @@ export class PlatformOpsService {
     ip?: string,
   ) {
     return this.db.tx(async (tx) => {
-      const res = await tx.query<{ id: string; status: string }>(
-        `SELECT id, status FROM agent_commissions WHERE id = $1 FOR UPDATE`,
+      const res = await tx.query<{
+        id: string;
+        status: string;
+        agent_id: string;
+        tenant_id: string;
+        payment_id: string | null;
+        amount: string;
+        level: number;
+      }>(
+        `SELECT id, status, agent_id, tenant_id, payment_id, commission_amount_kobo::text AS amount, level
+           FROM agent_commissions WHERE id = $1 FOR UPDATE`,
         [commissionId],
       );
       const row = res.rows[0];
@@ -1205,6 +1234,37 @@ export class PlatformOpsService {
       if (row.status === 'reversed') {
         throw fail('INVALID_STATE', 409, 'Reversed commissions cannot change status.');
       }
+      const amount = BigInt(row.amount);
+      const actor = { type: 'staff' as const, id: staff.id };
+      if (status === 'reversed')
+        await reverseCommission(
+          tx,
+          {
+            id: row.id,
+            partnerId: row.agent_id,
+            tenantId: row.tenant_id,
+            paymentId: row.payment_id,
+            amount,
+            status: row.status,
+            level: row.level,
+          },
+          actor,
+          'Reversed by staff',
+        );
+      else if (row.status === 'pending')
+        await writeLedger(tx, row.agent_id, {
+          type: 'settlement',
+          amounts: [
+            ['pending', -amount],
+            ['available', amount],
+          ],
+          level: row.level,
+          tenantId: row.tenant_id,
+          commissionId: row.id,
+          reference: `STL-${row.id.slice(0, 8).toUpperCase()}`,
+          actor,
+          notes: 'Approved by staff',
+        });
 
       await tx.query(`UPDATE agent_commissions SET status = $2, updated_at = now() WHERE id = $1`, [
         commissionId,
@@ -1253,29 +1313,6 @@ export class PlatformOpsService {
     });
   }
 
-  private async agentAvailableBalance(
-    tx: Parameters<Parameters<PlatformDbService['tx']>[0]>[0],
-    agentId: string,
-    excludePayoutId?: string,
-  ): Promise<bigint> {
-    const res = await tx.query<{ approved_kobo: string; used_kobo: string }>(
-      `SELECT COALESCE((
-                SELECT SUM(commission_amount_kobo) FROM agent_commissions
-                 WHERE agent_id = $1 AND status IN ('approved', 'paid')
-              ), 0)::text AS approved_kobo,
-              COALESCE((
-                SELECT SUM(amount_kobo) FROM agent_payouts
-                 WHERE agent_id = $1
-                   AND status IN ('pending', 'approved', 'paid')
-                   AND ($2::uuid IS NULL OR id <> $2)
-              ), 0)::text AS used_kobo`,
-      [agentId, excludePayoutId ?? null],
-    );
-    const approved = BigInt(res.rows[0]?.approved_kobo ?? '0');
-    const used = BigInt(res.rows[0]?.used_kobo ?? '0');
-    return approved > used ? approved - used : 0n;
-  }
-
   async createPayout(
     staff: StaffProfile,
     input: { agentId: string; amountKobo: number; notes?: string },
@@ -1289,7 +1326,7 @@ export class PlatformOpsService {
       const agent = agentRes.rows[0];
       if (!agent) throw fail('NOT_FOUND', 404, 'Agent not found.');
 
-      const available = await this.agentAvailableBalance(tx, input.agentId);
+      const available = BigInt((await partnerBalances(tx, input.agentId)).availableKobo);
       if (BigInt(input.amountKobo) > available) {
         throw fail(
           'INSUFFICIENT_COMMISSION_BALANCE',
@@ -1304,6 +1341,13 @@ export class PlatformOpsService {
          RETURNING id`,
         [input.agentId, input.amountKobo, input.notes?.trim() || null, staff.id],
       );
+      await reservePayout(tx, {
+        partnerId: input.agentId,
+        payoutId: ins.rows[0]!.id,
+        amount: BigInt(input.amountKobo),
+        actor: { type: 'staff', id: staff.id },
+        notes: input.notes?.trim() || 'Payout requested by staff',
+      });
 
       await this.audit.record(tx, staff, {
         action: 'agent.payout_requested',
@@ -1314,69 +1358,6 @@ export class PlatformOpsService {
       });
 
       return { id: ins.rows[0]!.id, status: 'pending' };
-    });
-  }
-
-  async decidePayout(
-    staff: StaffProfile,
-    payoutId: string,
-    input: { decision: 'approved' | 'paid' | 'rejected'; bankReference?: string; notes?: string },
-    ip?: string,
-  ) {
-    return this.db.tx(async (tx) => {
-      const pRes = await tx.query<{
-        id: string;
-        agent_id: string;
-        amount_kobo: string;
-        status: string;
-      }>(
-        `SELECT id, agent_id, amount_kobo::text, status FROM agent_payouts WHERE id = $1 FOR UPDATE`,
-        [payoutId],
-      );
-      const payout = pRes.rows[0];
-      if (!payout) throw fail('NOT_FOUND', 404, 'Payout not found.');
-      if (payout.status === 'paid' || payout.status === 'rejected') {
-        throw fail('INVALID_STATE', 409, `Payout is already ${payout.status}.`);
-      }
-
-      if (input.decision !== 'rejected') {
-        const available = await this.agentAvailableBalance(tx, payout.agent_id, payoutId);
-        if (BigInt(payout.amount_kobo) > available) {
-          throw fail(
-            'INSUFFICIENT_COMMISSION_BALANCE',
-            409,
-            `Payout (${formatNaira(payout.amount_kobo)}) exceeds available approved commissions (${formatNaira(available)}).`,
-          );
-        }
-      }
-
-      await tx.query(
-        `UPDATE agent_payouts
-            SET status = $2,
-                bank_reference = COALESCE($3, bank_reference),
-                notes = COALESCE($4, notes),
-                approved_by = $5,
-                approved_at = COALESCE(approved_at, now()),
-                paid_at = CASE WHEN $2 = 'paid' THEN now() ELSE paid_at END
-          WHERE id = $1`,
-        [
-          payoutId,
-          input.decision,
-          input.bankReference?.trim() || null,
-          input.notes?.trim() || null,
-          staff.id,
-        ],
-      );
-
-      await this.audit.record(tx, staff, {
-        action: `agent.payout_${input.decision}`,
-        entityType: 'agent_payout',
-        entityId: payoutId,
-        summary: `Agent payout ${payoutId} (${formatNaira(payout.amount_kobo)}) set to ${input.decision}${input.bankReference ? ` ref=${input.bankReference}` : ''}.`,
-        ip,
-      });
-
-      return { id: payoutId, status: input.decision };
     });
   }
 

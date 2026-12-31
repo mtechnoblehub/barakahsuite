@@ -22,6 +22,7 @@ import { useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface DisbursementsData {
   beneficiaries: Array<{
@@ -49,7 +50,7 @@ interface FundsLite {
   funds: Array<{ id: string; name: string; current_balance_kobo: string }>;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 
 export default function DisbursementsPage() {
   const toast = useToast();

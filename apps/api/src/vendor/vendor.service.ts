@@ -12,7 +12,7 @@ import { DomainError } from '../common/domain-error.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { NotificationsService } from '../notifications/notifications.service.js';
 import { membersWithPermission, type Recipient, userById } from '../notifications/recipients.js';
-import { syncInventoryItemToVendor } from './vendor-inventory-sync.js';
+import { assertProductRoom, syncInventoryItemToVendor } from './vendor-inventory-sync.js';
 import { startVendorTrial } from './vendor-trial.js';
 import {
   calculateVendorSubscriptionPrice,
@@ -76,6 +76,9 @@ export interface VendorProductRow {
   status: string;
   stock_updated_at: string;
 }
+
+/** A quotation request the vendor has answered, whatever happened to it after. */
+const ANSWERED = `status IN ('responded', 'accepted', 'declined') OR quoted_amount IS NOT NULL OR vendor_reply IS NOT NULL`;
 
 @Injectable()
 export class VendorService {
@@ -366,7 +369,7 @@ export class VendorService {
       if (updated.rowCount === 0) {
         throw new DomainError('NOT_FOUND', 404, 'Inventory item not found.');
       }
-      const sync = await syncInventoryItemToVendor(tx, tenantId, itemId);
+      const sync = await syncInventoryItemToVendor(tx, tenantId, itemId, { refuseOverLimit: true });
       await this.refreshVendorBadges(tx, tenantId);
       return sync;
     });
@@ -410,6 +413,8 @@ export class VendorService {
       const effectiveStatus =
         !isService && qty === 0 && desiredStatus === 'published' ? 'hidden' : desiredStatus;
 
+      if (effectiveStatus !== 'archived')
+        await assertProductRoom(tx, vendor.id, input.id ? { id: input.id } : { sku: null });
       if (input.id) {
         const { rows } = await tx.query<VendorProductRow>(
           `UPDATE vendor_products
@@ -540,8 +545,8 @@ export class VendorService {
           available_product_count: number;
           already_supplier: boolean;
           min_price_kobo: string | null;
-          total_enquiries: number;
-          responded_enquiries: number;
+          enquiry_count: number;
+          answered_count: number;
           created_at: string;
         }
       >(
@@ -552,21 +557,16 @@ export class VendorService {
                 (SELECT MIN(p.unit_price)::text FROM vendor_products p
                   WHERE p.vendor_id = vp.id AND p.status = 'published' AND p.restricted = false
                     AND p.unit_price IS NOT NULL AND (p.is_service = true OR p.available_qty > 0)) AS min_price_kobo,
-                (SELECT COUNT(*)::int FROM vendor_enquiries e WHERE e.vendor_id = vp.id) AS total_enquiries,
-                (SELECT COUNT(*)::int FROM vendor_enquiries e WHERE e.vendor_id = vp.id AND e.status IN ('responded', 'accepted', 'declined', 'closed')) AS responded_enquiries,
                 EXISTS (SELECT 1 FROM vendor_supplier_links l
                          WHERE l.tenant_id = $${params.length + 1} AND l.vendor_id = vp.id) AS already_supplier
            FROM vendor_profiles vp
-          WHERE ${clauses.join(' AND ')}
-          LIMIT 100`,
+          WHERE ${clauses.join(' AND ')}`,
         [...params, buyerTenantId],
       );
 
       const enriched = rows.map((r) => {
         const responseRatePct =
-          r.total_enquiries > 0
-            ? Math.round((r.responded_enquiries / r.total_enquiries) * 100)
-            : 100;
+          r.enquiry_count > 0 ? Math.round((r.answered_count / r.enquiry_count) * 100) : 100;
         const relevanceScore = queryText
           ? r.trading_name.toLowerCase().includes(queryText.toLowerCase())
             ? 1
@@ -708,6 +708,9 @@ export class VendorService {
     });
 
     const qty = Math.max(1, Math.floor(input.quantity || 1));
+    await this.db.forTenant(made.vendorTenantId, (tx) =>
+      this.refreshVendorBadges(tx, made.vendorTenantId),
+    );
     await this.notifyQuotation(made.vendorTenantId, this.sellerTeam, {
       title: `New quotation request from ${made.buyerName}`,
       body: `${made.buyerName} asked for a quotation (quantity ${qty}): ${input.message.trim()}`,
@@ -760,11 +763,13 @@ export class VendorService {
         quoted_amount: string | null;
         vendor_reply: string | null;
         status: string;
+        accepted: boolean;
         created_at: string;
         updated_at: string;
       }>(
         `SELECT e.id, e.vendor_id, vp.trading_name AS vendor_name, e.quantity,
                 e.delivery_location, e.message, e.quoted_amount::text, e.vendor_reply, e.status,
+                (e.accepted_at IS NOT NULL) AS accepted,
                 e.created_at::text, e.updated_at::text
            FROM vendor_enquiries e
            JOIN vendor_profiles vp ON vp.id = e.vendor_id
@@ -850,9 +855,16 @@ export class VendorService {
             SET status = $2,
                 quoted_amount = COALESCE($3::bigint, quoted_amount),
                 vendor_reply = COALESCE($4, vendor_reply),
+                accepted_at = CASE WHEN $2 = 'accepted' THEN now() ELSE accepted_at END,
                 updated_at = now()
           WHERE id = $1`,
-          [enquiryId, input.status, input.quotedAmountKobo ?? null, input.reply ?? null],
+          // the price and the reply are the vendor's words: only the vendor's own answer sets them
+          [
+            enquiryId,
+            input.status,
+            input.status === 'responded' ? (input.quotedAmountKobo ?? null) : null,
+            input.status === 'responded' ? (input.reply ?? null) : null,
+          ],
         );
         return {
           id: enquiryId,
@@ -909,7 +921,7 @@ export class VendorService {
         if (input.sourceType === 'quotation') {
           const eq = await tx.query(
             `SELECT 1 FROM vendor_enquiries
-            WHERE id = $1 AND buyer_tenant_id = $2 AND vendor_id = $3 AND status IN ('accepted', 'closed')`,
+            WHERE id = $1 AND buyer_tenant_id = $2 AND vendor_id = $3 AND accepted_at IS NOT NULL`,
             [input.sourceId, buyerTenantId, vendorId],
           );
           verified = (eq.rowCount ?? 0) > 0;
@@ -1155,8 +1167,8 @@ export class VendorService {
         accepted: number;
       }>(
         `SELECT COUNT(*)::int AS total,
-                COUNT(*) FILTER (WHERE status IN ('responded', 'accepted', 'declined', 'closed'))::int AS responded,
-                COUNT(*) FILTER (WHERE status IN ('accepted', 'closed'))::int AS accepted
+                COUNT(*) FILTER (WHERE ${ANSWERED})::int AS responded,
+                COUNT(*) FILTER (WHERE accepted_at IS NOT NULL)::int AS accepted
            FROM vendor_enquiries WHERE vendor_id = $1`,
         [vp.id],
       );
@@ -1263,7 +1275,7 @@ export class VendorService {
 
     const eqQ = await tx.query<{ total: number; responded: number }>(
       `SELECT COUNT(*)::int AS total,
-              COUNT(*) FILTER (WHERE status IN ('responded', 'accepted', 'declined', 'closed'))::int AS responded
+              COUNT(*) FILTER (WHERE ${ANSWERED})::int AS responded
          FROM vendor_enquiries WHERE vendor_id = $1`,
       [vp.id],
     );
@@ -1285,8 +1297,8 @@ export class VendorService {
     });
 
     await tx.query(
-      `UPDATE vendor_profiles SET badges = $2::text[], updated_at = now() WHERE id = $1`,
-      [vp.id, badges],
+      `UPDATE vendor_profiles SET badges = $2::text[], enquiry_count = $3, answered_count = $4, updated_at = now() WHERE id = $1`,
+      [vp.id, badges, eq.total, eq.responded],
     );
   }
 }

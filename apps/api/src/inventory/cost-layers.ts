@@ -78,6 +78,8 @@ export async function takeLayers(
   warehouseId: string,
   qtyMilli: bigint,
   method: CostingMethod,
+  /** a document being cancelled: what it brought in goes out before anything else */
+  first?: { sourceType: string; sourceId: string },
 ): Promise<TakenLayers> {
   const out: TakenLayers = { qtyMilli: 0n, value: 0n, parts: [] };
   if (qtyMilli <= 0n) return out;
@@ -86,9 +88,9 @@ export async function takeLayers(
       `SELECT id, unit_cost, qty_remaining_milli, expiry_date::text AS expiry_date
          FROM stock_layers
         WHERE item_id=$1 AND warehouse_id=$2 AND qty_remaining_milli > 0
-        ORDER BY ${ORDER[method]}
+        ORDER BY (source_type IS NOT DISTINCT FROM $3 AND source_id IS NOT DISTINCT FROM $4::uuid) DESC, ${ORDER[method]}
         FOR UPDATE`,
-      [itemId, warehouseId],
+      [itemId, warehouseId, first?.sourceType ?? null, first?.sourceId ?? null],
     )
   ).rows;
   let left = qtyMilli;

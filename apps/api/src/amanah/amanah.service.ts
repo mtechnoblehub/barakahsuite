@@ -29,6 +29,7 @@ import {
   type AmanahScoreResult,
   type KycRecordInput,
 } from './amanah-scoring.js';
+import { lagosDate } from '../accounting/shared.js';
 
 export interface KycCriterionView {
   id: string | null;
@@ -71,7 +72,7 @@ export interface AmanahSummaryResponse {
   notice: string;
 }
 
-const todayIso = (): string => new Date().toISOString().slice(0, 10);
+const todayIso = (): string => lagosDate(new Date());
 
 @Injectable()
 export class AmanahService {

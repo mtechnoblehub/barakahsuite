@@ -83,6 +83,7 @@ interface OutgoingEnquiry {
   quoted_amount: string | null;
   vendor_reply: string | null;
   status: string;
+  accepted: boolean;
   created_at: string;
 }
 
@@ -536,7 +537,7 @@ export default function VendorDatabasePage() {
                             },
                             {
                               label: 'Write review',
-                              hidden: eq.status !== 'accepted' && eq.status !== 'closed',
+                              hidden: !eq.accepted,
                               onSelect: () =>
                                 setReviewTarget({
                                   vendorId: eq.vendor_id,

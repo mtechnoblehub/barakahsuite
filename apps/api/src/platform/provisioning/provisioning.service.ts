@@ -6,6 +6,7 @@ import { DomainError } from '../../common/domain-error.js';
 import type { Tx } from '../../db/db.service.js';
 import { createChart } from './chart-setup.js';
 import { DEFAULT_ROLES, DEFAULT_SEQUENCES } from './default-chart.js';
+import { lagosDate } from '../../accounting/shared.js';
 
 export interface ProvisionInput {
   tenantId: string;
@@ -118,7 +119,7 @@ export class ProvisioningService {
     await ensureEmployeeForUser(tx, {
       tenantId: t,
       userId: i.ownerUserId,
-      hireDate: new Date().toISOString().slice(0, 10),
+      hireDate: lagosDate(new Date()),
     });
 
     await createChart(tx, t);

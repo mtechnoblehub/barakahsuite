@@ -83,7 +83,11 @@ export default function PayrollRunsPage() {
   const createRun = (e: React.FormEvent) => {
     e.preventDefault();
     void s.run(async () => {
-      const res = await api<{ id: string; number: string }>('/payroll/runs', {
+      const res = await api<{
+        id: string;
+        number: string;
+        skippedEmployees?: Array<{ employeeName: string; runNumber: string }>;
+      }>('/payroll/runs', {
         method: 'POST',
         body: {
           runType,
@@ -94,7 +98,14 @@ export default function PayrollRunsPage() {
           notes: notes || null,
         },
       });
-      toast(`Payroll run ${res.number} calculated`);
+      const skipped = res.skippedEmployees ?? [];
+      toast(
+        skipped.length
+          ? `Payroll run ${res.number} calculated. Left out because they are already in another run this month: ${skipped
+              .map((x) => `${x.employeeName} (${x.runNumber})`)
+              .join(', ')}`
+          : `Payroll run ${res.number} calculated`,
+      );
       setOpen(false);
       await qc.invalidateQueries();
       router.push(`/payroll/runs/${res.id}`);

@@ -53,6 +53,7 @@ import {
   generateQardHasanScheduleByRate,
   gregorianToHijri,
 } from './islamic-logic.js';
+import { lagosDate } from '../accounting/shared.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 
@@ -1067,7 +1068,7 @@ export class IslamicService {
       reaches,
       due,
     };
-    const stamp = new Date().toISOString().slice(0, 10);
+    const stamp = lagosDate(new Date());
     return format === 'pdf'
       ? {
           content: await zakahWorkingPdf(w),

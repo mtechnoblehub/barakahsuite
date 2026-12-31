@@ -69,8 +69,12 @@ export class SelfService {
       this.db.forTenant(a.tenantId, async (tx) => {
         const r = (
           await tx.query(
-            `SELECT clock_in, clock_out, status, late_minutes FROM attendance_records WHERE employee_id=$1 AND work_date=$2`,
-            [id, today],
+            `SELECT clock_in, clock_out, status, late_minutes FROM attendance_records
+              WHERE employee_id=$1
+                AND (work_date=$2::date
+                     OR (work_date=$2::date - 1 AND clock_out IS NULL AND clock_in > $3::timestamptz - interval '18 hours'))
+              ORDER BY (clock_in IS NOT NULL AND clock_out IS NULL) DESC, work_date DESC LIMIT 1`,
+            [id, today, this.clock.now().toISOString()],
           )
         ).rows[0];
         return r
@@ -142,6 +146,7 @@ export class SelfService {
         permissions: new Set([...(a.permissions ?? []), 'hr:leave:create']),
       },
       { ...i, employeeId },
+      true,
     );
   }
 

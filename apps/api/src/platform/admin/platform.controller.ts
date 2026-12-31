@@ -31,6 +31,7 @@ import { PlatformOverviewService } from './platform-overview.service.js';
 import { PlatformDbService } from './platform-db.service.js';
 import { PlatformGuard, type StaffRequest } from './platform.guard.js';
 import { forbidFinancier, isFinancier, need, staffCan } from './staff-permissions.js';
+import { lagosDate } from '../../accounting/shared.js';
 
 const COOKIE = 'platform_refresh';
 const PATH = '/admin/auth';
@@ -592,7 +593,7 @@ export class PlatformController {
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="staff-audit-${new Date().toISOString().slice(0, 10)}.csv"`,
+      `attachment; filename="staff-audit-${lagosDate(new Date())}.csv"`,
     );
     return csv;
   }

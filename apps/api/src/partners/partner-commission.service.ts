@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PlatformDbService, type PTx } from '../platform/admin/platform-db.service.js';
+import { partnerBalances, type PartnerBalances, reverseCommission } from './partner-ledger.js';
 
 export type PartnerTier = 'registered' | 'bronze' | 'silver' | 'gold' | 'platinum' | 'elite';
 
@@ -13,14 +14,6 @@ export interface CommissionRateSchedule {
   l2Year1Bps: number;
   l2LaterBps: number;
   l2Base: 'l1_commission' | 'subscription_revenue';
-}
-
-export interface PartnerBalances {
-  pendingKobo: string;
-  availableKobo: string;
-  reservedKobo: string;
-  paidKobo: string;
-  totalEarnedKobo: string;
 }
 
 /**
@@ -118,69 +111,8 @@ export class PartnerCommissionService {
    * For legacy pre-ledger agents that have rows only in agent_commissions / agent_payouts,
    * falls back cleanly so existing data is never lost.
    */
-  async getBalances(tx: PTx, partnerId: string): Promise<PartnerBalances> {
-    const { rows } = await tx.query<{
-      has_ledger: boolean;
-      pending_kobo: string;
-      available_kobo: string;
-      reserved_kobo: string;
-      paid_kobo: string;
-      total_earned_kobo: string;
-    }>(
-      `SELECT
-         EXISTS(SELECT 1 FROM partner_commission_ledger WHERE partner_id = $1) AS has_ledger,
-         COALESCE(SUM(amount_kobo) FILTER (WHERE bucket = 'pending'), 0)::text   AS pending_kobo,
-         COALESCE(SUM(amount_kobo) FILTER (WHERE bucket = 'available'), 0)::text AS available_kobo,
-         COALESCE(SUM(amount_kobo) FILTER (WHERE bucket = 'reserved'), 0)::text  AS reserved_kobo,
-         COALESCE(SUM(amount_kobo) FILTER (WHERE bucket = 'paid'), 0)::text      AS paid_kobo,
-         COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type IN ('accrual', 'reversal', 'bonus')), 0)::text AS total_earned_kobo
-       FROM partner_commission_ledger
-       WHERE partner_id = $1`,
-      [partnerId],
-    );
-    const l = rows[0];
-    if (l?.has_ledger) {
-      return {
-        pendingKobo: (BigInt(l.pending_kobo) > 0n ? BigInt(l.pending_kobo) : 0n).toString(),
-        availableKobo: (BigInt(l.available_kobo) > 0n ? BigInt(l.available_kobo) : 0n).toString(),
-        reservedKobo: (BigInt(l.reserved_kobo) > 0n ? BigInt(l.reserved_kobo) : 0n).toString(),
-        paidKobo: (BigInt(l.paid_kobo) > 0n ? BigInt(l.paid_kobo) : 0n).toString(),
-        totalEarnedKobo: (BigInt(l.total_earned_kobo) > 0n
-          ? BigInt(l.total_earned_kobo)
-          : 0n
-        ).toString(),
-      };
-    }
-
-    // Legacy fallback from agent_commissions + agent_payouts
-    const leg = (
-      await tx.query<{
-        pending_kobo: string;
-        approved_kobo: string;
-        total_earned_kobo: string;
-        reserved_kobo: string;
-        paid_kobo: string;
-      }>(
-        `SELECT
-           COALESCE((SELECT SUM(commission_amount_kobo) FROM agent_commissions WHERE agent_id = $1 AND status = 'pending'), 0)::text AS pending_kobo,
-           COALESCE((SELECT SUM(commission_amount_kobo) FROM agent_commissions WHERE agent_id = $1 AND status IN ('approved', 'paid')), 0)::text AS approved_kobo,
-           COALESCE((SELECT SUM(commission_amount_kobo) FROM agent_commissions WHERE agent_id = $1 AND status <> 'reversed'), 0)::text AS total_earned_kobo,
-           COALESCE((SELECT SUM(amount_kobo) FROM agent_payouts WHERE agent_id = $1 AND status IN ('pending', 'approved')), 0)::text AS reserved_kobo,
-           COALESCE((SELECT SUM(amount_kobo) FROM agent_payouts WHERE agent_id = $1 AND status = 'paid'), 0)::text AS paid_kobo`,
-        [partnerId],
-      )
-    ).rows[0];
-    const approved = BigInt(leg?.approved_kobo ?? '0');
-    const reserved = BigInt(leg?.reserved_kobo ?? '0');
-    const paid = BigInt(leg?.paid_kobo ?? '0');
-    const available = approved > reserved + paid ? approved - reserved - paid : 0n;
-    return {
-      pendingKobo: leg?.pending_kobo ?? '0',
-      availableKobo: available.toString(),
-      reservedKobo: reserved.toString(),
-      paidKobo: paid.toString(),
-      totalEarnedKobo: leg?.total_earned_kobo ?? '0',
-    };
+  getBalances(tx: PTx, partnerId: string): Promise<PartnerBalances> {
+    return partnerBalances(tx, partnerId);
   }
 
   /**
@@ -264,15 +196,20 @@ export class PartnerCommissionService {
       }
 
       // Check if tenant is still within Year 1 from its first paid settlement
-      const firstPaidRes = await tx.query<{ first_paid_at: string | null }>(
-        `SELECT MIN(created_at)::text AS first_paid_at
+      // judged on the day of this payment, not the day its commission is worked out, which can be much later
+      const firstPaidRes = await tx.query<{ first_paid_at: string | null; paid_at: string | null }>(
+        `SELECT MIN(created_at)::text AS first_paid_at,
+                MIN(created_at) FILTER (WHERE payment_id = $2)::text AS paid_at
            FROM settlements
           WHERE tenant_id = $1 AND amount_paid > 0`,
-        [input.tenantId],
+        [input.tenantId, input.paymentId],
       );
       const firstPaidAt = firstPaidRes.rows[0]?.first_paid_at;
+      const paidAt = firstPaidRes.rows[0]?.paid_at;
       const isFirstYear =
-        !firstPaidAt || Date.now() - new Date(firstPaidAt).getTime() <= 365 * 24 * 60 * 60 * 1000;
+        !firstPaidAt ||
+        (paidAt ? new Date(paidAt).getTime() : Date.now()) - new Date(firstPaidAt).getTime() <=
+          365 * 24 * 60 * 60 * 1000;
 
       // Verify recruiter is active and not circular
       let l2PartnerId: string | null = null;
@@ -408,6 +345,14 @@ export class PartnerCommissionService {
     });
   }
 
+  /** The provider refunded a payment in full: nobody earns commission on it. Safe to repeat. */
+  async reverseRefunded(paymentId: string): Promise<number> {
+    if (!this.db.enabled) return 0;
+    return this.db.tx((tx) =>
+      this.reverseForPayment(tx, paymentId, null, 'The payment was refunded to the business'),
+    );
+  }
+
   /**
    * Reverses all commissions linked to a refunded/charged-back payment in the append-only ledger.
    */
@@ -432,29 +377,23 @@ export class PartnerCommissionService {
       [paymentId],
     );
     for (const c of rows) {
-      const bucket = c.status === 'pending' ? 'pending' : 'available';
       await tx.query(
         `UPDATE agent_commissions SET status = 'reversed', updated_at = now() WHERE id = $1`,
         [c.id],
       );
-      await tx.query(
-        `INSERT INTO partner_commission_ledger (
-           partner_id, entry_type, bucket, amount_kobo, level, tenant_id, payment_id,
-           commission_id, reference, actor_type, actor_id, notes
-         ) VALUES ($1, 'reversal', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [
-          c.agent_id,
-          bucket,
-          `-${c.commission_amount_kobo}`,
-          c.level,
-          c.tenant_id,
+      await reverseCommission(
+        tx,
+        {
+          id: c.id,
+          partnerId: c.agent_id,
+          tenantId: c.tenant_id,
           paymentId,
-          c.id,
-          `REV-${c.id.slice(0, 8).toUpperCase()}`,
-          actorId ? 'staff' : 'system',
-          actorId,
-          reason,
-        ],
+          amount: BigInt(c.commission_amount_kobo),
+          status: c.status,
+          level: c.level,
+        },
+        { type: actorId ? 'staff' : 'system', id: actorId },
+        reason,
       );
     }
     return rows.length;

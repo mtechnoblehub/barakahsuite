@@ -29,6 +29,7 @@ import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { useSubmit } from '@/lib/use-submit';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface ScheduleLine {
   id: string;
@@ -90,7 +91,7 @@ interface AccountOption {
   isActive?: boolean;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 
 export default function AccountingSchedulesPage() {
   const { can } = useSession();

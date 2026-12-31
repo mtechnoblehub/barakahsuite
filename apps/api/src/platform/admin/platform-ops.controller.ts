@@ -124,14 +124,6 @@ const createPayoutBody = z
   })
   .strict();
 
-const decidePayoutBody = z
-  .object({
-    decision: z.enum(['approved', 'paid', 'rejected']),
-    bankReference: z.string().trim().max(100).optional(),
-    notes: z.string().trim().max(500).optional(),
-  })
-  .strict();
-
 const ticketUpdateBody = z
   .object({
     status: z.enum(['open', 'in_progress', 'waiting_customer', 'resolved', 'closed']).optional(),
@@ -352,17 +344,6 @@ export class PlatformOpsController {
   ) {
     need(req.staff!, 'agents:manage');
     return this.ops.createPayout(req.staff!, body, req.ip);
-  }
-
-  @Post('agents/payouts/:id/approve')
-  @HttpCode(200)
-  decidePayout(
-    @Req() req: StaffRequest,
-    @Param('id', uuid) id: string,
-    @Body(new ZodValidationPipe(decidePayoutBody)) body: z.infer<typeof decidePayoutBody>,
-  ) {
-    need(req.staff!, 'agents:manage');
-    return this.ops.decidePayout(req.staff!, id, body, req.ip);
   }
 
   @Get('agents/leaderboard')

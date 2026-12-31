@@ -25,6 +25,7 @@ import { useBanks } from '@/components/foundation/fund-fields';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface ZakahFoundation {
   id: string;
@@ -63,7 +64,7 @@ interface ZakahRemittance {
   created_at: string;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 
 export default function ChooseFoundationPage() {
   const toast = useToast();

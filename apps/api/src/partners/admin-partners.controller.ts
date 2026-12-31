@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
   Inject,
   Param,
   ParseUUIDPipe,
@@ -83,6 +84,8 @@ const payoutDecisionSchema = z.object({
   bankReference: z.string().max(120).optional(),
   failureReason: z.string().max(400).optional(),
 });
+
+const reverseCommissionSchema = z.object({ reason: z.string().trim().min(4).max(400) }).strict();
 
 const resolveDisputeSchema = z.object({
   decision: z.enum(['approved', 'rejected']),
@@ -233,6 +236,18 @@ export class AdminPartnersController {
   backfillCommissions(@Req() req: StaffRequest) {
     needAny(req.staff!, ['partners:manage', 'agents:manage']);
     return this.svc.backfillMissingCommissions(req.staff!, req.ip);
+  }
+
+  @Post('commissions/:id/reverse')
+  @HttpCode(200)
+  reverseCommission(
+    @Req() req: StaffRequest,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() body: unknown,
+  ) {
+    needAny(req.staff!, ['partners:manage', 'agents:manage']);
+    const { reason } = parse(reverseCommissionSchema, body);
+    return this.svc.reverseCommission(req.staff!, id, reason, req.ip);
   }
 
   @Get('categories')

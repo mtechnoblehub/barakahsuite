@@ -28,6 +28,7 @@ import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { useSubmit } from '@/lib/use-submit';
 import { SignedInput } from '@/components/signed-input';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface OciStatement {
   from: string;
@@ -107,7 +108,7 @@ interface V2ExtrasOverview {
 
 type TabKey = 'oci' | 'snapshots' | 'manufacturing' | 'intangibles' | 'goodwill';
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 const yearStart = () => `${new Date().getFullYear()}-01-01`;
 
 function toKobo(nairaText: string): string {

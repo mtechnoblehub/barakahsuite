@@ -26,6 +26,7 @@ import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { coverageLabel } from '@/lib/takaful';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface DashboardData {
   zakahOutstandingKobo: string;
@@ -62,7 +63,7 @@ interface DashboardData {
   }>;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 
 export default function HalalFinanceOverviewPage() {
   const toast = useToast();

@@ -127,6 +127,19 @@ export class PaystackGateway extends PaymentGateway {
 
   parseWebhook(body: any): ParsedWebhook | null {
     if (typeof body?.event !== 'string' || !body.data) return null;
+    if (body.event === 'refund.processed') {
+      // a refund names the payment it returns, and carries its own reference only sometimes
+      const paid = body.data.transaction_reference;
+      const amount = String(body.data.amount ?? '');
+      if (typeof paid !== 'string' || !/^\d+$/.test(amount)) return null;
+      const own = body.data.id ?? body.data.refund_reference ?? `${paid}:${amount}`;
+      return {
+        eventKey: `${body.event}:${own}`,
+        type: body.event,
+        reference: paid,
+        amountKobo: BigInt(amount),
+      };
+    }
     const id = body.data.id ?? body.data.reference;
     if (id === undefined) return null;
     return {

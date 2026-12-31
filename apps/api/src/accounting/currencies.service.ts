@@ -4,6 +4,7 @@ import { EntitlementsService } from '../access/entitlements.service.js';
 import { AuditService } from '../audit/audit.service.js';
 import { DomainError } from '../common/domain-error.js';
 import { DbService } from '../db/db.service.js';
+import { lagosDate } from '../accounting/shared.js';
 
 export const SUPPORTED_CURRENCIES = [
   { code: 'NGN', name: 'Nigerian Naira', symbol: '₦', isBase: true },
@@ -120,7 +121,7 @@ export class CurrenciesService {
         effectiveDate:
           typeof r.effective_date === 'string'
             ? r.effective_date.slice(0, 10)
-            : r.effective_date.toISOString().slice(0, 10),
+            : lagosDate(r.effective_date),
         notes: r.notes,
         updatedAt: r.updated_at.toISOString(),
       }));
@@ -163,7 +164,7 @@ export class CurrenciesService {
       );
     }
 
-    const effDate = new Date().toISOString().slice(0, 10);
+    const effDate = lagosDate(new Date());
     return this.db.forTenant(actor.tenantId, async (tx) => {
       const ent = await this.entitlements.snapshotInTx(tx);
       if (!ent.features.multi_currency) {
@@ -234,7 +235,7 @@ export class CurrenciesService {
         );
       }
 
-      const effDate = input.effectiveDate || new Date().toISOString().slice(0, 10);
+      const effDate = input.effectiveDate || lagosDate(new Date());
       const id = randomUUID();
       const { rows } = await tx.query<{ id: string }>(
         `INSERT INTO currency_rates (id, tenant_id, currency_code, rate_to_ngn, effective_date, notes, updated_by)

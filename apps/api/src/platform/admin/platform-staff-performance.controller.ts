@@ -26,6 +26,7 @@ import {
   type StaffDepartment,
 } from './platform-staff-performance.service.js';
 import { need } from './staff-permissions.js';
+import { lagosDate } from '../../accounting/shared.js';
 
 const uuid = new ParseUUIDPipe();
 const deptEnum = z.enum([
@@ -222,7 +223,7 @@ export class PlatformStaffPerformanceController {
     );
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="staff-performance-${new Date().toISOString().slice(0, 10)}.xlsx"`,
+      `attachment; filename="staff-performance-${lagosDate(new Date())}.xlsx"`,
     );
     return new StreamableFile(buf);
   }
@@ -241,7 +242,7 @@ export class PlatformStaffPerformanceController {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="staff-performance-${new Date().toISOString().slice(0, 10)}.pdf"`,
+      `attachment; filename="staff-performance-${lagosDate(new Date())}.pdf"`,
     );
     return new StreamableFile(buf);
   }

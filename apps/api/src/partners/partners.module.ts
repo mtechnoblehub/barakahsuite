@@ -36,5 +36,6 @@ export class PartnersModule implements OnModuleInit {
 
   onModuleInit(): void {
     this.billing.registerPaymentListener((ev) => this.commissions.accrueFromPayment(ev));
+    this.billing.registerRefundListener((ev) => this.commissions.reverseRefunded(ev.paymentId));
   }
 }

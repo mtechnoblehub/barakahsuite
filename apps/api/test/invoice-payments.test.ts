@@ -10,6 +10,7 @@ import { TokenService } from '../src/auth/token.service.js';
 import { DbService } from '../src/db/db.service.js';
 import { loadEnv } from '../src/config/env.js';
 import { configureApp } from '../src/security/http.js';
+import { BillingJobs } from '../src/billing/billing.jobs.js';
 import { PaymentGateway } from '../src/billing/payment-gateway.js';
 import { FakeGateway } from '../src/billing/fake.gateway.js';
 import { testEnv } from './helpers.js';
@@ -126,6 +127,32 @@ const receipts = (c: Co) =>
     c.tenantId,
     async (tx) => (await tx.query(`SELECT method, amount, reference FROM receipts`)).rows,
   );
+
+describe('when the provider’s message never arrives', () => {
+  it('the background job finds the payment and records it once', async () => {
+    const c = await company();
+    await connect(c).expect(200);
+    const buyer = await customer(c, 'Quiet Buyer');
+    const start = async () => {
+      const token = await tokenFor(c, (await issued(c, buyer)).id);
+      return (
+        await http.post(`/public/invoices/${token}/pay`).send({ email: 'pay@buyer.ng' }).expect(200)
+      ).body.reference as string;
+    };
+    const paid = await start();
+    gateway.succeed(paid);
+    const jobs = app.get(BillingJobs);
+    await jobs.tick();
+    expect(await receipts(c)).toHaveLength(0); // the message is given time to arrive first
+    await db.forTenant(c.tenantId, (tx) =>
+      tx.query(`UPDATE invoice_payment_attempts SET created_at = now() - interval '20 minutes'`),
+    );
+    await jobs.tick();
+    await jobs.tick();
+    expect(await receipts(c)).toHaveLength(1);
+    expect((await attempts(c))[0]).toMatchObject({ reference: paid, status: 'paid' });
+  });
+});
 
 describe('setting up where online payments are settled', () => {
   it('lists banks, checks the account name with the bank, connects it, and records who changed it and when', async () => {

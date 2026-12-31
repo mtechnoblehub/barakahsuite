@@ -17,6 +17,7 @@ import {
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { ExportRows } from '@/components/list-export';
+import { lagosToday } from '@/lib/invoice-form';
 
 interface Incident {
   id: string;
@@ -46,7 +47,7 @@ interface Audit {
   status: 'planned' | 'in_progress' | 'completed' | 'closed';
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => lagosToday();
 
 export default function QhsePage() {
   const toast = useToast();

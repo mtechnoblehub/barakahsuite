@@ -18,6 +18,7 @@ import {
   useToast,
   plainLabel,
 } from '@barakah/ui';
+import { CommissionsCard } from '@/components/partners/commissions-card';
 import { CommunitiesTab } from '@/components/partners/communities-tab';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { PAGE_SIZE, Pager, SectionTabs } from '@/components/console';
@@ -1009,6 +1010,8 @@ export default function AdminPartnersPage() {
         </Card>
       )}
 
+      {tab === 'settlements' && <CommissionsCard onChanged={() => void load()} />}
+
       {tab === 'payouts' && (
         <Card title="Partner Payout Queue">
           {!payouts ? (
@@ -1051,7 +1054,7 @@ export default function AdminPartnersPage() {
                             },
                             {
                               label: 'Confirm paid',
-                              hidden: p.status !== 'pending' && p.status !== 'approved',
+                              hidden: p.status !== 'approved',
                               onSelect: () => {
                                 setPayTarget(p);
                                 setPayDecision('paid');

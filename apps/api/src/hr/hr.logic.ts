@@ -10,6 +10,26 @@ export function parseHm(hm: string): number {
   return (h ?? 0) * 60 + (m ?? 0);
 }
 
+/** A shift that ends the next morning. */
+export const isOvernight = (s: ShiftRule) => parseHm(s.endTime) < parseHm(s.startTime);
+
+const DAY_MINUTES = 24 * 60;
+
+/** Minutes past midnight at which one work day of a night shift gives way to the next: halfway through the time off. */
+export function dayBoundary(s: ShiftRule): number {
+  if (!isOvernight(s)) return 0;
+  const end = parseHm(s.endTime);
+  return end + Math.floor((parseHm(s.startTime) - end) / 2);
+}
+
+/** The work day a moment belongs to, in Lagos: on a night shift, the small hours belong to the day before. */
+export function attendanceDay(s: ShiftRule, at: Date): string {
+  const wat = new Date(at.getTime() + 60 * 60_000);
+  const minute = wat.getUTCHours() * 60 + wat.getUTCMinutes();
+  if (isOvernight(s) && minute < parseHm(s.endTime)) wat.setUTCDate(wat.getUTCDate() - 1);
+  return wat.toISOString().slice(0, 10);
+}
+
 export function countWorkingDays(
   startDate: string,
   endDate: string,
@@ -48,9 +68,11 @@ export function evaluateAttendance(
 
   const shiftStart = parseHm(shift.startTime);
   const shiftEnd = parseHm(shift.endTime);
-  const shiftDuration = Math.max(0, shiftEnd - shiftStart);
+  const shiftDuration = shiftEnd - shiftStart + (isOvernight(shift) ? DAY_MINUTES : 0);
 
-  const inMin = toLagosMinutes(clockIn);
+  let inMin = toLagosMinutes(clockIn);
+  // after midnight on a night shift is late, not early
+  if (isOvernight(shift) && inMin < shiftEnd) inMin += DAY_MINUTES;
   const lateThreshold = shiftStart + shift.graceMinutes;
   const lateMinutes = inMin > lateThreshold ? inMin - shiftStart : 0;
 
