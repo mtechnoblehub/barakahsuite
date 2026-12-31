@@ -62,9 +62,8 @@ const view = (e: any) => ({
 
   awaitingReimbursement: e.status === 'posted' && e.paid_by === 'employee' && !e.reimbursed_at,
   reimbursedAt: (e.reimbursed_at as Date | null) ?? null,
-  source: ((e.source as 'expense' | 'payment_out' | undefined) ?? 'expense') as
-    | 'expense'
-    | 'payment_out',
+  source: ((e.source as 'expense' | 'payment_out' | 'external_commission' | undefined) ??
+    'expense') as 'expense' | 'payment_out' | 'external_commission',
 });
 
 @Injectable()
@@ -601,6 +600,22 @@ export class ExpensesService implements OnModuleInit {
              JOIN contacts c ON c.id = p.contact_id AND c.tenant_id = p.tenant_id
              LEFT JOIN workflow_instances w ON w.id = p.workflow_id
             WHERE p.expense_account_id IS NOT NULL
+           UNION ALL
+           SELECT ec.id, ec.number, 'posted'::text AS status, ec.created_by AS claimant_id,
+                  ec.invoice_id AS category_id, ec.amount_kobo AS amount,
+                  ec.payment_date::text AS d,
+                  'Commission — ' || ec.payee_name || ' (Inv ' || COALESCE(si.number, 'Draft') || ')' AS description,
+                  ec.payee_name AS merchant, 'company'::text AS paid_by, ec.method,
+                  NULL::text AS method_name, NULL::uuid AS payment_method_id,
+                  ec.bank_account_id, NULL::uuid AS branch_id, NULL::uuid AS department_id,
+                  ec.id AS workflow_id, ec.entry_id, NULL::timestamptz AS reimbursed_at, ec.created_at,
+                  'COM'::text AS cat_code, 'Sales commission'::text AS cat_name, ec.payee_name AS claimant_name,
+                  NULL::text AS department_name, 'posted'::text AS state,
+                  NULL::jsonb AS wf_approvals, 0::int AS wf_required,
+                  'external_commission'::text AS source,
+                  ec.created_by AS owner_user_id
+             FROM external_commissions ec
+             JOIN sales_invoices si ON si.id = ec.invoice_id AND si.tenant_id = ec.tenant_id
          )
          SELECT COUNT(*) OVER()::int AS _total,
                 COUNT(*) FILTER (WHERE source = 'expense' AND status = 'draft' AND state IN ('draft','changes_requested','pending_approval','under_review')) OVER()::int AS _approvable,

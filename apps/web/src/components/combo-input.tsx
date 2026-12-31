@@ -272,7 +272,7 @@ export function ComboInput({
               );
             })}
           </ul>,
-          document.body,
+          wrapRef.current?.closest('dialog') ?? document.body,
         )}
     </div>
   );

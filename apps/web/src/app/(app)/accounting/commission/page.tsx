@@ -21,6 +21,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { type FormEvent, useState } from 'react';
 import { ReasonModal } from '@/components/credit-refund';
+import { ExternalCommissionsCard } from '@/components/external-commissions-card';
 import { MoneyOutModal } from '@/components/money-out-modal';
 import { api } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
@@ -354,11 +355,12 @@ export default function CommissionPage() {
     <>
       <PageHead
         title="Commission"
-        sub="What your sales people and agents earn on the sales they bring."
+        sub="What your sales people, agents, and external invoice-linked payees earn — recorded under Expenses."
         actions={
           mayApprove ? <Button onClick={() => setAdding(true)}>Add a rate</Button> : undefined
         }
       />
+      <ExternalCommissionsCard />
       {q.isPending ? (
         <Skeleton lines={5} />
       ) : q.isError ? (

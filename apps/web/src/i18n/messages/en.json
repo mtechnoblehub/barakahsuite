@@ -725,6 +725,8 @@
     "vouchers": "Vouchers",
     "standards": "Statements, production & R&D",
     "retention": "Retention",
+    "receivable": "Receivable",
+    "payable": "Payable",
     "marketplaces": "Marketplaces",
     "commission": "Commission",
     "foreignBalances": "Foreign balances",

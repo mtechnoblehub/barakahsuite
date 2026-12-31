@@ -454,11 +454,13 @@ export function AdjustmentList({
   group,
   caption,
   empty,
+  filterFn,
   children,
 }: {
   group: AdjustmentGroup;
   caption: string;
   empty: { title: string; text: string };
+  filterFn?: (a: Adjustment) => boolean;
   children?: (d: { adjustments: Adjustment[]; allowance: string }) => ReactNode;
 }) {
   const { can } = useSession();
@@ -467,13 +469,15 @@ export function AdjustmentList({
     return <Alert tone="warning">You do not have permission to see these records.</Alert>;
   if (q.isPending) return <Skeleton lines={5} />;
   if (q.isError) return <Alert tone="danger">{q.error.message}</Alert>;
+  const adjustments = filterFn ? q.data.adjustments.filter(filterFn) : q.data.adjustments;
+  const data = { ...q.data, adjustments };
   return (
     <>
-      {children?.(q.data)}
-      {q.data.adjustments.length === 0 ? (
+      {children?.(data)}
+      {adjustments.length === 0 ? (
         <EmptyState title={empty.title}>{empty.text}</EmptyState>
       ) : (
-        <AdjustmentsTable rows={q.data.adjustments} caption={caption} />
+        <AdjustmentsTable rows={adjustments} caption={caption} />
       )}
     </>
   );

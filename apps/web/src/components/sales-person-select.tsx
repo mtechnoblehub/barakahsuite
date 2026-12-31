@@ -7,10 +7,14 @@ export function SalesPersonSelect({
   value,
   onChange,
   hint = 'Optional. The name is put on the receipt.',
+  required,
+  error,
 }: {
   value: string;
   onChange: (id: string) => void;
   hint?: string;
+  required?: boolean;
+  error?: string;
 }) {
   const { can } = useSession();
   const team = useApi<{ people: Array<{ id: string; name: string }> }>(
@@ -30,8 +34,10 @@ export function SalesPersonSelect({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       hint={hint}
+      required={required}
+      error={error}
     >
-      <option value="">None</option>
+      <option value="">{required ? 'Choose a sales person…' : 'None'}</option>
       {team.data.people.map((p) => (
         <option key={p.id} value={p.id}>
           {p.name}

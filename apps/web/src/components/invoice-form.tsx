@@ -35,6 +35,7 @@ import { useSession } from '@/lib/session';
 import { ScanBox } from '@/components/barcode';
 import { ComboInput } from '@/components/combo-input';
 import { SalesPersonSelect } from '@/components/sales-person-select';
+import { ContactModal } from '@/components/contact-modal';
 import { useWarehouse, WarehouseSelect } from '@/components/warehouse-select';
 import type { Branch, Contact, ContactLocation, Invoice, Item } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
@@ -128,6 +129,7 @@ export function InvoiceForm({
   );
   const itemsById = new Map((catalogue.data?.items ?? []).map((it) => [it.id, it]));
   const [contactId, setContactId] = useState(invoice?.contact.id ?? initialContactId ?? '');
+  const [newCustomerOpen, setNewCustomerOpen] = useState(false);
   const [vatWithheld, setVatWithheld] = useState(Boolean(invoice?.vatWithheld));
   const [projectId, setProjectId] = useState(invoice?.project?.id ?? '');
   // true once the person picks a project themselves: from then on, changing the customer never overrides it
@@ -241,13 +243,22 @@ export function InvoiceForm({
     setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...p } : l)));
   const customer = customers.data?.contacts.find((c) => c.id === contactId);
   const missingCustomer = !contactId;
+  const missingSalesPerson = !salesPersonId;
   const dueBeforeIssue = Boolean(dueDate) && dueDate < issueDate;
   const apiError = save.error instanceof ApiError ? save.error : null;
 
   const submit = (issue: boolean) => (e?: FormEvent) => {
     e?.preventDefault();
     setTried(true);
-    if (missingCustomer || !allValid || dueBeforeIssue || hasStockError || cur.invalid) return;
+    if (
+      missingCustomer ||
+      missingSalesPerson ||
+      !allValid ||
+      dueBeforeIssue ||
+      hasStockError ||
+      cur.invalid
+    )
+      return;
     void save.run(async () => {
       const body = {
         contactId,
@@ -343,30 +354,44 @@ export function InvoiceForm({
           Customer and dates
         </h2>
         <div className="form-grid">
-          <SelectField
-            label="Customer"
-            value={contactId}
-            onChange={(e) => {
-              setContactId(e.target.value);
-              setLocationId('');
-            }}
-            required
-            error={tried && missingCustomer ? 'Choose who this invoice is for.' : undefined}
-            hint={
-              customers.data?.contacts.length === 0
-                ? undefined
-                : customer
-                  ? `Payment terms: ${customer.paymentTermsDays} days`
-                  : undefined
-            }
-          >
-            <option value="">Choose a customer…</option>
-            {customers.data?.contacts.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </SelectField>
+          <div>
+            <SelectField
+              label="Customer"
+              value={contactId}
+              onChange={(e) => {
+                setContactId(e.target.value);
+                setLocationId('');
+              }}
+              required
+              error={tried && missingCustomer ? 'Choose who this invoice is for.' : undefined}
+              hint={
+                customers.data?.contacts.length === 0
+                  ? undefined
+                  : customer
+                    ? `Payment terms: ${customer.paymentTermsDays} days`
+                    : undefined
+              }
+            >
+              <option value="">Choose a customer…</option>
+              {customers.data?.contacts.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </SelectField>
+            {can('accounting:contact:create') && (
+              <div style={{ marginBlockStart: 6 }}>
+                <Button
+                  type="button"
+                  small
+                  variant="secondary"
+                  onClick={() => setNewCustomerOpen(true)}
+                >
+                  + New customer
+                </Button>
+              </div>
+            )}
+          </div>
           {locations.length > 0 && (
             <SelectField
               label="Customer location"
@@ -431,7 +456,9 @@ export function InvoiceForm({
           <SalesPersonSelect
             value={salesPersonId}
             onChange={setSalesPersonId}
-            hint="Optional. Printed on the invoice and counted in Sales by sales person."
+            required
+            error={tried && missingSalesPerson ? 'Choose a sales person.' : undefined}
+            hint="Printed on the invoice and counted in Sales by sales person."
           />
           {branches.length > 1 && (
             <SelectField
@@ -829,6 +856,15 @@ export function InvoiceForm({
           {needsApproval ? 'Save and submit for approval' : 'Save and issue'}
         </Button>
       </div>
+      <ContactModal
+        kind="customer"
+        open={newCustomerOpen}
+        onClose={() => setNewCustomerOpen(false)}
+        onCreated={(c) => {
+          setContactId(c.id);
+          setLocationId('');
+        }}
+      />
     </form>
   );
 }

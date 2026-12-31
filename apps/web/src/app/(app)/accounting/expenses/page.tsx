@@ -85,7 +85,13 @@ export default function ExpensesPage() {
   const rows = useMemo(() => q.data?.expenses.slice(0, PAGE) ?? [], [q.data]);
   const more = (q.data?.expenses.length ?? 0) > PAGE;
   const approvableOnPage = useMemo(
-    () => rows.filter((e) => e.source !== 'payment_out' && APPROVABLE_STATES.has(e.state)),
+    () =>
+      rows.filter(
+        (e) =>
+          e.source !== 'payment_out' &&
+          e.source !== 'external_commission' &&
+          APPROVABLE_STATES.has(e.state),
+      ),
     [rows],
   );
   const approvableCount = q.data?.approvableCount ?? approvableOnPage.length;
@@ -312,7 +318,8 @@ export default function ExpensesPage() {
               <tbody>
                 {rows.map((e) => {
                   const isPaymentOut = e.source === 'payment_out';
-                  const canSelect = !isPaymentOut && APPROVABLE_STATES.has(e.state);
+                  const isExtComm = e.source === 'external_commission';
+                  const canSelect = !isPaymentOut && !isExtComm && APPROVABLE_STATES.has(e.state);
                   return (
                     <tr key={`${e.source ?? 'expense'}-${e.id}`}>
                       {canApprove && (
@@ -334,7 +341,9 @@ export default function ExpensesPage() {
                           href={
                             isPaymentOut
                               ? `/accounting/supplier-payments/${e.id}`
-                              : `/accounting/expenses/${e.id}`
+                              : isExtComm
+                                ? '/accounting/commission'
+                                : `/accounting/expenses/${e.id}`
                           }
                         >
                           {e.description}
@@ -343,6 +352,12 @@ export default function ExpensesPage() {
                           <>
                             {' '}
                             <Badge tone="neutral">Payment out</Badge>
+                          </>
+                        )}
+                        {isExtComm && (
+                          <>
+                            {' '}
+                            <Badge tone="info">Commission</Badge>
                           </>
                         )}
                       </td>

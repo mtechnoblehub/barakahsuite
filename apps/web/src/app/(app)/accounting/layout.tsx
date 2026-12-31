@@ -8,6 +8,7 @@ import { FreeTierQuotaStrip } from '@/components/free-tier-quota-strip';
 import { type UpgradeArea, UpgradeBanner } from '@/components/upgrade-prompt';
 import { UPCOMING } from '@/components/integration-placeholder';
 import { SectionSelect } from '@/components/list-kit';
+import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 
 type SubnavKey = Parameters<ReturnType<typeof useTranslations<'subnav'>>>[0];
@@ -67,33 +68,15 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         permission: 'accounting:payment:read',
       },
       {
-        key: 'marketplaces',
-        href: '/accounting/marketplaces',
-        label: 'Marketplaces',
-        permission: 'accounting:payment:read',
-      },
-      {
-        key: 'cooperative',
-        href: '/accounting/cooperative',
-        label: 'Cooperative',
-        permission: 'accounting:payment:read',
-      },
-      {
-        key: 'commission',
-        href: '/accounting/commission',
-        label: 'Commission',
-        permission: 'accounting:payment:read',
-      },
-      {
         key: 'waybills',
         href: '/accounting/waybills',
         label: 'Waybills',
         permission: 'accounting:waybill:read',
       },
       {
-        key: 'retention',
+        key: 'receivable',
         href: '/accounting/retention',
-        label: 'Retention',
+        label: 'Receivable',
         permission: 'accounting:payment:read',
       },
       {
@@ -155,6 +138,18 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         href: '/accounting/expenses',
         label: 'Expenses',
         permission: 'accounting:expense:read',
+      },
+      {
+        key: 'commission',
+        href: '/accounting/commission',
+        label: 'Commission',
+        permission: 'accounting:payment:read',
+      },
+      {
+        key: 'payable',
+        href: '/accounting/retention-payable',
+        label: 'Payable',
+        permission: 'accounting:payment:read',
       },
     ],
   },
@@ -323,12 +318,19 @@ export default function AccountingLayout({ children }: { children: ReactNode }) 
   const path = usePathname();
   const { can, hasModule } = useSession();
   const ts = useTranslations('subnav');
+  const featuresQ = useApi<{ tillCountEnabled: boolean; cooperativeEnabled: boolean }>(
+    '/accounting/features',
+    undefined,
+    { enabled: hasModule('accounting') },
+  );
   if (!hasModule('accounting')) return null;
   const back = backTarget(path);
   const charity = hasModule('foundation');
   const freeBookkeeping = !charity && !hasModule('hr');
+  const tillOff = featuresQ.data?.tillCountEnabled === false;
   const show = (t: { href: string; permission: string }) =>
     can(t.permission) &&
+    !(tillOff && t.href === '/accounting/till') &&
     !(charity && NOT_FOR_CHARITIES.has(t.href)) &&
     !(freeBookkeeping && NOT_FOR_FREE_BOOKKEEPING.has(t.href));
   return (

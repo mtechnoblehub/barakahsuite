@@ -123,10 +123,10 @@ export default function QuickSalePage() {
       </Alert>
     );
 
+  const netPayable = totals.total;
   const tenderKobo = tendered.trim() ? parseNairaToKobo(tendered) : null;
-  const short = tenderKobo !== null && tenderKobo < totals.total;
-  const change =
-    tenderKobo !== null && tenderKobo >= totals.total ? tenderKobo - totals.total : null;
+  const short = tenderKobo !== null && tenderKobo < netPayable;
+  const change = tenderKobo !== null && tenderKobo >= netPayable ? tenderKobo - netPayable : null;
   const patch = (k: string, p: Partial<FormLine>) =>
     setLines((ls) => ls.map((l) => (l.key === k ? { ...l, ...p } : l)));
 
@@ -333,6 +333,7 @@ export default function QuickSalePage() {
                   <th>Qty</th>
                   <th>Price (₦)</th>
                   <th>VAT</th>
+                  <th>WHT</th>
                   <th className="num-col">Amount</th>
                   <th>
                     <span className="visually-hidden">Remove</span>
@@ -405,6 +406,20 @@ export default function QuickSalePage() {
                           onChange={(vatPercent) => patch(l.key, { vatPercent })}
                         />
                       </td>
+                      <td>
+                        <select
+                          className="input"
+                          aria-label={`WHT, line ${i + 1}`}
+                          value={l.whtPercent ?? '0'}
+                          onChange={(e) => patch(l.key, { whtPercent: e.target.value })}
+                          style={{ inlineSize: 78 }}
+                        >
+                          <option value="0">0%</option>
+                          <option value="2">2%</option>
+                          <option value="5">5%</option>
+                          <option value="10">10%</option>
+                        </select>
+                      </td>
                       <td className="num-col money">
                         {c.amounts ? formatNaira(c.amounts.total) : '—'}
                       </td>
@@ -448,6 +463,11 @@ export default function QuickSalePage() {
                 {formatNaira(totals.total)}
               </strong>
             </div>
+            {(totals.wht ?? 0n) > 0n && (
+              <p className="muted small" style={{ marginTop: 0 }}>
+                Withholding tax deducted: {formatNaira(totals.wht ?? 0n)}
+              </p>
+            )}
             <PaymentMethodSelect
               value={methodId}
               kind={method}
@@ -471,7 +491,7 @@ export default function QuickSalePage() {
                 tried && tendered.trim() && tenderKobo === null
                   ? 'Enter an amount, for example 5,000.'
                   : short
-                    ? `That is ${formatNaira(totals.total - tenderKobo!)} short of the total.`
+                    ? `That is ${formatNaira(netPayable - tenderKobo!)} short of the amount to pay.`
                     : undefined
               }
             />

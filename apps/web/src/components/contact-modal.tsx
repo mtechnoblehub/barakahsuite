@@ -37,11 +37,13 @@ export function ContactModal({
   contact,
   open,
   onClose,
+  onCreated,
 }: {
   kind: 'customer' | 'supplier';
   contact?: Contact;
   open: boolean;
   onClose: () => void;
+  onCreated?: (contact: Contact) => void;
 }) {
   return (
     <Modal
@@ -50,7 +52,9 @@ export function ContactModal({
       title={contact ? `Edit ${contact.name}` : `New ${kind}`}
       wide
     >
-      {open && <ContactForm kind={kind} contact={contact} onClose={onClose} />}
+      {open && (
+        <ContactForm kind={kind} contact={contact} onClose={onClose} onCreated={onCreated} />
+      )}
       {}
       {open && contact && kind === 'supplier' && (
         <ContactLocations contactId={contact.id} name={contact.name} bare />
@@ -63,10 +67,12 @@ function ContactForm({
   kind,
   contact,
   onClose,
+  onCreated,
 }: {
   kind: 'customer' | 'supplier';
   contact?: Contact;
   onClose: () => void;
+  onCreated?: (contact: Contact) => void;
 }) {
   const noun = kind;
   const Noun = kind === 'customer' ? 'Customer' : 'Supplier';
@@ -118,7 +124,7 @@ function ContactForm({
       try {
         if (contact) await api(`/accounting/contacts/${contact.id}`, { method: 'PATCH', body });
         else {
-          const out = await sendOrKeep({
+          const out = await sendOrKeep<Contact>({
             kind: 'contact',
             path: '/accounting/contacts',
             key: key.current,
@@ -137,6 +143,7 @@ function ContactForm({
             );
             return;
           }
+          onCreated?.(out.result);
         }
       } catch (err) {
         // A similar contact already exists: show who, and let the person choose (design: duplicate warning, ACC-024).

@@ -18,6 +18,7 @@ import { type FormEvent, Suspense, useRef, useState, useCallback } from 'react';
 import { api, newIdempotencyKey } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { BankSelect } from '@/components/bank-select';
+import { ComboField } from '@/components/combo-input';
 import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
 import { SalesPersonSelect } from '@/components/sales-person-select';
 import { useSendOrKeep } from '@/lib/offline';
@@ -38,6 +39,7 @@ function NewReceipt() {
     limit: 200,
   });
   const [contactId, setContactId] = useState(params.get('contactId') ?? '');
+  const [customerSearch, setCustomerSearch] = useState('');
   const preset = params.get('amount');
   const cur = useMoneyCurrency(
     params.get('currency')
@@ -189,20 +191,27 @@ function NewReceipt() {
       <Card>
         <form onSubmit={submit} noValidate>
           <div className="form-grid">
-            <SelectField
+            <ComboField
               label="Customer"
-              value={contactId}
-              onChange={(e) => pickCustomer(e.target.value)}
-              required
+              placeholder="Type customer name, email, or phone to search…"
+              value={
+                customerSearch ||
+                customers.data?.contacts.find((c) => c.id === contactId)?.name ||
+                ''
+              }
+              options={(customers.data?.contacts ?? []).map((c) => ({
+                value: c.name,
+                sub: [c.phone, c.email].filter(Boolean).join(' · ') || undefined,
+              }))}
+              onChange={(text) => {
+                setCustomerSearch(text);
+                const hit = (customers.data?.contacts ?? []).find(
+                  (c) => c.name.trim().toLowerCase() === text.trim().toLowerCase(),
+                );
+                pickCustomer(hit ? hit.id : '');
+              }}
               error={tried && !contactId ? 'Choose who paid.' : undefined}
-            >
-              <option value="">Choose a customer…</option>
-              {customers.data?.contacts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </SelectField>
+            />
             <TextField
               label={`Amount (${cur.symbol.trim()})`}
               inputMode="decimal"

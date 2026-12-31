@@ -52,11 +52,6 @@ export default function SupplierPaymentsPage() {
           <div className="actions">
             <ExportCsv preset="supplierPayments" query={{ search: term }} />
             <ImportCsv kind="supplierPayments" />
-            {can('accounting:payment:create') && (
-              <Link className={buttonClass('primary')} href="/accounting/supplier-payments/new">
-                New payment
-              </Link>
-            )}
           </div>
         }
       />

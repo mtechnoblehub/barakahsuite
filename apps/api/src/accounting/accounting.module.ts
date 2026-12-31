@@ -75,6 +75,8 @@ import { ManagementAccountingController } from './management-accounting.controll
 import { ManagementAccountingService } from './management-accounting.service.js';
 import { V2ExtrasController } from './v2-extras.controller.js';
 import { V2ExtrasService } from './v2-extras.service.js';
+import { RefinementsController } from './refinements.controller.js';
+import { RefinementsService } from './refinements.service.js';
 import { AssetsModule } from '../assets/assets.module.js';
 import { PostingRequestsController } from './posting-requests.controller.js';
 import { PostingRequestsService } from './posting-requests.service.js';
@@ -108,6 +110,7 @@ import { PostingRequestsService } from './posting-requests.service.js';
     TreasuryExtrasController,
     ManagementAccountingController,
     V2ExtrasController,
+    RefinementsController,
     PostingRequestsController,
   ],
   providers: [
@@ -150,6 +153,7 @@ import { PostingRequestsService } from './posting-requests.service.js';
     TreasuryExtrasService,
     ManagementAccountingService,
     V2ExtrasService,
+    RefinementsService,
     PostingRequestsService,
     OldGapsService,
     PeriodsService,

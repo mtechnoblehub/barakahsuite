@@ -9,6 +9,7 @@ import { FinancialRecordsTab } from '@/components/company/financial-records-tab'
 import { NotesTab } from '@/components/company/notes-tab';
 import { PeopleTab } from '@/components/company/people-tab';
 import { AmanahCard } from '@/components/company/amanah-card';
+import { CompanyFeaturesCard } from '@/components/company/company-features-card';
 import { FinancierAssignmentsCard } from '@/components/company/financier-assignments-card';
 import { ApiError, get } from '@/lib/api';
 import { ATTENTION_LABEL, day, LIFECYCLE, naira, relative, when } from '@/lib/companies';
@@ -330,6 +331,9 @@ function CompanyPage() {
             )}
             {staffPerms.includes('funding:approve') && (
               <FinancierAssignmentsCard companyId={c.id} />
+            )}
+            {staffPerms.includes('companies:status') && !isFinancier && (
+              <CompanyFeaturesCard companyId={c.id} />
             )}
           </div>
         </>

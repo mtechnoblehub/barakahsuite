@@ -7,6 +7,7 @@ import { BackLink } from '@/components/back-link';
 import { UPCOMING } from '@/components/integration-placeholder';
 import { SectionSelect } from '@/components/list-kit';
 import { type UpgradeArea, UpgradeBanner } from '@/components/upgrade-prompt';
+import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 
 type SubnavKey = Parameters<ReturnType<typeof useTranslations<'subnav'>>>[0];
@@ -48,6 +49,12 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: SettingsTab[] }> = [
         key: 'workflows',
         href: '/settings/workflows',
         label: 'Workflows',
+        permission: 'org:settings:read',
+      },
+      {
+        key: 'cooperative',
+        href: '/settings/cooperative',
+        label: 'Cooperative',
         permission: 'org:settings:read',
       },
     ],
@@ -123,6 +130,12 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: SettingsTab[] }> = [
         label: 'Virtual bank wallets',
         permission: 'org:settings:read',
       },
+      {
+        key: 'marketplaces',
+        href: '/settings/marketplaces',
+        label: 'Marketplaces',
+        permission: 'org:settings:read',
+      },
     ],
   },
 ];
@@ -139,7 +152,16 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
   const path = usePathname();
   const { can, hasModule } = useSession();
   const ts = useTranslations('subnav');
-  const show = (t: SettingsTab) => can(t.permission) && (!t.module || hasModule(t.module));
+  const featuresQ = useApi<{ tillCountEnabled: boolean; cooperativeEnabled: boolean }>(
+    '/accounting/features',
+    undefined,
+    { enabled: hasModule('accounting') },
+  );
+  const coopOn = featuresQ.data?.cooperativeEnabled === true;
+  const show = (t: SettingsTab) =>
+    can(t.permission) &&
+    (!t.module || hasModule(t.module)) &&
+    (t.href !== '/settings/cooperative' || coopOn);
   const allTabs = GROUPS.flatMap((g) => g.tabs);
 
   return (

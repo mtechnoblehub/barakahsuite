@@ -176,6 +176,17 @@ export const SECTIONS: Section[] = [
     will: [],
   },
   {
+    key: 'cooperative',
+    permission: 'companies:read',
+    group: 'Partners',
+    label: 'Cooperative',
+    short: 'Cooperative',
+    icon: 'users',
+    built: true,
+    summary: 'Barakah Suite Cooperative member organizations, Savings, and Ajo collections.',
+    will: [],
+  },
+  {
     key: 'support',
     permission: 'support:tickets',
     group: 'Operations',

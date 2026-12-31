@@ -16,12 +16,12 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useRef, useState, useCallback } from 'react';
 import { api, newIdempotencyKey } from '@/lib/api';
-import { lagosToday } from '@/lib/invoice-form';
+import { lagosToday, showDate } from '@/lib/invoice-form';
 import { BankSelect } from '@/components/bank-select';
 import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
-import type { Contact, SupplierPayment } from '@/lib/types';
+import type { BillRow, Contact, SupplierPayment } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
 
 function NewPayment() {
@@ -40,13 +40,34 @@ function NewPayment() {
   const [amount, setAmount] = useState(
     preset && /^\d+$/.test(preset) ? formatNaira(preset, { symbol: false }) : '',
   );
+  const [amountTyped, setAmountTyped] = useState(Boolean(preset));
   const cur = useMoneyCurrency(
     params.get('currency')
       ? { currency: params.get('currency')!, rate: params.get('rate') ?? '' }
       : null,
   );
+  const openQ = useApi<{ bills: BillRow[] }>(
+    '/accounting/bills',
+    { contactId, limit: 100 },
+    { enabled: Boolean(contactId) && can('accounting:bill:read') },
+  );
+  const owing = (openQ.data?.bills ?? [])
+    .filter((b) => (b.foreign?.currency ?? 'NGN') === cur.code)
+    .map((b) =>
+      b.foreign ? { ...b, total: b.foreign.total, outstanding: b.foreign.outstanding } : b,
+    )
+    .filter(
+      (b) => ['posted', 'partially_paid', 'overdue'].includes(b.status) && b.outstanding !== '0',
+    )
+    .sort(
+      (a, b) =>
+        a.dueDate.localeCompare(b.dueDate) || (a.number ?? '').localeCompare(b.number ?? ''),
+    );
+
+  const [applied, setApplied] = useState<Record<string, string>>({});
+  const [allocTouched, setAllocTouched] = useState(false);
+
   const [method, setMethod] = useState('bank_transfer');
-  // the business's own payment method; `method` is the kind it posts as
   const [methodId, setMethodId] = useState<string>('');
   const pickMethod = useCallback((m: PickedMethod) => {
     setMethodId(m.id);
@@ -55,28 +76,55 @@ function NewPayment() {
   const [bankId, setBankId] = useState('');
   const [date, setDate] = useState(lagosToday());
   const [reference, setReference] = useState('');
-  // What the payment is for: a supplier's bills (the default), or something paid for directly with no bill: rent, transport, utilities.
-  const [purpose, setPurpose] = useState<'bills' | 'expense'>('bills');
-  const [expenseId, setExpenseId] = useState('');
-  const expenses = useApi<{ categories: Array<{ id: string; code: string; name: string }> }>(
-    '/accounting/expense-categories',
-    undefined,
-    { enabled: can('accounting:expense:create') },
-  );
   const [wht, setWht] = useState('');
   const [tried, setTried] = useState(false);
   const key = useRef(newIdempotencyKey());
   const s = useSubmit();
+
   if (!can('accounting:payment:create'))
     return (
       <Alert tone="warning">
         You do not have permission to make payments. Ask the owner or an administrator.
       </Alert>
     );
+
   const kobo = parseNairaToKobo(amount);
   const whtKobo = wht.trim() === '' ? 0n : parseNairaToKobo(wht);
   const badWht =
     whtKobo === null || whtKobo < 0n || (kobo !== null && whtKobo >= kobo && whtKobo > 0n);
+
+  const appliedKobo = (id: string) => {
+    const t = applied[id]?.trim();
+    return t ? parseNairaToKobo(t) : 0n;
+  };
+  const billError = (b: BillRow) => {
+    const v = appliedKobo(b.id);
+    if (v === null) return 'Enter an amount.';
+    if (v > BigInt(b.outstanding)) return `Not more than ${cur.show(b.outstanding)}.`;
+    return undefined;
+  };
+  const chosen = owing
+    .map((b) => ({ billId: b.id, kobo: appliedKobo(b.id) }))
+    .filter((x) => x.kobo !== null && x.kobo > 0n) as Array<{ billId: string; kobo: bigint }>;
+  const allocSum = chosen.reduce((a, x) => a + x.kobo, 0n);
+  const allocInvalid = owing.some((b) => Boolean(billError(b)));
+  const overAllocated = kobo !== null && allocSum > kobo;
+
+  const setBillAmount = (id: string, val: string) => {
+    const next = { ...applied, [id]: val };
+    setApplied(next);
+    setAllocTouched(true);
+    if (!amountTyped) {
+      let total = 0n;
+      for (const b of owing) {
+        const v = next[b.id]?.trim();
+        const k = v ? parseNairaToKobo(v) : 0n;
+        if (k && k > 0n) total += k;
+      }
+      setAmount(total > 0n ? formatNaira(total.toString(), { symbol: false }) : '');
+    }
+  };
+
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
@@ -86,7 +134,8 @@ function NewPayment() {
       kobo <= 0n ||
       badWht ||
       cur.invalid ||
-      (purpose === 'expense' && !expenseId)
+      allocInvalid ||
+      overAllocated
     )
       return;
     void s.run(async () => {
@@ -102,7 +151,9 @@ function NewPayment() {
           ...cur.body,
           ...(whtKobo ? { whtAmount: whtKobo.toString() } : {}),
           ...(method !== 'cash' && bankId ? { bankAccountId: bankId } : {}),
-          ...(purpose === 'expense' ? { expenseAccountId: expenseId } : {}),
+          ...(allocTouched && chosen.length > 0
+            ? { allocations: chosen.map((x) => ({ billId: x.billId, amount: x.kobo.toString() })) }
+            : {}),
           ...(reference.trim() ? { reference: reference.trim() } : {}),
         },
       });
@@ -111,11 +162,12 @@ function NewPayment() {
       router.push(`/accounting/supplier-payments/${p.id}`);
     });
   };
+
   return (
     <>
       <PageHead
         title="New payment to a supplier"
-        sub="It is drafted first, approved by someone else, then paid. The oldest bills are settled first."
+        sub="Select a supplier and allocate this payment to specific bills, or leave blank to settle the oldest bills first."
       />
       <Card>
         <form onSubmit={submit} noValidate>
@@ -123,7 +175,11 @@ function NewPayment() {
             <SelectField
               label="Supplier"
               value={contactId}
-              onChange={(e) => setContactId(e.target.value)}
+              onChange={(e) => {
+                setContactId(e.target.value);
+                setApplied({});
+                setAllocTouched(false);
+              }}
               required
               error={tried && !contactId ? 'Choose who is being paid.' : undefined}
             >
@@ -134,40 +190,14 @@ function NewPayment() {
                 </option>
               ))}
             </SelectField>
-            <SelectField
-              label="This payment is for"
-              value={purpose}
-              onChange={(e) => setPurpose(e.target.value === 'expense' ? 'expense' : 'bills')}
-              hint={
-                purpose === 'expense'
-                  ? 'Paid for directly, with no bill. It is recorded as that expense.'
-                  : 'It settles what you owe this supplier, oldest bills first.'
-              }
-            >
-              <option value="bills">Settling this supplier&rsquo;s bills</option>
-              <option value="expense">An expense, such as rent or transport</option>
-            </SelectField>
-            {purpose === 'expense' && (
-              <SelectField
-                label="Expense account"
-                value={expenseId}
-                onChange={(e) => setExpenseId(e.target.value)}
-                required
-                error={tried && !expenseId ? 'Choose what the payment was for.' : undefined}
-              >
-                <option value="">Choose an expense account…</option>
-                {expenses.data?.categories.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.code} {a.name}
-                  </option>
-                ))}
-              </SelectField>
-            )}
             <TextField
               label={`Amount (${cur.symbol.trim()})`}
               inputMode="decimal"
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                setAmountTyped(e.target.value.trim() !== '');
+              }}
               required
               error={
                 tried && (kobo === null || kobo <= 0n)
@@ -195,7 +225,11 @@ function NewPayment() {
               c={cur}
               tried={tried}
               hint="What the supplier is paid in. Their bills in this currency are settled."
-              onSwitch={() => setBankId('')}
+              onSwitch={() => {
+                setBankId('');
+                setApplied({});
+                setAllocTouched(false);
+              }}
             />
             <PaymentMethodSelect value={methodId} kind={method} onChange={pickMethod} />
             <BankSelect
@@ -220,6 +254,72 @@ function NewPayment() {
               hint="Optional: transfer reference or cheque number."
             />
           </div>
+
+          {contactId && owing.length > 0 && (
+            <div style={{ marginBlockStart: 16 }}>
+              <h3 style={{ marginBlockEnd: 6 }}>Allocate to bills</h3>
+              <p className="muted small" style={{ marginTop: 0 }}>
+                Enter how much of this payment goes to each bill. Leave blank to settle the oldest
+                bills automatically.
+              </p>
+              {overAllocated && (
+                <Alert tone="danger">
+                  Total allocated ({cur.show(allocSum)}) cannot exceed the payment amount (
+                  {kobo !== null ? cur.show(kobo) : ''}).
+                </Alert>
+              )}
+              <div className="table-wrap stack">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Bill</th>
+                      <th>Due date</th>
+                      <th className="num-col">Balance owed</th>
+                      <th className="num-col">Pay now ({cur.symbol.trim()})</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {owing.map((b) => {
+                      const err = billError(b);
+                      return (
+                        <tr key={b.id}>
+                          <td>{b.number ?? 'Bill'}</td>
+                          <td>{showDate(b.dueDate)}</td>
+                          <td className="num-col">{cur.show(b.outstanding)}</td>
+                          <td className="num-col">
+                            <input
+                              className="input"
+                              inputMode="decimal"
+                              aria-label={`Amount for bill ${b.number ?? b.id}`}
+                              value={applied[b.id] ?? ''}
+                              onChange={(e) => setBillAmount(b.id, e.target.value)}
+                              placeholder="0.00"
+                              aria-invalid={Boolean(err) || undefined}
+                            />
+                            {err && <div className="field-error small">{err}</div>}
+                          </td>
+                          <td>
+                            <Button
+                              type="button"
+                              small
+                              variant="secondary"
+                              onClick={() =>
+                                setBillAmount(b.id, formatNaira(b.outstanding, { symbol: false }))
+                              }
+                            >
+                              Full
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           <div className="form-actions submit-first">
             <Button type="submit" loading={s.pending}>
               Save payment

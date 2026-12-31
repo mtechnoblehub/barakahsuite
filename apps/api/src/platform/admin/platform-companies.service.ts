@@ -1253,6 +1253,127 @@ export class PlatformCompaniesService {
       };
     });
   }
+
+  // ------------------------------------------------------------------ Feature toggles & Barakah Cooperative
+
+  async getFeatures(tenantId: string) {
+    return this.db.tx(async (tx) => {
+      const r = (
+        await tx.query(
+          `SELECT till_count_enabled, cooperative_enabled FROM tenant_settings WHERE tenant_id = $1`,
+          [tenantId],
+        )
+      ).rows[0];
+      return {
+        tillCountEnabled: r?.till_count_enabled ?? true,
+        cooperativeEnabled: r?.cooperative_enabled ?? false,
+      };
+    });
+  }
+
+  async updateFeatures(
+    staff: StaffProfile,
+    tenantId: string,
+    input: { tillCountEnabled?: boolean; cooperativeEnabled?: boolean },
+    ip?: string,
+  ) {
+    return this.db.tx(async (tx) => {
+      const sets: string[] = [];
+      const args: unknown[] = [tenantId];
+      if (input.tillCountEnabled !== undefined) {
+        args.push(input.tillCountEnabled);
+        sets.push(`till_count_enabled = $${args.length}`);
+      }
+      if (input.cooperativeEnabled !== undefined) {
+        args.push(input.cooperativeEnabled);
+        sets.push(`cooperative_enabled = $${args.length}`);
+      }
+      if (sets.length > 0) {
+        await tx.query(
+          `UPDATE tenant_settings SET ${sets.join(', ')}, updated_at = now() WHERE tenant_id = $1`,
+          args,
+        );
+        await this.audit.record(tx, staff, {
+          action: 'company.features_updated',
+          entityType: 'tenant',
+          entityId: tenantId,
+          summary: `Updated feature toggles (${sets.join(', ')})`,
+          ip,
+        });
+      }
+      const r = (
+        await tx.query(
+          `SELECT till_count_enabled, cooperative_enabled FROM tenant_settings WHERE tenant_id = $1`,
+          [tenantId],
+        )
+      ).rows[0];
+      return {
+        tillCountEnabled: r?.till_count_enabled ?? true,
+        cooperativeEnabled: r?.cooperative_enabled ?? false,
+      };
+    });
+  }
+
+  async listCooperativeMembers() {
+    return this.db.tx(async (tx) => {
+      const rows = (
+        await tx.query(
+          `SELECT m.id, m.tenant_id, t.name AS company_name, m.member_no, m.status, m.notes, m.joined_at,
+                  COALESCE((SELECT SUM(amount_kobo) FROM barakah_coop_savings s WHERE s.tenant_id = m.tenant_id AND s.kind = 'savings'), 0)::text AS savings_kobo,
+                  COALESCE((SELECT SUM(amount_kobo) FROM barakah_coop_savings s WHERE s.tenant_id = m.tenant_id AND s.kind = 'ajo_collection'), 0)::text AS ajo_kobo
+             FROM barakah_coop_memberships m
+             JOIN tenants t ON t.id = m.tenant_id
+            ORDER BY m.joined_at DESC
+            LIMIT 200`,
+        )
+      ).rows;
+      return {
+        members: rows.map((r) => ({
+          id: r.id as string,
+          tenantId: r.tenant_id as string,
+          companyName: r.company_name as string,
+          memberNo: (r.member_no as string | null) ?? null,
+          status: r.status as 'pending' | 'active' | 'suspended',
+          notes: (r.notes as string | null) ?? null,
+          joinedAt: new Date(r.joined_at).toISOString(),
+          savingsKobo: String(r.savings_kobo),
+          ajoKobo: String(r.ajo_kobo),
+        })),
+      };
+    });
+  }
+
+  async updateCooperativeMember(
+    staff: StaffProfile,
+    tenantId: string,
+    input: { status: 'pending' | 'active' | 'suspended'; memberNo?: string },
+    ip?: string,
+  ) {
+    return this.db.tx(async (tx) => {
+      const memberNo = input.memberNo?.trim() || `COOP-${tenantId.slice(0, 6).toUpperCase()}`;
+      const r = await tx.query(
+        `UPDATE barakah_coop_memberships
+            SET status = $2, member_no = COALESCE(member_no, $3), approved_by = $4, updated_at = now()
+          WHERE tenant_id = $1
+          RETURNING id, status, member_no`,
+        [tenantId, input.status, memberNo, staff.id],
+      );
+      if (r.rowCount === 0)
+        throw new DomainError('NOT_FOUND', 404, 'Cooperative membership not found');
+      await this.audit.record(tx, staff, {
+        action: 'cooperative.member_updated',
+        entityType: 'tenant',
+        entityId: tenantId,
+        summary: `Updated Barakah Cooperative membership to ${input.status} (${r.rows[0].member_no})`,
+        ip,
+      });
+      return {
+        id: r.rows[0].id as string,
+        status: r.rows[0].status as string,
+        memberNo: r.rows[0].member_no as string,
+      };
+    });
+  }
 }
 
 export { ATTENTION };

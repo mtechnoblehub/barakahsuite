@@ -6,6 +6,7 @@ import {
   Inject,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Query,
   Req,
@@ -29,6 +30,20 @@ const assignFinancierBody = z
     financierStaffId: z.string().uuid(),
     expiresAt: z.string().datetime().optional(),
     notes: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+const companyFeaturesBody = z
+  .object({
+    tillCountEnabled: z.boolean().optional(),
+    cooperativeEnabled: z.boolean().optional(),
+  })
+  .strict();
+
+const coopMemberStatusBody = z
+  .object({
+    status: z.enum(['pending', 'active', 'suspended']),
+    memberNo: z.string().trim().max(40).optional(),
   })
   .strict();
 
@@ -157,6 +172,42 @@ export class PlatformCompaniesController {
   ) {
     need(req.staff!, 'funding:approve');
     return this.financierScope.revoke(req.staff!, id, assignmentId, req.ip);
+  }
+
+  @Get('companies/:id/features')
+  companyFeatures(@Param('id', uuid) id: string, @Req() req: StaffRequest) {
+    need(req.staff!, 'companies:read');
+    forbidFinancier(req.staff);
+    return this.companies.getFeatures(id);
+  }
+
+  @Patch('companies/:id/features')
+  updateCompanyFeatures(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(companyFeaturesBody)) body: z.infer<typeof companyFeaturesBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:status');
+    forbidFinancier(req.staff);
+    return this.companies.updateFeatures(req.staff!, id, body, req.ip);
+  }
+
+  @Get('cooperative/members')
+  listCooperativeMembers(@Req() req: StaffRequest) {
+    need(req.staff!, 'companies:read');
+    forbidFinancier(req.staff);
+    return this.companies.listCooperativeMembers();
+  }
+
+  @Patch('cooperative/members/:tenantId')
+  updateCooperativeMember(
+    @Param('tenantId', uuid) tenantId: string,
+    @Body(new ZodValidationPipe(coopMemberStatusBody)) body: z.infer<typeof coopMemberStatusBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:status');
+    forbidFinancier(req.staff);
+    return this.companies.updateCooperativeMember(req.staff!, tenantId, body, req.ip);
   }
 
   @Get('companies/:id/activity')
