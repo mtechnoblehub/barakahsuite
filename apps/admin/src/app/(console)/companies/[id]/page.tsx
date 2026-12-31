@@ -141,10 +141,9 @@ function CompanyPage() {
         </div>
         <div className="summary-item">
           <span className="muted small">Last active</span>
-          <strong title={c.lastActiveAt ? when(c.lastActiveAt) : undefined}>
-            {relative(c.lastActiveAt)}
-          </strong>
+          <strong>{c.lastActiveAt ? when(c.lastActiveAt) : 'Never'}</strong>
           <span className="muted small">
+            {c.lastActiveAt ? `${relative(c.lastActiveAt)} · ` : ''}
             {c.invoices} invoice{c.invoices === 1 ? '' : 's'} issued
           </span>
         </div>
@@ -236,7 +235,7 @@ function CompanyPage() {
                 <dd>{c.category ?? '—'}</dd>
                 <dt>Joined</dt>
                 <dd>
-                  {day(c.createdAt)} ({relative(c.createdAt)})
+                  {when(c.createdAt)} ({relative(c.createdAt)})
                 </dd>
                 <dt>Salesperson</dt>
                 <dd>

@@ -56,8 +56,16 @@ export function PeopleTab({ detail: d, reload }: { detail: CompanyDetail; reload
                     </span>
                   </td>
                   <td>{m.role}</td>
-                  <td title={m.lastActiveAt ? when(m.lastActiveAt) : undefined}>
-                    {relative(m.lastActiveAt)}
+                  <td>
+                    {m.lastActiveAt ? (
+                      <>
+                        {when(m.lastActiveAt)}
+                        <br />
+                        <span className="muted small">{relative(m.lastActiveAt)}</span>
+                      </>
+                    ) : (
+                      'Never'
+                    )}
                   </td>
                   <td className="chips">
                     {!m.emailConfirmed && <Badge tone="warning">E-mail not confirmed</Badge>}
