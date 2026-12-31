@@ -663,6 +663,33 @@ export default function AdminPartnersPage() {
         sub="Centralized administration for the Barakah Suite Partner Ecosystem — KYC review, activation, L1/L2 commission rates, monthly settlements, payouts, attribution disputes, and partner support."
         actions={
           <div className="actions">
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true);
+                setError(null);
+                try {
+                  const res = await act<{ scanned: number; accrued: number; skipped: number }>(
+                    'POST',
+                    '/admin/partner-hub/commissions/backfill',
+                    {},
+                  );
+                  toast(
+                    res.accrued > 0
+                      ? `Synced ${res.accrued} missing commission${res.accrued === 1 ? '' : 's'} (${res.skipped} skipped)`
+                      : `No new commissions to sync (${res.scanned} checked, ${res.skipped} skipped — check partner stage is Active)`,
+                  );
+                  await load();
+                } catch (e) {
+                  setError(e instanceof Error ? e.message : 'Could not sync commissions');
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Sync missing commissions
+            </Button>
             <Button variant="secondary" onClick={() => setAlertOpen(true)}>
               Broadcast alert
             </Button>

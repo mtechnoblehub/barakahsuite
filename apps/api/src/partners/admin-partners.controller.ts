@@ -229,6 +229,12 @@ export class AdminPartnersController {
     return this.svc.removePartner(req.staff!, id, reason, req.ip);
   }
 
+  @Post('commissions/backfill')
+  backfillCommissions(@Req() req: StaffRequest) {
+    needAny(req.staff!, ['partners:manage', 'agents:manage']);
+    return this.svc.backfillMissingCommissions(req.staff!, req.ip);
+  }
+
   @Get('categories')
   listCategories(@Req() req: StaffRequest) {
     needAny(req.staff!, ['partners:read', 'partners:manage', 'agents:manage']);

@@ -62,6 +62,9 @@ const view = (e: any) => ({
 
   awaitingReimbursement: e.status === 'posted' && e.paid_by === 'employee' && !e.reimbursed_at,
   reimbursedAt: (e.reimbursed_at as Date | null) ?? null,
+  source: ((e.source as 'expense' | 'payment_out' | undefined) ?? 'expense') as
+    | 'expense'
+    | 'payment_out',
 });
 
 @Injectable()
@@ -561,11 +564,52 @@ export class ExpensesService implements OnModuleInit {
   async list(a: ExpenseActor, q: { state?: string; limit?: number; offset?: number }) {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const r = await tx.query(
-        `${SELECT.replace(
-          /^SELECT\s+/i,
-          `SELECT COUNT(*) OVER()::int AS _total,
-            COUNT(*) FILTER (WHERE e.status = 'draft' AND w.state IN ('draft','changes_requested','pending_approval','under_review')) OVER()::int AS _approvable, `,
-        )} WHERE ($1::boolean OR e.claimant_id = $2) AND ($3::text IS NULL OR w.state = $3) ORDER BY e.created_at DESC, e.id LIMIT $4 OFFSET $5`,
+        `WITH combined AS (
+           SELECT e.id, e.number, e.status, e.claimant_id, e.category_id, e.amount,
+                  e.expense_date::text AS d, e.description, e.merchant, e.paid_by, e.method,
+                  e.method_name, e.payment_method_id, e.bank_account_id, e.branch_id,
+                  e.department_id, e.workflow_id, e.entry_id, e.reimbursed_at, e.created_at,
+                  a.code AS cat_code, a.name AS cat_name, u.name AS claimant_name,
+                  (SELECT d.name FROM departments d WHERE d.id = e.department_id) AS department_name,
+                  w.state, w.approvals AS wf_approvals, w.required_approvals AS wf_required,
+                  'expense'::text AS source,
+                  e.claimant_id AS owner_user_id
+             FROM expense_claims e
+             JOIN accounts a ON a.id = e.category_id AND a.tenant_id = e.tenant_id
+             JOIN users u ON u.id = e.claimant_id
+             JOIN workflow_instances w ON w.id = e.workflow_id
+           UNION ALL
+           SELECT p.id, p.number, p.status, p.contact_id AS claimant_id, p.expense_account_id AS category_id,
+                  p.amount, p.payment_date::text AS d,
+                  COALESCE(NULLIF(TRIM(p.notes), ''), NULLIF(TRIM(p.reference), ''), c.name || ' — ' || a.name) AS description,
+                  c.name AS merchant, 'company'::text AS paid_by, p.method, p.method_name,
+                  p.payment_method_id, p.bank_account_id, p.branch_id, NULL::uuid AS department_id,
+                  p.workflow_id, p.entry_id, NULL::timestamptz AS reimbursed_at, p.created_at,
+                  a.code AS cat_code, a.name AS cat_name, c.name AS claimant_name,
+                  NULL::text AS department_name,
+                  CASE
+                    WHEN p.status = 'reversed' THEN 'cancelled'
+                    WHEN p.status = 'posted' THEN 'posted'
+                    ELSE COALESCE(w.state, p.status)
+                  END AS state,
+                  w.approvals AS wf_approvals,
+                  w.required_approvals AS wf_required,
+                  'payment_out'::text AS source,
+                  p.created_by AS owner_user_id
+             FROM supplier_payments p
+             JOIN accounts a ON a.id = p.expense_account_id AND a.tenant_id = p.tenant_id
+             JOIN contacts c ON c.id = p.contact_id AND c.tenant_id = p.tenant_id
+             LEFT JOIN workflow_instances w ON w.id = p.workflow_id
+            WHERE p.expense_account_id IS NOT NULL
+         )
+         SELECT COUNT(*) OVER()::int AS _total,
+                COUNT(*) FILTER (WHERE source = 'expense' AND status = 'draft' AND state IN ('draft','changes_requested','pending_approval','under_review')) OVER()::int AS _approvable,
+                *
+           FROM combined
+          WHERE ($1::boolean OR owner_user_id = $2)
+            AND ($3::text IS NULL OR state = $3)
+          ORDER BY created_at DESC, id
+          LIMIT $4 OFFSET $5`,
         [a.seeAll, a.userId, q.state ?? null, Math.min(q.limit ?? 50, 200), q.offset ?? 0],
       );
       return {

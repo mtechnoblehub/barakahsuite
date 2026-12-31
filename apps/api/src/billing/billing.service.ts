@@ -1255,7 +1255,13 @@ export class BillingService {
         'Give either a promo code or the amount paid, not both: the code works out the amount',
       );
     try {
-      return await this.db.forTenant(tenantId, async (tx) => {
+      let settledEv: {
+        tenantId: string;
+        paymentId: string;
+        grossAmountKobo: bigint;
+        referralCode: string | null;
+      } | null = null;
+      const result = await this.db.forTenant(tenantId, async (tx) => {
         const sub = await this.lockSubscription(tx);
         const target = await this.currentVersion(tx, input.planKey);
         const now = this.clock.now();
@@ -1313,6 +1319,9 @@ export class BillingService {
             channel: 'bank_transfer',
           },
           'offline',
+          (ev) => {
+            settledEv = ev;
+          },
         );
         if (out.outcome !== 'applied')
           throw fail('NOT_APPLIED', 409, 'The payment could not be applied');
@@ -1338,6 +1347,20 @@ export class BillingService {
           differsFromListPrice: amount !== list,
         };
       });
+      if (settledEv) {
+        for (const listener of this.paymentListeners) {
+          await listener(settledEv).catch((e: unknown) => {
+            this.log.error({ err: e, tenantId }, 'offline payment listener failed');
+            this.reporter?.capture({
+              source: 'api',
+              error: e,
+              location: 'billing offline payment listener',
+              companyId: tenantId,
+            });
+          });
+        }
+      }
+      return result;
     } catch (e) {
       if ((e as { code?: string }).code === '23505')
         throw fail(

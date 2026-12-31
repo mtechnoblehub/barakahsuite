@@ -1057,6 +1057,60 @@ export class AdminPartnersService {
     });
   }
 
+  /**
+   * Idempotently backfills missing L1/L2 partner commissions for already-settled subscription
+   * payments (e.g. offline bank transfers recorded before listener hookup, or businesses attached
+   * to a partner's referral code after payment). Safe to run repeatedly.
+   */
+  async backfillMissingCommissions(staff: StaffProfile, ip?: string) {
+    const candidates = await this.db.tx(async (tx) => {
+      const r = await tx.query<{
+        tenant_id: string;
+        payment_id: string;
+        amount_paid: string;
+        referral_code: string;
+      }>(
+        `SELECT s.tenant_id, s.payment_id, s.amount_paid::text,
+                COALESCE(NULLIF(TRIM(s.referral_code), ''), NULLIF(TRIM(t.referral_code), '')) AS referral_code
+           FROM settlements s
+           JOIN tenants t ON t.id = s.tenant_id
+          WHERE s.amount_paid > 0
+            AND COALESCE(NULLIF(TRIM(s.referral_code), ''), NULLIF(TRIM(t.referral_code), '')) IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM agent_commissions ac
+               WHERE ac.payment_id = s.payment_id AND ac.level = 1
+            )
+          ORDER BY s.created_at ASC
+          LIMIT 500`,
+      );
+      return r.rows;
+    });
+
+    let accrued = 0;
+    let skipped = 0;
+    for (const c of candidates) {
+      const res = await this.commissions.accrueFromPayment({
+        tenantId: c.tenant_id,
+        paymentId: c.payment_id,
+        grossAmountKobo: BigInt(c.amount_paid),
+        referralCode: c.referral_code,
+      });
+      if (res.accrued) accrued++;
+      else skipped++;
+    }
+
+    await this.db.tx(async (tx) => {
+      await this.audit.record(tx, staff, {
+        action: 'partner.commissions_backfilled',
+        entityType: 'partner_commission',
+        summary: `Synced missing partner commissions: ${accrued} accrued, ${skipped} skipped (of ${candidates.length} settled referred payments)`,
+        ip,
+      });
+    });
+
+    return { scanned: candidates.length, accrued, skipped };
+  }
+
   // ---- Attribution Disputes ----
 
   async listDisputes() {

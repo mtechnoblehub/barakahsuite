@@ -864,6 +864,7 @@ export interface Expense {
   approvalsRequired: number;
   awaitingReimbursement: boolean;
   reimbursedAt: string | null;
+  source?: 'expense' | 'payment_out';
 }
 
 export interface ChartAccount {

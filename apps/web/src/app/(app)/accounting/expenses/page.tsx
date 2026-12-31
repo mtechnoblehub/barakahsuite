@@ -3,6 +3,7 @@ import { ImportCsv } from '@/components/csv-import';
 import { ExportCsv } from '@/components/list-export';
 import {
   Alert,
+  Badge,
   Button,
   buttonClass,
   EmptyState,
@@ -84,7 +85,7 @@ export default function ExpensesPage() {
   const rows = useMemo(() => q.data?.expenses.slice(0, PAGE) ?? [], [q.data]);
   const more = (q.data?.expenses.length ?? 0) > PAGE;
   const approvableOnPage = useMemo(
-    () => rows.filter((e) => APPROVABLE_STATES.has(e.state)),
+    () => rows.filter((e) => e.source !== 'payment_out' && APPROVABLE_STATES.has(e.state)),
     [rows],
   );
   const approvableCount = q.data?.approvableCount ?? approvableOnPage.length;
@@ -310,9 +311,10 @@ export default function ExpensesPage() {
               </thead>
               <tbody>
                 {rows.map((e) => {
-                  const canSelect = APPROVABLE_STATES.has(e.state);
+                  const isPaymentOut = e.source === 'payment_out';
+                  const canSelect = !isPaymentOut && APPROVABLE_STATES.has(e.state);
                   return (
-                    <tr key={e.id}>
+                    <tr key={`${e.source ?? 'expense'}-${e.id}`}>
                       {canApprove && (
                         <td>
                           {canSelect ? (
@@ -327,9 +329,22 @@ export default function ExpensesPage() {
                       )}
                       <td>{showDate(e.date)}</td>
                       <td>
-                        <Link className="link" href={`/accounting/expenses/${e.id}`}>
+                        <Link
+                          className="link"
+                          href={
+                            isPaymentOut
+                              ? `/accounting/supplier-payments/${e.id}`
+                              : `/accounting/expenses/${e.id}`
+                          }
+                        >
                           {e.description}
                         </Link>
+                        {isPaymentOut && (
+                          <>
+                            {' '}
+                            <Badge tone="neutral">Payment out</Badge>
+                          </>
+                        )}
                       </td>
                       <td>{e.category.name}</td>
                       <td>
