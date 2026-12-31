@@ -45,6 +45,7 @@ export const APP_PAGES: readonly string[] = [
   '/accounting/suppliers',
   '/accounting/tax',
   '/accounting/tax-compliance',
+  '/accounting/tax-register',
   '/accounting/till',
   '/accounting/treasury-controls',
   '/accounting/vendors',

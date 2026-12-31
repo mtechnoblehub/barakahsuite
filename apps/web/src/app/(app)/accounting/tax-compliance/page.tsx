@@ -40,13 +40,17 @@ interface TaxComplianceOverview {
     taxLabel: string;
     authority: string;
     periodLabel: string;
+    periodStart: string;
+    periodEnd: string;
     dueDate: string;
     taxableProfitKobo: string | null;
     rateBp: number | null;
     assessedKobo: string;
     status: string;
     filingReference: string | null;
+    filedAt: string | null;
     accrualEntryId: string | null;
+    notes: string | null;
   }>;
   deferredTax: {
     totalAssetKobo: string;
@@ -107,7 +111,7 @@ interface TaxRegisters {
 }
 
 type RegisterKey = keyof TaxRegisters;
-type PageTab = 'overview' | RegisterKey;
+type PageTab = 'overview' | 'filingHistory' | RegisterKey;
 
 const REGISTER_TABS: Array<{ key: RegisterKey; label: string; description: string }> = [
   {
@@ -179,6 +183,8 @@ export default function TaxCompliancePage() {
     enabled: allowed,
   });
   const [tab, setTab] = useState<PageTab>('overview');
+  const [historyTaxType, setHistoryTaxType] = useState<string>('all');
+  const [historyStatus, setHistoryStatus] = useState<string>('all');
 
   const [action, setAction] = useState<FormAction | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -237,6 +243,14 @@ export default function TaxCompliancePage() {
         >
           Compliance &amp; NRS
         </button>
+        <button
+          type="button"
+          className="tab"
+          aria-current={tab === 'filingHistory' ? 'page' : undefined}
+          onClick={() => setTab('filingHistory')}
+        >
+          Filing History
+        </button>
         {REGISTER_TABS.map((t) => (
           <button
             key={t.key}
@@ -250,7 +264,165 @@ export default function TaxCompliancePage() {
         ))}
       </nav>
 
-      {tab !== 'overview' ? (
+      {tab === 'filingHistory' ? (
+        q.isPending ? (
+          <Skeleton lines={5} />
+        ) : q.isError ? (
+          <Alert tone="danger">{q.error.message}</Alert>
+        ) : (
+          (() => {
+            const allFilings = q.data.filings;
+            const filtered = allFilings.filter((f) => {
+              if (historyTaxType !== 'all' && f.taxType !== historyTaxType) return false;
+              if (historyStatus === 'submitted') {
+                return f.status === 'filed' || f.status === 'paid' || f.status === 'amended';
+              }
+              if (historyStatus !== 'all' && f.status !== historyStatus) return false;
+              return true;
+            });
+            const totalAssessed = filtered
+              .reduce((acc, f) => acc + BigInt(f.assessedKobo), 0n)
+              .toString();
+            const submittedCount = filtered.filter(
+              (f) => f.status === 'filed' || f.status === 'paid' || f.status === 'amended',
+            ).length;
+            return (
+              <div className="stack">
+                <Card title="Filing History">
+                  <div className="form-grid" style={{ marginBlockEnd: 16 }}>
+                    <div className="field">
+                      <label htmlFor="fh-tax-type">Tax type</label>
+                      <select
+                        id="fh-tax-type"
+                        className="input"
+                        value={historyTaxType}
+                        onChange={(e) => setHistoryTaxType(e.target.value)}
+                      >
+                        <option value="all">All tax types</option>
+                        {TAX_FILING_TYPE_KEYS.map((k) => (
+                          <option key={k} value={k}>
+                            {TAX_FILING_TYPES[k]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label htmlFor="fh-status">Status</label>
+                      <select
+                        id="fh-status"
+                        className="input"
+                        value={historyStatus}
+                        onChange={(e) => setHistoryStatus(e.target.value)}
+                      >
+                        <option value="all">All statuses</option>
+                        <option value="submitted">Filed / Paid / Amended</option>
+                        <option value="filed">Filed</option>
+                        <option value="paid">Paid</option>
+                        <option value="amended">Amended</option>
+                        <option value="accrued">Accrued</option>
+                        <option value="draft">Draft</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="actions" style={{ gap: 24, marginBlockEnd: 16 }}>
+                    <div>
+                      <span className="muted small">Returns shown</span>
+                      <div>
+                        <strong>{filtered.length}</strong>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="muted small">Filed / Paid</span>
+                      <div>
+                        <strong>{submittedCount}</strong>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="muted small">Total assessed</span>
+                      <div>
+                        <strong>
+                          <Money kobo={totalAssessed} />
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+                  {filtered.length === 0 ? (
+                    <EmptyState title="No filing history matches your filter">
+                      Tax returns you create, accrue, file, or pay will appear here with their
+                      filing date and authority reference.
+                    </EmptyState>
+                  ) : (
+                    <div
+                      className="table-wrap"
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Tax filing history"
+                    >
+                      <table className="table">
+                        <thead>
+                          <tr>
+                            <th>Return</th>
+                            <th>Tax type &amp; Period</th>
+                            <th>Authority</th>
+                            <th>Filed on</th>
+                            <th>Due date</th>
+                            <th>Reference</th>
+                            <th>Status</th>
+                            <th className="num-col">Assessed</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filtered.map((f) => (
+                            <tr key={f.id}>
+                              <td>
+                                <strong>{f.number}</strong>
+                              </td>
+                              <td>
+                                <div>{f.taxLabel}</div>
+                                <div className="muted small">
+                                  {f.periodLabel} ({f.periodStart} to {f.periodEnd})
+                                </div>
+                              </td>
+                              <td>{f.authority}</td>
+                              <td>
+                                {f.filedAt
+                                  ? new Date(f.filedAt).toLocaleDateString('en-NG', {
+                                      day: '2-digit',
+                                      month: 'short',
+                                      year: 'numeric',
+                                    })
+                                  : '—'}
+                              </td>
+                              <td>{f.dueDate}</td>
+                              <td className="muted small">{f.filingReference ?? '—'}</td>
+                              <td>
+                                <Badge
+                                  tone={
+                                    f.status === 'filed' || f.status === 'paid'
+                                      ? 'success'
+                                      : f.status === 'accrued'
+                                        ? 'info'
+                                        : 'warning'
+                                  }
+                                >
+                                  {plainLabel(f.status)}
+                                </Badge>
+                              </td>
+                              <td className="num-col money">
+                                <Money kobo={f.assessedKobo} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </Card>
+              </div>
+            );
+          })()
+        )
+      ) : tab !== 'overview' ? (
         (() => {
           const meta = REGISTER_TABS.find((t) => t.key === tab)!;
           if (regQ.isPending) return <Skeleton lines={5} />;

@@ -236,6 +236,12 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         permission: 'reports:report:read',
       },
       {
+        key: 'taxOverview',
+        href: '/accounting/tax-register',
+        label: 'Tax',
+        permission: 'accounting:payment:read',
+      },
+      {
         key: 'taxRates',
         href: '/accounting/tax',
         label: 'Tax rates',

@@ -75,7 +75,7 @@ test('money held back, lost, disputed, charged again or repeated is handled on s
   await dialog.getByRole('button', { name: 'Record', exact: true }).click();
   await expect(page.getByTestId('balance-due')).toHaveText('₦90,000.00');
   await page.goto('/accounting/retention');
-  await expect(page.getByText('Retention receivable')).toBeVisible();
+  await expect(page.getByText('Retention receivable').first()).toBeVisible();
   await expectAccessible(page);
   await page.getByRole('button', { name: /^Release: / }).click();
   await dialog.getByLabel('Reason').fill('Work accepted');
