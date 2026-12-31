@@ -36,6 +36,7 @@ import { ScanBox } from '@/components/barcode';
 import { ComboInput } from '@/components/combo-input';
 import { SalesPersonSelect } from '@/components/sales-person-select';
 import { ContactModal } from '@/components/contact-modal';
+import { ItemModal } from '@/components/item-modal';
 import { useWarehouse, WarehouseSelect } from '@/components/warehouse-select';
 import type { Branch, Contact, ContactLocation, Invoice, Item } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
@@ -130,6 +131,7 @@ export function InvoiceForm({
   const itemsById = new Map((catalogue.data?.items ?? []).map((it) => [it.id, it]));
   const [contactId, setContactId] = useState(invoice?.contact.id ?? initialContactId ?? '');
   const [newCustomerOpen, setNewCustomerOpen] = useState(false);
+  const [newItemOpen, setNewItemOpen] = useState(false);
   const [vatWithheld, setVatWithheld] = useState(Boolean(invoice?.vatWithheld));
   const [projectId, setProjectId] = useState(invoice?.project?.id ?? '');
   // true once the person picks a project themselves: from then on, changing the customer never overrides it
@@ -719,14 +721,21 @@ export function InvoiceForm({
             </tbody>
           </table>
         </div>
-        <Button
-          type="button"
-          variant="secondary"
-          small
-          onClick={() => setLines((ls) => [...ls, blankLine()])}
-        >
-          <Icon name="plus" size="sm" /> Add a line
-        </Button>
+        <div className="actions" style={{ marginBlockStart: 8 }}>
+          <Button
+            type="button"
+            variant="secondary"
+            small
+            onClick={() => setLines((ls) => [...ls, blankLine()])}
+          >
+            <Icon name="plus" size="sm" /> Add a line
+          </Button>
+          {can('accounting:item:create') && (
+            <Button type="button" variant="ghost" small onClick={() => setNewItemOpen(true)}>
+              + New item
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="cols-3-1">
@@ -865,6 +874,7 @@ export function InvoiceForm({
           setLocationId('');
         }}
       />
+      <ItemModal open={newItemOpen} onClose={() => setNewItemOpen(false)} />
     </form>
   );
 }

@@ -822,6 +822,8 @@ export interface Item {
   unitPrice: string;
 
   costPrice: string | null;
+  otherCosts?: Array<{ label: string; amount: string }>;
+  otherCostsTotal?: string;
   taxRateBp: number;
   isActive: boolean;
   trackStock?: boolean;

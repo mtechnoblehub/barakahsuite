@@ -56,7 +56,7 @@ test.describe('receipts, credit notes and customer statements', () => {
 
     // record a payment of part of it
     await page.getByRole('link', { name: 'Record payment' }).click();
-    await expect(page.getByLabel('Customer', { exact: true })).toHaveValue(contactId);
+    await expect(page.getByLabel('Customer', { exact: true })).toHaveValue('Yaba Traders');
     await page.getByLabel('Amount (₦)').fill('40000');
     await page.getByRole('button', { name: 'Record receipt' }).click();
     await expect(page.getByRole('heading', { name: /^Receipt / })).toBeVisible();

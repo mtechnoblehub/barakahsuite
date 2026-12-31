@@ -13,6 +13,12 @@ import Link from 'next/link';
 import { type FormEvent, useState } from 'react';
 import { api } from '@/lib/api';
 import { ComboField } from '@/components/combo-input';
+import {
+  ItemOtherCostsEditor,
+  type OtherCostDraft,
+  serializeOtherCosts,
+  toOtherCostDrafts,
+} from '@/components/item-other-costs';
 import { bpToPercent } from '@/lib/invoice-form';
 import { useSession } from '@/lib/session';
 import { trackUpgradeEvent } from '@/components/upgrade-prompt';
@@ -50,6 +56,9 @@ function ItemForm({ item, onClose }: { item?: Item; onClose: () => void }) {
     vat: item ? bpToPercent(item.taxRateBp) : '7.5',
     track: item?.trackStock ? 'yes' : 'no',
   });
+  const [otherCosts, setOtherCosts] = useState<OtherCostDraft[]>(() =>
+    toOtherCostDrafts(item?.otherCosts),
+  );
   const [tried, setTried] = useState(false);
   const s = useSubmit();
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) =>
@@ -57,6 +66,7 @@ function ItemForm({ item, onClose }: { item?: Item; onClose: () => void }) {
   const kobo = parseNairaToKobo(f.price);
   const costKobo = f.cost.trim() === '' ? null : parseNairaToKobo(f.cost);
   const costOk = f.cost.trim() === '' || costKobo !== null;
+  const otherParsed = serializeOtherCosts(otherCosts);
   const vat = f.vat.trim() === '' ? 0 : Number(f.vat);
   const vatOk = Number.isFinite(vat) && vat >= 0 && vat <= 100;
   const nameOk = f.name.trim().length >= 2;
@@ -64,7 +74,7 @@ function ItemForm({ item, onClose }: { item?: Item; onClose: () => void }) {
   const save = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
-    if (!nameOk || kobo === null || !vatOk || !costOk) return;
+    if (!nameOk || kobo === null || !vatOk || !costOk || !otherParsed.ok) return;
     void s.run(async () => {
       const body = {
         name: f.name.trim(),
@@ -73,6 +83,7 @@ function ItemForm({ item, onClose }: { item?: Item; onClose: () => void }) {
         unit: f.unit.trim(),
         unitPrice: String(kobo),
         costPrice: costKobo === null ? null : String(costKobo),
+        otherCosts: otherParsed.items,
         taxRateBp: Math.round(vat * 100),
         trackStock: hasInventory && f.track === 'yes',
       };
@@ -111,6 +122,12 @@ function ItemForm({ item, onClose }: { item?: Item; onClose: () => void }) {
             onChange={set('cost')}
             hint="What it costs you to buy, if you buy it. Suggested on supplier bills"
             error={tried && !costOk ? 'Enter an amount such as 1,800 or leave it empty' : undefined}
+          />
+          <ItemOtherCostsEditor
+            value={otherCosts}
+            onChange={setOtherCosts}
+            baseCostKobo={costKobo}
+            tried={tried}
           />
           <TextField
             label="VAT (%)"

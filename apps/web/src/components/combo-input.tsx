@@ -221,7 +221,7 @@ export function ComboInput({
               border: '1px solid var(--border, #d8d3c5)',
               borderRadius: 10,
               boxShadow: '0 10px 30px rgba(0, 0, 0, 0.22)',
-              zIndex: 9999,
+              zIndex: 2147483647,
             }}
           >
             {filtered.slice(0, 80).map((opt, idx) => {

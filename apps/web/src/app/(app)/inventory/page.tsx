@@ -20,6 +20,12 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Attachments } from '@/components/attachments';
+import {
+  ItemOtherCostsEditor,
+  type OtherCostDraft,
+  serializeOtherCosts,
+  toOtherCostDrafts,
+} from '@/components/item-other-costs';
 import { BarcodeLabels } from '@/components/barcode';
 import { ExpiryAlert } from '@/components/expiry-alert';
 import { ConfirmDialog } from '@/components/confirm';
@@ -82,6 +88,7 @@ export default function InventoryItemsPage() {
   const [unit, setUnit] = useState('');
   const [unitPrice, setUnitPrice] = useState('');
   const [costPrice, setCostPrice] = useState('');
+  const [otherCosts, setOtherCosts] = useState<OtherCostDraft[]>([]);
   const [reorder, setReorder] = useState('0');
   const [vatPct, setVatPct] = useState('0');
   const [description, setDescription] = useState('');
@@ -148,6 +155,7 @@ export default function InventoryItemsPage() {
     setUnit('');
     setUnitPrice('');
     setCostPrice('');
+    setOtherCosts([]);
     setReorder('0');
     setVatPct('0');
     setDescription('');
@@ -164,6 +172,7 @@ export default function InventoryItemsPage() {
     setUnit(it.unit ?? '');
     setUnitPrice(toNaira(it.unitPrice));
     setCostPrice(it.costPrice ? toNaira(it.costPrice) : '');
+    setOtherCosts(toOtherCostDrafts(it.otherCosts));
     setReorder(fmtQty(it.reorderLevelMilli));
     setVatPct(String(it.taxRateBp / 100));
     setDescription(it.description ?? '');
@@ -172,6 +181,8 @@ export default function InventoryItemsPage() {
 
   const saveItem = (e: React.FormEvent) => {
     e.preventDefault();
+    const otherParsed = serializeOtherCosts(otherCosts);
+    if (!otherParsed.ok) return;
     void s.run(async () => {
       const body = {
         name,
@@ -182,6 +193,7 @@ export default function InventoryItemsPage() {
         unit: unit || undefined,
         unitPrice: toKobo(unitPrice),
         costPrice: costPrice.trim() ? toKobo(costPrice) : null,
+        otherCosts: otherParsed.items,
         reorderLevel: reorder.trim() || '0',
         taxRateBp: Math.round((Number(vatPct) || 0) * 100),
         description: description || undefined,
@@ -705,6 +717,11 @@ export default function InventoryItemsPage() {
               value={costPrice}
               onChange={(e) => setCostPrice(e.target.value)}
               placeholder="0.00"
+            />
+            <ItemOtherCostsEditor
+              value={otherCosts}
+              onChange={setOtherCosts}
+              baseCostKobo={costPrice.trim() ? BigInt(toKobo(costPrice)) : null}
             />
             <TextField
               label="Reorder level"

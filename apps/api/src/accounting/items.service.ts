@@ -10,22 +10,40 @@ import { StockService } from './stock.service.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
 
-const view = (r: Record<string, unknown>, stock?: bigint) => ({
-  id: r.id as string,
-  name: r.name as string,
-  description: (r.description as string | null) ?? null,
-  sku: (r.sku as string | null) ?? null,
-  unit: (r.unit as string | null) ?? null,
-  unitPrice: String(r.unit_price),
-  costPrice: r.cost_price === null ? null : String(r.cost_price),
-  taxRateBp: r.tax_rate_bp as number,
-  isActive: r.is_active as boolean,
-  trackStock: r.track_stock as boolean,
+const parseOtherCosts = (raw: unknown): Array<{ label: string; amount: string }> => {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (x) => x && typeof x === 'object' && typeof (x as { label?: unknown }).label === 'string',
+    )
+    .map((x) => ({
+      label: String((x as { label: string }).label),
+      amount: String((x as { amount?: unknown }).amount ?? '0'),
+    }));
+};
 
-  stockMilli: r.track_stock ? (stock ?? 0n).toString() : null,
-});
+const view = (r: Record<string, unknown>, stock?: bigint) => {
+  const otherCosts = parseOtherCosts(r.other_costs);
+  const otherCostsTotal = otherCosts.reduce((s, c) => s + BigInt(c.amount || '0'), 0n).toString();
+  return {
+    id: r.id as string,
+    name: r.name as string,
+    description: (r.description as string | null) ?? null,
+    sku: (r.sku as string | null) ?? null,
+    unit: (r.unit as string | null) ?? null,
+    unitPrice: String(r.unit_price),
+    costPrice: r.cost_price === null ? null : String(r.cost_price),
+    otherCosts,
+    otherCostsTotal,
+    taxRateBp: r.tax_rate_bp as number,
+    isActive: r.is_active as boolean,
+    trackStock: r.track_stock as boolean,
+
+    stockMilli: r.track_stock ? (stock ?? 0n).toString() : null,
+  };
+};
 const COLS =
-  'id, name, description, sku, unit, unit_price, cost_price, tax_rate_bp, is_active, track_stock';
+  'id, name, description, sku, unit, unit_price, cost_price, other_costs, tax_rate_bp, is_active, track_stock';
 const isNameClash = (e: unknown) =>
   (e as { code?: string; constraint?: string })?.code === '23505' &&
   (e as { constraint?: string }).constraint === 'items_name_live';
@@ -93,8 +111,8 @@ export class ItemsService {
         const id = randomUUID();
         const trackStock = i.trackStock ?? false;
         const r = await tx.query(
-          `INSERT INTO items (id, tenant_id, name, description, sku, unit, unit_price, cost_price, tax_rate_bp, created_by, track_stock, item_type)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$10,$8,$9,$11,$12) RETURNING ${COLS}`,
+          `INSERT INTO items (id, tenant_id, name, description, sku, unit, unit_price, cost_price, other_costs, tax_rate_bp, created_by, track_stock, item_type)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$10,$13::jsonb,$8,$9,$11,$12) RETURNING ${COLS}`,
           [
             id,
             tenantId,
@@ -108,6 +126,7 @@ export class ItemsService {
             i.costPrice ?? null,
             trackStock,
             trackStock ? 'stock' : 'service',
+            JSON.stringify(i.otherCosts ?? []),
           ],
         );
         await this.audit.record(tx, {
@@ -144,12 +163,13 @@ export class ItemsService {
               : cur.cost_price === null
                 ? null
                 : String(cur.cost_price),
+          other_costs: i.otherCosts !== undefined ? i.otherCosts : parseOtherCosts(cur.other_costs),
           tax_rate_bp: i.taxRateBp ?? cur.tax_rate_bp,
           is_active: i.isActive ?? cur.is_active,
           track_stock: i.trackStock ?? cur.track_stock,
         };
         const r = await tx.query(
-          `UPDATE items SET name=$2, description=$3, sku=$4, unit=$5, unit_price=$6, tax_rate_bp=$7, is_active=$8, cost_price=$9, track_stock=$10,
+          `UPDATE items SET name=$2, description=$3, sku=$4, unit=$5, unit_price=$6, tax_rate_bp=$7, is_active=$8, cost_price=$9, track_stock=$10, other_costs=$11::jsonb,
                             item_type = CASE WHEN $10 THEN (CASE WHEN item_type = 'consumable' THEN 'consumable' ELSE 'stock' END) WHEN item_type <> 'service' THEN 'service' ELSE item_type END,
                             updated_at=now()
             WHERE id=$1 RETURNING ${COLS}`,
@@ -164,6 +184,7 @@ export class ItemsService {
             next.is_active,
             next.cost_price,
             next.track_stock,
+            JSON.stringify(next.other_costs),
           ],
         );
         const retired = i.isActive === false && cur.is_active;

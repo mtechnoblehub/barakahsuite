@@ -12,6 +12,7 @@ export interface InventoryItem {
   unit: string | null;
   unitPrice: string;
   costPrice: string | null;
+  otherCosts?: Array<{ label: string; amount: string }>;
   reorderLevelMilli: string;
   taxRateBp: number;
   isActive: boolean;

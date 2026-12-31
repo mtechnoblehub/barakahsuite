@@ -491,7 +491,7 @@ export default function QuickSalePage() {
                 tried && tendered.trim() && tenderKobo === null
                   ? 'Enter an amount, for example 5,000.'
                   : short
-                    ? `That is ${formatNaira(netPayable - tenderKobo!)} short of the amount to pay.`
+                    ? `That is ${formatNaira(netPayable - tenderKobo!)} short of the total.`
                     : undefined
               }
             />

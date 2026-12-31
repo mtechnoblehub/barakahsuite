@@ -19,6 +19,7 @@ import { api, newIdempotencyKey } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { BankSelect } from '@/components/bank-select';
 import { ComboField } from '@/components/combo-input';
+import { ContactModal } from '@/components/contact-modal';
 import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
 import { SalesPersonSelect } from '@/components/sales-person-select';
 import { useSendOrKeep } from '@/lib/offline';
@@ -40,6 +41,7 @@ function NewReceipt() {
   });
   const [contactId, setContactId] = useState(params.get('contactId') ?? '');
   const [customerSearch, setCustomerSearch] = useState('');
+  const [newCustomerOpen, setNewCustomerOpen] = useState(false);
   const preset = params.get('amount');
   const cur = useMoneyCurrency(
     params.get('currency')
@@ -191,27 +193,41 @@ function NewReceipt() {
       <Card>
         <form onSubmit={submit} noValidate>
           <div className="form-grid">
-            <ComboField
-              label="Customer"
-              placeholder="Type customer name, email, or phone to search…"
-              value={
-                customerSearch ||
-                customers.data?.contacts.find((c) => c.id === contactId)?.name ||
-                ''
-              }
-              options={(customers.data?.contacts ?? []).map((c) => ({
-                value: c.name,
-                sub: [c.phone, c.email].filter(Boolean).join(' · ') || undefined,
-              }))}
-              onChange={(text) => {
-                setCustomerSearch(text);
-                const hit = (customers.data?.contacts ?? []).find(
-                  (c) => c.name.trim().toLowerCase() === text.trim().toLowerCase(),
-                );
-                pickCustomer(hit ? hit.id : '');
-              }}
-              error={tried && !contactId ? 'Choose who paid.' : undefined}
-            />
+            <div>
+              <ComboField
+                label="Customer"
+                placeholder="Type customer name, email, or phone to search…"
+                value={
+                  customerSearch ||
+                  customers.data?.contacts.find((c) => c.id === contactId)?.name ||
+                  ''
+                }
+                options={(customers.data?.contacts ?? []).map((c) => ({
+                  value: c.name,
+                  sub: [c.phone, c.email].filter(Boolean).join(' · ') || undefined,
+                }))}
+                onChange={(text) => {
+                  setCustomerSearch(text);
+                  const hit = (customers.data?.contacts ?? []).find(
+                    (c) => c.name.trim().toLowerCase() === text.trim().toLowerCase(),
+                  );
+                  pickCustomer(hit ? hit.id : '');
+                }}
+                error={tried && !contactId ? 'Choose who paid.' : undefined}
+              />
+              {can('accounting:contact:create') && (
+                <div style={{ marginBlockStart: 6 }}>
+                  <Button
+                    type="button"
+                    small
+                    variant="secondary"
+                    onClick={() => setNewCustomerOpen(true)}
+                  >
+                    + New customer
+                  </Button>
+                </div>
+              )}
+            </div>
             <TextField
               label={`Amount (${cur.symbol.trim()})`}
               inputMode="decimal"
@@ -427,6 +443,15 @@ function NewReceipt() {
               Cancel
             </Link>
           </div>
+          <ContactModal
+            kind="customer"
+            open={newCustomerOpen}
+            onClose={() => setNewCustomerOpen(false)}
+            onCreated={(c) => {
+              setCustomerSearch(c.name);
+              pickCustomer(c.id);
+            }}
+          />
         </form>
       </Card>
     </>

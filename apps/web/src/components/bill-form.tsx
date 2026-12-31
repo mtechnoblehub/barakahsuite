@@ -25,6 +25,7 @@ import {
 import { messageFor } from '@/lib/messages';
 import { VatToggle } from '@/components/vat-toggle';
 import { ComboInput } from '@/components/combo-input';
+import { ContactModal } from '@/components/contact-modal';
 import { useApi } from '@/lib/queries';
 import { convertMinorToNgnKobo, formatForeignMinor, useWebCurrency } from '@/lib/currency';
 import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
@@ -90,6 +91,7 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
     { enabled: can('accounting:bill:create') },
   );
   const [contactId, setContactId] = useState(bill?.contact.id ?? initialContactId ?? '');
+  const [newSupplierOpen, setNewSupplierOpen] = useState(false);
   const [projectId, setProjectId] = useState('');
   const [departmentId, setDepartmentId] = useState(bill?.department?.id ?? '');
   const [billDate, setBillDate] = useState(bill?.billDate ?? lagosToday());
@@ -268,21 +270,35 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
           Supplier and dates
         </h2>
         <div className="form-grid">
-          <SelectField
-            label="Supplier"
-            value={contactId}
-            onChange={(e) => setContactId(e.target.value)}
-            required
-            error={tried && !contactId ? 'Choose who this bill is from.' : undefined}
-            hint={supplier ? `Payment terms: ${supplier.paymentTermsDays} days` : undefined}
-          >
-            <option value="">Choose a supplier…</option>
-            {suppliers.data?.contacts.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </SelectField>
+          <div>
+            <SelectField
+              label="Supplier"
+              value={contactId}
+              onChange={(e) => setContactId(e.target.value)}
+              required
+              error={tried && !contactId ? 'Choose who this bill is from.' : undefined}
+              hint={supplier ? `Payment terms: ${supplier.paymentTermsDays} days` : undefined}
+            >
+              <option value="">Choose a supplier…</option>
+              {suppliers.data?.contacts.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </SelectField>
+            {can('accounting:contact:create') && (
+              <div style={{ marginBlockStart: 6 }}>
+                <Button
+                  type="button"
+                  small
+                  variant="secondary"
+                  onClick={() => setNewSupplierOpen(true)}
+                >
+                  + New supplier
+                </Button>
+              </div>
+            )}
+          </div>
           {showProjects && (
             <SelectField
               label="Project (optional)"
@@ -587,6 +603,12 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
           </Button>
         )}
       </div>
+      <ContactModal
+        kind="supplier"
+        open={newSupplierOpen}
+        onClose={() => setNewSupplierOpen(false)}
+        onCreated={(c) => setContactId(c.id)}
+      />
     </form>
   );
 }

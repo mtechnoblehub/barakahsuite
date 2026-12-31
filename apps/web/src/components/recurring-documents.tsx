@@ -19,6 +19,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { type FormEvent, Suspense, useState } from 'react';
+import { ContactModal } from '@/components/contact-modal';
 import { VatToggle } from '@/components/vat-toggle';
 import { api } from '@/lib/api';
 import {
@@ -180,6 +181,7 @@ function ScheduleForm({
   const source = editing?.document ?? start;
   const [name, setName] = useState(editing?.name ?? startName ?? '');
   const [contactId, setContactId] = useState(source?.contactId ?? '');
+  const [newContactOpen, setNewContactOpen] = useState(false);
   const [frequency, setFrequency] = useState<TemplateFrequency>(editing?.frequency ?? 'monthly');
   const [firstDate, setFirst] = useState(editing?.firstDate ?? lagosToday());
   const [endDate, setEnd] = useState(editing?.endDate ?? '');
@@ -260,20 +262,29 @@ function ScheduleForm({
             error={tried && bad.name ? 'Give it a name.' : undefined}
             required
           />
-          <SelectField
-            label={w.party}
-            value={contactId}
-            onChange={(e) => setContactId(e.target.value)}
-            error={tried && bad.contact ? `Choose the ${w.party.toLowerCase()}.` : undefined}
-            required
-          >
-            <option value="">Choose…</option>
-            {contacts.data?.contacts.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </SelectField>
+          <div>
+            <SelectField
+              label={w.party}
+              value={contactId}
+              onChange={(e) => setContactId(e.target.value)}
+              error={tried && bad.contact ? `Choose the ${w.party.toLowerCase()}.` : undefined}
+              required
+            >
+              <option value="">Choose…</option>
+              {contacts.data?.contacts.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </SelectField>
+            {can('accounting:contact:create') && (
+              <div style={{ marginBlockStart: 4 }}>
+                <Button type="button" variant="ghost" small onClick={() => setNewContactOpen(true)}>
+                  + New {w.party.toLowerCase()}
+                </Button>
+              </div>
+            )}
+          </div>
           <SelectField
             label="How often"
             value={frequency}
@@ -442,6 +453,12 @@ function ScheduleForm({
           </Button>
         </div>
       </form>
+      <ContactModal
+        kind={kind === 'invoice' ? 'customer' : 'supplier'}
+        open={newContactOpen}
+        onClose={() => setNewContactOpen(false)}
+        onCreated={(c) => setContactId(c.id)}
+      />
     </Card>
   );
 }

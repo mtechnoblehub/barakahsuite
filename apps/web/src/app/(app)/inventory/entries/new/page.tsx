@@ -21,6 +21,7 @@ import type { InventoryItem, Uom, Warehouse } from '@/lib/inventory-types';
 import { useApi } from '@/lib/queries';
 import { useSubmit } from '@/lib/use-submit';
 import { SignedInput } from '@/components/signed-input';
+import { ItemModal } from '@/components/item-modal';
 
 interface LineDraft {
   itemId: string;
@@ -66,6 +67,7 @@ export default function NewStockEntryPage() {
   const [contraAccountId, setContraAccountId] = useState('');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<LineDraft[]>([blank()]);
+  const [newItemOpen, setNewItemOpen] = useState(false);
 
   // stock items and consumables are both counted; services are not
   const itemsQ = useApi<{ items: InventoryItem[] }>('/inventory/items', { limit: 200 });
@@ -256,9 +258,14 @@ export default function NewStockEntryPage() {
                 convert automatically to the item’s base unit.
               </p>
             </div>
-            <Button type="button" variant="secondary" small onClick={addLine}>
-              <Icon name="plus" size="sm" /> Add line
-            </Button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button type="button" variant="secondary" small onClick={() => setNewItemOpen(true)}>
+                + New item
+              </Button>
+              <Button type="button" variant="secondary" small onClick={addLine}>
+                <Icon name="plus" size="sm" /> Add line
+              </Button>
+            </div>
           </div>
 
           <div className="table-wrap">
@@ -440,6 +447,7 @@ export default function NewStockEntryPage() {
           </div>
         </Card>
       </form>
+      <ItemModal open={newItemOpen} onClose={() => setNewItemOpen(false)} />
     </>
   );
 }

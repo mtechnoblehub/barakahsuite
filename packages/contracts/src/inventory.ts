@@ -81,6 +81,10 @@ export const inventoryItemSchema = z
     unit: optText(30),
     unitPrice: kobo,
     costPrice: kobo.nullable().optional(),
+    otherCosts: z
+      .array(z.object({ label: text(80).min(1), amount: kobo }).strict())
+      .max(20)
+      .optional(),
     reorderLevel: positiveQty.optional(),
     taxRateBp: z.number().int().min(0).max(10_000).optional(),
     trackStock: z.boolean().optional(),

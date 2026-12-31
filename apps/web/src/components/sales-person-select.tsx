@@ -1,4 +1,5 @@
 'use client';
+import { useEffect } from 'react';
 import { SelectField } from '@barakah/ui';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -16,7 +17,7 @@ export function SalesPersonSelect({
   required?: boolean;
   error?: string;
 }) {
-  const { can } = useSession();
+  const { can, state } = useSession();
   const team = useApi<{ people: Array<{ id: string; name: string }> }>(
     '/accounting/sales-people',
     undefined,
@@ -27,6 +28,12 @@ export function SalesPersonSelect({
         can('accounting:invoice:create'),
     },
   );
+  const currentUserId = state.status === 'ready' ? state.me.id : undefined;
+  useEffect(() => {
+    if (!required || value || !team.data?.people.length) return;
+    const self = team.data.people.find((p) => p.id === currentUserId);
+    onChange((self ?? team.data.people[0])!.id);
+  }, [required, value, team.data, currentUserId, onChange]);
   if (!team.data) return null;
   return (
     <SelectField

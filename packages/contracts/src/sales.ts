@@ -47,6 +47,13 @@ export const updateContactLocationSchema = contactLocationSchema
   .extend({ isActive: z.boolean().optional() })
   .strict();
 
+export const itemOtherCostSchema = z
+  .object({
+    label: text(80).min(1),
+    amount: kobo,
+  })
+  .strict();
+
 export const itemSchema = z
   .object({
     name: text(200).min(2),
@@ -57,6 +64,7 @@ export const itemSchema = z
     unitPrice: kobo,
 
     costPrice: kobo.nullable().optional(),
+    otherCosts: z.array(itemOtherCostSchema).max(20).optional(),
     taxRateBp: z.number().int().min(0).max(10_000).optional(),
 
     trackStock: z.boolean().optional(),

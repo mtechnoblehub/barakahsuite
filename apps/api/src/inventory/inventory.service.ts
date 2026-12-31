@@ -690,7 +690,7 @@ export class InventoryService {
       const r = await tx.query(
         `SELECT i.id, i.name, i.description, i.sku, i.item_type, i.item_group_id, g.name AS group_name,
                 i.uom_id, u.name AS uom_name, u.symbol AS uom_symbol, i.unit,
-                i.unit_price, i.cost_price, i.reorder_level_milli, i.tax_rate_bp,
+                i.unit_price, i.cost_price, i.other_costs, i.reorder_level_milli, i.tax_rate_bp,
                 i.is_active, i.track_stock,
                 COALESCE(b.qty, 0) AS on_hand_milli,
                 COALESCE(b.val, 0) AS total_value
@@ -742,6 +742,7 @@ export class InventoryService {
             unit: (x.unit as string | null) ?? (x.uom_symbol as string | null) ?? null,
             unitPrice: String(x.unit_price),
             costPrice: x.cost_price === null ? null : String(x.cost_price),
+            otherCosts: Array.isArray(x.other_costs) ? x.other_costs : [],
             reorderLevelMilli: String(x.reorder_level_milli),
             taxRateBp: x.tax_rate_bp as number,
             isActive: x.is_active as boolean,
@@ -768,7 +769,7 @@ export class InventoryService {
     const r = await tx.query(
       `SELECT i.id, i.name, i.description, i.sku, i.item_type, i.item_group_id, g.name AS group_name,
               i.uom_id, u.name AS uom_name, u.symbol AS uom_symbol, i.unit,
-              i.unit_price, i.cost_price, i.reorder_level_milli, i.tax_rate_bp,
+              i.unit_price, i.cost_price, i.other_costs, i.reorder_level_milli, i.tax_rate_bp,
               i.is_active, i.track_stock
          FROM items i
          LEFT JOIN item_groups g ON g.id = i.item_group_id
@@ -803,6 +804,7 @@ export class InventoryService {
       unit: (x.unit as string | null) ?? (x.uom_symbol as string | null) ?? null,
       unitPrice: String(x.unit_price),
       costPrice: x.cost_price === null ? null : String(x.cost_price),
+      otherCosts: Array.isArray(x.other_costs) ? x.other_costs : [],
       reorderLevelMilli: String(x.reorder_level_milli),
       taxRateBp: x.tax_rate_bp as number,
       isActive: x.is_active as boolean,
@@ -844,8 +846,8 @@ export class InventoryService {
         await tx.query(
           `INSERT INTO items
              (id, tenant_id, name, description, sku, item_type, item_group_id, uom_id, unit,
-              unit_price, cost_price, reorder_level_milli, tax_rate_bp, track_stock, publish_to_vendor_network, created_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+              unit_price, cost_price, other_costs, reorder_level_milli, tax_rate_bp, track_stock, publish_to_vendor_network, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$17::jsonb,$12,$13,$14,$15,$16)`,
           [
             id,
             a.tenantId,
@@ -863,6 +865,7 @@ export class InventoryService {
             trackStock,
             Boolean(i.publishToVendorNetwork),
             a.userId,
+            JSON.stringify(i.otherCosts ?? []),
           ],
         );
         if (i.publishToVendorNetwork) {
@@ -915,7 +918,7 @@ export class InventoryService {
         await tx.query(
           `UPDATE items
               SET name=$2, description=$3, sku=$4, item_type=$5, item_group_id=$6, uom_id=$7,
-                  unit=$8, unit_price=$9, cost_price=$10, reorder_level_milli=$11,
+                  unit=$8, unit_price=$9, cost_price=$10, other_costs=$16::jsonb, reorder_level_milli=$11,
                   tax_rate_bp=$12, is_active=$13, track_stock=$14,
                   publish_to_vendor_network=$15, updated_at=now()
             WHERE id=$1`,
@@ -935,6 +938,13 @@ export class InventoryService {
             i.isActive ?? cur.is_active,
             nextTrack,
             i.publishToVendorNetwork ?? cur.publish_to_vendor_network ?? false,
+            JSON.stringify(
+              i.otherCosts !== undefined
+                ? i.otherCosts
+                : Array.isArray(cur.other_costs)
+                  ? cur.other_costs
+                  : [],
+            ),
           ],
         );
         await syncInventoryItemToVendor(tx, a.tenantId, id);

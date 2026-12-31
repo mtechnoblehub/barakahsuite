@@ -18,6 +18,7 @@ import { type FormEvent, Suspense, useRef, useState, useCallback } from 'react';
 import { api, newIdempotencyKey } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { BankSelect } from '@/components/bank-select';
+import { ContactModal } from '@/components/contact-modal';
 import { CurrencyFields, useMoneyCurrency } from '@/components/currency-fields';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -36,6 +37,7 @@ function NewPayment() {
     limit: 200,
   });
   const [contactId, setContactId] = useState(params.get('contactId') ?? '');
+  const [newSupplierOpen, setNewSupplierOpen] = useState(false);
   const preset = params.get('amount');
   const [amount, setAmount] = useState(
     preset && /^\d+$/.test(preset) ? formatNaira(preset, { symbol: false }) : '',
@@ -172,24 +174,38 @@ function NewPayment() {
       <Card>
         <form onSubmit={submit} noValidate>
           <div className="form-grid">
-            <SelectField
-              label="Supplier"
-              value={contactId}
-              onChange={(e) => {
-                setContactId(e.target.value);
-                setApplied({});
-                setAllocTouched(false);
-              }}
-              required
-              error={tried && !contactId ? 'Choose who is being paid.' : undefined}
-            >
-              <option value="">Choose a supplier…</option>
-              {suppliers.data?.contacts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </SelectField>
+            <div>
+              <SelectField
+                label="Supplier"
+                value={contactId}
+                onChange={(e) => {
+                  setContactId(e.target.value);
+                  setApplied({});
+                  setAllocTouched(false);
+                }}
+                required
+                error={tried && !contactId ? 'Choose who is being paid.' : undefined}
+              >
+                <option value="">Choose a supplier…</option>
+                {suppliers.data?.contacts.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </SelectField>
+              {can('accounting:contact:create') && (
+                <div style={{ marginBlockStart: 6 }}>
+                  <Button
+                    type="button"
+                    small
+                    variant="secondary"
+                    onClick={() => setNewSupplierOpen(true)}
+                  >
+                    + New supplier
+                  </Button>
+                </div>
+              )}
+            </div>
             <TextField
               label={`Amount (${cur.symbol.trim()})`}
               inputMode="decimal"
@@ -328,6 +344,16 @@ function NewPayment() {
               Cancel
             </Link>
           </div>
+          <ContactModal
+            kind="supplier"
+            open={newSupplierOpen}
+            onClose={() => setNewSupplierOpen(false)}
+            onCreated={(c) => {
+              setContactId(c.id);
+              setApplied({});
+              setAllocTouched(false);
+            }}
+          />
         </form>
       </Card>
     </>

@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   formatNaira,
+  Modal,
   parseNairaToKobo,
   SelectField,
   TextField,
@@ -38,6 +39,32 @@ export function ExpenseForm({ expense }: { expense?: Expense }) {
     projects: Array<{ id: string; code: string; name: string; status: string }>;
   }>('/projects', { limit: 200 }, { enabled: showProjects });
   const [categoryId, setCategoryId] = useState(expense?.category.id ?? '');
+  const [newCatOpen, setNewCatOpen] = useState(false);
+  const [newCatCode, setNewCatCode] = useState('');
+  const [newCatName, setNewCatName] = useState('');
+  const catSubmit = useSubmit();
+  const createCategory = (e: FormEvent) => {
+    e.preventDefault();
+    if (!newCatCode.trim() || !newCatName.trim()) {
+      toast('Enter both an account code and a category name', 'danger');
+      return;
+    }
+    void catSubmit.run(async () => {
+      const created = await api<{ id: string; code: string; name: string }>(
+        '/accounting/accounts',
+        {
+          method: 'POST',
+          body: { code: newCatCode.trim(), name: newCatName.trim(), type: 'expense' },
+        },
+      );
+      await qc.invalidateQueries();
+      setCategoryId(created.id);
+      setNewCatCode('');
+      setNewCatName('');
+      setNewCatOpen(false);
+      toast(`Category "${created.name}" added`, 'success');
+    });
+  };
   const [projectId, setProjectId] = useState('');
   const [departmentId, setDepartmentId] = useState(expense?.department?.id ?? '');
   const [amount, setAmount] = useState(
@@ -115,20 +142,29 @@ export function ExpenseForm({ expense }: { expense?: Expense }) {
     <Card>
       <form onSubmit={submit} noValidate aria-label={expense ? 'Edit expense' : 'New expense'}>
         <div className="form-grid">
-          <SelectField
-            label="Category"
-            value={categoryId}
-            onChange={(e) => setCategoryId(e.target.value)}
-            required
-            error={tried && bad.category ? 'Choose what kind of expense this is.' : undefined}
-          >
-            <option value="">Choose a category</option>
-            {cats.data?.categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </SelectField>
+          <div>
+            <SelectField
+              label="Category"
+              value={categoryId}
+              onChange={(e) => setCategoryId(e.target.value)}
+              required
+              error={tried && bad.category ? 'Choose what kind of expense this is.' : undefined}
+            >
+              <option value="">Choose a category</option>
+              {cats.data?.categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </SelectField>
+            {can('accounting:account:create') && (
+              <div style={{ marginBlockStart: 4 }}>
+                <Button type="button" variant="ghost" small onClick={() => setNewCatOpen(true)}>
+                  + New category
+                </Button>
+              </div>
+            )}
+          </div>
           <TextField
             label="Amount (₦)"
             inputMode="decimal"
@@ -214,6 +250,36 @@ export function ExpenseForm({ expense }: { expense?: Expense }) {
           </Link>
         </div>
       </form>
+      <Modal open={newCatOpen} onClose={() => setNewCatOpen(false)} title="New expense category">
+        <form onSubmit={createCategory} noValidate>
+          <div className="form-grid">
+            <TextField
+              label="Account code"
+              value={newCatCode}
+              onChange={(e) => setNewCatCode(e.target.value)}
+              placeholder="e.g. 6150"
+              required
+              maxLength={20}
+            />
+            <TextField
+              label="Category name"
+              value={newCatName}
+              onChange={(e) => setNewCatName(e.target.value)}
+              placeholder="e.g. Delivery & Logistics"
+              required
+              maxLength={120}
+            />
+          </div>
+          <div className="form-actions submit-first">
+            <Button type="submit" loading={catSubmit.pending}>
+              Add category
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setNewCatOpen(false)}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </Card>
   );
 }
