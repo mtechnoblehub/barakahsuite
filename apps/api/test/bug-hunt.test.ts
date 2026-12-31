@@ -657,6 +657,10 @@ describe('vendors', () => {
       await owner.query(`ALTER TABLE vendor_products FORCE ROW LEVEL SECURITY`);
     }
     const r = await P.get(seller.c.token, `/vendor/directory?q=${word}`).expect(200);
+    // out of the directory again, so other test files do not meet them
+    await P.pool.query(`UPDATE vendor_profiles SET published = false WHERE trading_name LIKE $1`, [
+      `${word}%`,
+    ]);
     expect(r.body.vendors[0].trading_name).toBe(`${word}105`);
   });
 });
