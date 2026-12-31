@@ -21,6 +21,7 @@ import {
   plainLabel,
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useState } from 'react';
 import { PostingRequests, savedMessage, type MaybeRequested } from '@/components/posting-requests';
 import { ActionForm, type FormAction, reverseAction } from '@/components/action-form';
@@ -76,6 +77,88 @@ interface TaxComplianceOverview {
   }>;
 }
 
+interface TaxRegisterRow {
+  id: string;
+  date: string;
+  number: string;
+  party: string;
+  sourceType: 'invoice' | 'bill' | 'supplier_payment' | 'tax_payment';
+  sourceId: string;
+  amountKobo: string;
+  status: string;
+  note: string | null;
+}
+
+interface TaxRegisterBucket {
+  totalKobo: string;
+  ledgerBalanceKobo?: string;
+  items: TaxRegisterRow[];
+}
+
+interface TaxRegisters {
+  vatReceivable: TaxRegisterBucket;
+  vatPayable: TaxRegisterBucket;
+  vatReceived: TaxRegisterBucket;
+  vatPaid: TaxRegisterBucket;
+  whtReceivable: TaxRegisterBucket;
+  whtPayable: TaxRegisterBucket;
+  whtReceived: TaxRegisterBucket;
+  whtPaid: TaxRegisterBucket;
+}
+
+type RegisterKey = keyof TaxRegisters;
+type PageTab = 'overview' | RegisterKey;
+
+const REGISTER_TABS: Array<{ key: RegisterKey; label: string; description: string }> = [
+  {
+    key: 'vatReceivable',
+    label: 'VAT Receivable',
+    description: 'Input VAT on open supplier bills and VAT withheld by customers.',
+  },
+  {
+    key: 'vatPayable',
+    label: 'VAT Payable',
+    description: 'Output VAT on open/unpaid customer invoices owed to NRS.',
+  },
+  {
+    key: 'vatReceived',
+    label: 'VAT Received',
+    description: 'Output VAT collected on paid customer invoices.',
+  },
+  {
+    key: 'vatPaid',
+    label: 'VAT Paid',
+    description: 'VAT remitted to NRS and Input VAT paid on settled supplier bills.',
+  },
+  {
+    key: 'whtReceivable',
+    label: 'Withholding Receivable',
+    description: 'Withholding tax deducted by customers on open invoices.',
+  },
+  {
+    key: 'whtPayable',
+    label: 'Withholding Payable',
+    description: 'Withholding tax deducted from supplier payments owed to NRS.',
+  },
+  {
+    key: 'whtReceived',
+    label: 'Withholding Received',
+    description: 'Withholding tax settled/received on paid customer invoices.',
+  },
+  {
+    key: 'whtPaid',
+    label: 'Withholding Paid',
+    description: 'Withholding tax remitted to NRS.',
+  },
+];
+
+function sourceHref(r: TaxRegisterRow): string {
+  if (r.sourceType === 'invoice') return `/accounting/invoices/${r.sourceId}`;
+  if (r.sourceType === 'bill') return `/accounting/bills/${r.sourceId}`;
+  if (r.sourceType === 'supplier_payment') return `/accounting/supplier-payments/${r.sourceId}`;
+  return '/accounting/tax';
+}
+
 const today = () => lagosToday();
 
 export default function TaxCompliancePage() {
@@ -92,6 +175,10 @@ export default function TaxCompliancePage() {
   const q = useApi<TaxComplianceOverview>('/accounting/tax-compliance', undefined, {
     enabled: allowed,
   });
+  const regQ = useApi<TaxRegisters>('/accounting/tax-compliance/registers', undefined, {
+    enabled: allowed,
+  });
+  const [tab, setTab] = useState<PageTab>('overview');
 
   const [action, setAction] = useState<FormAction | null>(null);
   const [preparing, setPreparing] = useState(false);
@@ -141,7 +228,112 @@ export default function TaxCompliancePage() {
         <PostingRequests kinds={['tax_accrual', 'deferred_tax']} />
       )}
 
-      {q.isPending ? (
+      <nav className="tabs" aria-label="Tax compliance sections" style={{ flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className="tab"
+          aria-current={tab === 'overview' ? 'page' : undefined}
+          onClick={() => setTab('overview')}
+        >
+          Compliance &amp; NRS
+        </button>
+        {REGISTER_TABS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            className="tab"
+            aria-current={tab === t.key ? 'page' : undefined}
+            onClick={() => setTab(t.key)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      {tab !== 'overview' ? (
+        (() => {
+          const meta = REGISTER_TABS.find((t) => t.key === tab)!;
+          if (regQ.isPending) return <Skeleton lines={5} />;
+          if (regQ.isError) return <Alert tone="danger">{regQ.error.message}</Alert>;
+          const bucket = regQ.data[tab];
+          return (
+            <div className="stack">
+              <Card title={meta.label}>
+                <p className="muted" style={{ marginBlockStart: 0 }}>
+                  {meta.description}
+                </p>
+                <div className="actions" style={{ gap: 24, marginBlockEnd: 16 }}>
+                  <div>
+                    <span className="muted small">Register total</span>
+                    <div>
+                      <strong>
+                        <Money kobo={bucket.totalKobo} />
+                      </strong>
+                    </div>
+                  </div>
+                  {bucket.ledgerBalanceKobo !== undefined && (
+                    <div>
+                      <span className="muted small">Ledger balance</span>
+                      <div>
+                        <strong>
+                          <Money kobo={bucket.ledgerBalanceKobo} />
+                        </strong>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                {bucket.items.length === 0 ? (
+                  <EmptyState title={`No ${meta.label.toLowerCase()} records yet`}>
+                    Records will appear here automatically as invoices, bills, supplier payments,
+                    and tax remittances are posted.
+                  </EmptyState>
+                ) : (
+                  <div className="table-wrap" tabIndex={0} role="region" aria-label={meta.label}>
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Date</th>
+                          <th>Document</th>
+                          <th>Party</th>
+                          <th>Details</th>
+                          <th>Status</th>
+                          <th className="num-col">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {bucket.items.map((r) => (
+                          <tr key={r.id}>
+                            <td>{r.date}</td>
+                            <td>
+                              <Link href={sourceHref(r)}>
+                                <strong>{r.number}</strong>
+                              </Link>
+                            </td>
+                            <td>{r.party}</td>
+                            <td className="muted small">{r.note ?? '—'}</td>
+                            <td>
+                              <Badge
+                                tone={
+                                  r.status === 'paid' || r.status === 'posted' ? 'success' : 'info'
+                                }
+                              >
+                                {plainLabel(r.status)}
+                              </Badge>
+                            </td>
+                            <td className="num-col money">
+                              <Money kobo={r.amountKobo} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+            </div>
+          );
+        })()
+      ) : q.isPending ? (
         <Skeleton lines={5} />
       ) : q.isError ? (
         <Alert tone="danger">{q.error.message}</Alert>

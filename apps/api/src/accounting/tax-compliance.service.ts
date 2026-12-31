@@ -793,4 +793,282 @@ export class TaxComplianceService {
       };
     });
   }
+
+  /** Detailed VAT & WHT registers (Receivable, Payable, Received, Paid) for Tax Compliance & NRS. */
+  registers(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [invoices, bills, supplierWht, taxPmts, ledger] = await Promise.all([
+        tx.query(
+          `SELECT i.id, i.number, i.issue_date::text AS d, c.name AS party,
+                  i.total, i.vat_total, i.wht_total, i.vat_withheld, i.vat_withheld_total,
+                  COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.tenant_id = i.tenant_id AND a.invoice_id = i.id), 0) AS paid_amount
+             FROM sales_invoices i
+             JOIN contacts c ON c.id = i.contact_id
+            WHERE i.status = 'issued'
+              AND (i.vat_total > 0 OR i.wht_total > 0 OR i.vat_withheld_total > 0)
+            ORDER BY i.issue_date DESC, i.created_at DESC
+            LIMIT 200`,
+        ),
+        tx.query(
+          `SELECT b.id, COALESCE(b.number, b.supplier_ref, 'BILL') AS number,
+                  b.bill_date::text AS d, c.name AS party,
+                  b.total, b.vat_total,
+                  COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.tenant_id = b.tenant_id AND a.bill_id = b.id), 0) AS paid_amount
+             FROM bills b
+             JOIN contacts c ON c.id = b.contact_id
+            WHERE b.status = 'posted' AND b.vat_total > 0
+            ORDER BY b.bill_date DESC, b.created_at DESC
+            LIMIT 200`,
+        ),
+        tx.query(
+          `SELECT p.id, p.number, p.payment_date::text AS d, c.name AS party,
+                  p.wht_total, p.reference
+             FROM supplier_payments p
+             JOIN contacts c ON c.id = p.contact_id
+            WHERE p.status = 'posted' AND p.wht_total > 0
+            ORDER BY p.payment_date DESC, p.created_at DESC
+            LIMIT 200`,
+        ),
+        tx.query(
+          `SELECT t.id, t.number, t.tax, t.paid_date::text AS d, t.period,
+                  t.amount, t.settled, t.reference, t.method
+             FROM tax_payments t
+            WHERE t.status = 'posted' AND t.tax IN ('vat', 'wht')
+            ORDER BY t.paid_date DESC, t.created_at DESC
+            LIMIT 200`,
+        ),
+        tx.query(
+          `SELECT m.key, COALESCE(SUM(l.debit - l.credit), 0) AS net
+             FROM account_mappings m
+             LEFT JOIN journal_lines l ON l.account_id = m.account_id AND l.tenant_id = m.tenant_id
+            WHERE m.key = ANY($1::text[])
+            GROUP BY m.key`,
+          [['VAT_INPUT', 'VAT_WITHHELD', 'VAT_OUTPUT', 'WHT_RECEIVABLE', 'WHT_PAYABLE']],
+        ),
+      ]);
+
+      const netMap = new Map(ledger.rows.map((r) => [r.key as string, BigInt(r.net)]));
+      const pos = (v: bigint) => (v > 0n ? v : 0n).toString();
+
+      type Row = {
+        id: string;
+        date: string;
+        number: string;
+        party: string;
+        sourceType: 'invoice' | 'bill' | 'supplier_payment' | 'tax_payment';
+        sourceId: string;
+        amountKobo: string;
+        status: string;
+        note: string | null;
+      };
+
+      const vatReceivable: Row[] = [];
+      const vatPayable: Row[] = [];
+      const vatReceived: Row[] = [];
+      const vatPaid: Row[] = [];
+      const whtReceivable: Row[] = [];
+      const whtPayable: Row[] = [];
+      const whtReceived: Row[] = [];
+      const whtPaid: Row[] = [];
+
+      for (const inv of invoices.rows) {
+        const total = BigInt(inv.total);
+        const paid = BigInt(inv.paid_amount);
+        const isPaid = total - paid <= 0n;
+        const status = isPaid ? 'paid' : paid > 0n ? 'partially_paid' : 'open';
+        const vat = BigInt(inv.vat_total ?? 0);
+        const wht = BigInt(inv.wht_total ?? 0);
+        const vatWh = BigInt(inv.vat_withheld_total ?? 0);
+
+        if (vatWh > 0n) {
+          vatReceivable.push({
+            id: `inv-vwh-${inv.id}`,
+            date: inv.d as string,
+            number: (inv.number as string) || 'INV',
+            party: inv.party as string,
+            sourceType: 'invoice',
+            sourceId: inv.id as string,
+            amountKobo: vatWh.toString(),
+            status,
+            note: 'VAT withheld by customer',
+          });
+        }
+        if (vat > 0n && !inv.vat_withheld) {
+          if (isPaid) {
+            vatReceived.push({
+              id: `inv-vrec-${inv.id}`,
+              date: inv.d as string,
+              number: (inv.number as string) || 'INV',
+              party: inv.party as string,
+              sourceType: 'invoice',
+              sourceId: inv.id as string,
+              amountKobo: vat.toString(),
+              status: 'paid',
+              note: 'Output VAT collected on paid invoice',
+            });
+          } else {
+            vatPayable.push({
+              id: `inv-vpay-${inv.id}`,
+              date: inv.d as string,
+              number: (inv.number as string) || 'INV',
+              party: inv.party as string,
+              sourceType: 'invoice',
+              sourceId: inv.id as string,
+              amountKobo: vat.toString(),
+              status,
+              note: 'Output VAT on issued invoice',
+            });
+          }
+        }
+        if (wht > 0n) {
+          if (isPaid) {
+            whtReceived.push({
+              id: `inv-wrec-${inv.id}`,
+              date: inv.d as string,
+              number: (inv.number as string) || 'INV',
+              party: inv.party as string,
+              sourceType: 'invoice',
+              sourceId: inv.id as string,
+              amountKobo: wht.toString(),
+              status: 'paid',
+              note: 'WHT credit on settled invoice',
+            });
+          } else {
+            whtReceivable.push({
+              id: `inv-wrecv-${inv.id}`,
+              date: inv.d as string,
+              number: (inv.number as string) || 'INV',
+              party: inv.party as string,
+              sourceType: 'invoice',
+              sourceId: inv.id as string,
+              amountKobo: wht.toString(),
+              status,
+              note: 'WHT withheld by customer',
+            });
+          }
+        }
+      }
+
+      for (const b of bills.rows) {
+        const total = BigInt(b.total);
+        const paid = BigInt(b.paid_amount);
+        const isPaid = total - paid <= 0n;
+        const status = isPaid ? 'paid' : paid > 0n ? 'partially_paid' : 'open';
+        const vat = BigInt(b.vat_total ?? 0);
+        if (vat <= 0n) continue;
+        if (isPaid) {
+          vatPaid.push({
+            id: `bill-vpaid-${b.id}`,
+            date: b.d as string,
+            number: b.number as string,
+            party: b.party as string,
+            sourceType: 'bill',
+            sourceId: b.id as string,
+            amountKobo: vat.toString(),
+            status: 'paid',
+            note: 'Input VAT paid on supplier bill',
+          });
+        } else {
+          vatReceivable.push({
+            id: `bill-vrecv-${b.id}`,
+            date: b.d as string,
+            number: b.number as string,
+            party: b.party as string,
+            sourceType: 'bill',
+            sourceId: b.id as string,
+            amountKobo: vat.toString(),
+            status,
+            note: 'Input VAT claimable on supplier bill',
+          });
+        }
+      }
+
+      for (const sp of supplierWht.rows) {
+        const wht = BigInt(sp.wht_total ?? 0);
+        if (wht <= 0n) continue;
+        whtPayable.push({
+          id: `sp-wpay-${sp.id}`,
+          date: sp.d as string,
+          number: (sp.number as string) || 'PAY',
+          party: sp.party as string,
+          sourceType: 'supplier_payment',
+          sourceId: sp.id as string,
+          amountKobo: wht.toString(),
+          status: 'posted',
+          note: (sp.reference as string | null) ?? 'WHT deducted from supplier payment',
+        });
+      }
+
+      for (const tp of taxPmts.rows) {
+        const amt = BigInt(tp.settled ?? tp.amount ?? 0);
+        if (amt <= 0n) continue;
+        const row: Row = {
+          id: `tp-${tp.id}`,
+          date: tp.d as string,
+          number: tp.number as string,
+          party: 'NRS / Tax Authority',
+          sourceType: 'tax_payment',
+          sourceId: tp.id as string,
+          amountKobo: amt.toString(),
+          status: 'paid',
+          note:
+            [
+              tp.period ? `Period: ${tp.period}` : null,
+              tp.reference ? `Ref: ${tp.reference}` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ') || 'Tax remittance',
+        };
+        if (tp.tax === 'vat') vatPaid.push(row);
+        else if (tp.tax === 'wht') whtPaid.push(row);
+      }
+
+      const sum = (rows: Row[]) =>
+        rows.reduce((acc, r) => acc + BigInt(r.amountKobo), 0n).toString();
+
+      const vatInputNet = (netMap.get('VAT_INPUT') ?? 0n) + (netMap.get('VAT_WITHHELD') ?? 0n);
+      const vatOutputNet = -(netMap.get('VAT_OUTPUT') ?? 0n);
+      const whtRecvNet = netMap.get('WHT_RECEIVABLE') ?? 0n;
+      const whtPayNet = -(netMap.get('WHT_PAYABLE') ?? 0n);
+
+      return {
+        vatReceivable: {
+          totalKobo: sum(vatReceivable),
+          ledgerBalanceKobo: pos(vatInputNet),
+          items: vatReceivable,
+        },
+        vatPayable: {
+          totalKobo: sum(vatPayable),
+          ledgerBalanceKobo: pos(vatOutputNet),
+          items: vatPayable,
+        },
+        vatReceived: {
+          totalKobo: sum(vatReceived),
+          items: vatReceived,
+        },
+        vatPaid: {
+          totalKobo: sum(vatPaid),
+          items: vatPaid,
+        },
+        whtReceivable: {
+          totalKobo: sum(whtReceivable),
+          ledgerBalanceKobo: pos(whtRecvNet),
+          items: whtReceivable,
+        },
+        whtPayable: {
+          totalKobo: sum(whtPayable),
+          ledgerBalanceKobo: pos(whtPayNet),
+          items: whtPayable,
+        },
+        whtReceived: {
+          totalKobo: sum(whtReceived),
+          items: whtReceived,
+        },
+        whtPaid: {
+          totalKobo: sum(whtPaid),
+          items: whtPaid,
+        },
+      };
+    });
+  }
 }

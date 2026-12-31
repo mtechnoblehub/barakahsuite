@@ -37,6 +37,12 @@ export class TaxComplianceController {
     return this.svc.overview(actor().tenantId);
   }
 
+  @Get('registers')
+  @RequirePermission('accounting:payment:read')
+  registers() {
+    return this.svc.registers(actor().tenantId);
+  }
+
   @Post('filings')
   @RequirePermission('accounting:payment:create')
   createFiling(
