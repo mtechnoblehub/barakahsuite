@@ -327,14 +327,30 @@ export class PlatformBulkService {
     return this.db.tx(async (tx) => {
       const r = await tx.query(
         `WITH sums AS (
-           SELECT referral_code AS code, count(DISTINCT tenant_id)::int AS paying,
-                  coalesce(sum(amount_paid), 0)::text AS paid, coalesce(sum(partner_amount), 0)::text AS owed
-             FROM settlements WHERE referral_code IS NOT NULL GROUP BY referral_code)
+           SELECT UPPER(COALESCE(NULLIF(TRIM(s.referral_code), ''), NULLIF(TRIM(t.referral_code), ''))) AS code_key,
+                  count(DISTINCT s.tenant_id)::int AS paying,
+                  coalesce(sum(s.amount_paid), 0)::text AS paid
+             FROM settlements s
+             JOIN tenants t ON t.id = s.tenant_id
+            WHERE s.amount_paid > 0
+              AND COALESCE(NULLIF(TRIM(s.referral_code), ''), NULLIF(TRIM(t.referral_code), '')) IS NOT NULL
+            GROUP BY 1
+         ),
+         comm AS (
+           SELECT UPPER(TRIM(pa.referral_code)) AS code_key,
+                  coalesce(sum(ac.commission_amount_kobo), 0)::text AS owed
+             FROM agent_commissions ac
+             JOIN platform_agents pa ON pa.id = ac.agent_id
+            WHERE ac.status <> 'reversed' AND pa.referral_code IS NOT NULL
+            GROUP BY 1
+         )
          SELECT count(*) OVER()::int AS total_count, t.referral_code AS code, count(*)::int AS businesses, max(t.created_at) AS latest,
-                coalesce(s.paying, 0) AS paying, coalesce(s.paid, '0') AS paid, coalesce(s.owed, '0') AS owed
-           FROM tenants t LEFT JOIN sums s ON s.code = t.referral_code
+                coalesce(s.paying, 0) AS paying, coalesce(s.paid, '0') AS paid, coalesce(c.owed, '0') AS owed
+           FROM tenants t
+           LEFT JOIN sums s ON s.code_key = UPPER(TRIM(t.referral_code))
+           LEFT JOIN comm c ON c.code_key = UPPER(TRIM(t.referral_code))
           WHERE t.referral_code IS NOT NULL AND t.referral_code <> ''
-          GROUP BY t.referral_code, s.paying, s.paid, s.owed
+          GROUP BY t.referral_code, s.paying, s.paid, c.owed
           ORDER BY businesses DESC, code ${pageSql(page)}`,
       );
       return {
