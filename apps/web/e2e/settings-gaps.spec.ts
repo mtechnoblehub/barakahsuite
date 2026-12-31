@@ -45,7 +45,7 @@ test('an owner names a payment method, makes it the default, and a receipt uses 
   await page.goto('/accounting/receipts/new');
   await expect(page.getByLabel('Paid by')).toHaveValue(/.+/);
   await expect(page.getByLabel('Paid by').locator('option:checked')).toHaveText('OPay');
-  await page.getByLabel('Customer').selectOption({ label: 'Wallet Customer' });
+  await page.getByLabel('Customer').fill('Wallet Customer');
   await page.getByLabel('Amount (₦)').fill('2,500.00');
   await page.getByRole('button', { name: 'Record receipt' }).click();
   await expect(page).toHaveURL(/\/accounting\/receipts\/[0-9a-f-]{36}$/);
