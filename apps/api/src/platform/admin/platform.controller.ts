@@ -30,7 +30,7 @@ import { PlatformAnalyticsService } from './platform-analytics.service.js';
 import { PlatformOverviewService } from './platform-overview.service.js';
 import { PlatformDbService } from './platform-db.service.js';
 import { PlatformGuard, type StaffRequest } from './platform.guard.js';
-import { need, staffCan } from './staff-permissions.js';
+import { forbidFinancier, isFinancier, need, staffCan } from './staff-permissions.js';
 
 const COOKIE = 'platform_refresh';
 const PATH = '/admin/auth';
@@ -373,12 +373,16 @@ export class PlatformController {
     const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     type Hit = { id: string; type: string; title: string; subtitle: string; href: string };
     const results: Hit[] = [];
+    const financier = isFinancier(s);
+    const scopeClause = financier
+      ? ` AND EXISTS (SELECT 1 FROM financier_assignments fa_s WHERE fa_s.tenant_id = t.id AND fa_s.financier_staff_id = $3::uuid AND fa_s.revoked_at IS NULL AND (fa_s.expires_at IS NULL OR fa_s.expires_at > now()))`
+      : '';
     await this.db.tx(async (tx) => {
       if (can('companies:read')) {
         const r = await tx.query(
           `SELECT t.id, t.name, t.status FROM tenants t
-            WHERE t.name ILIKE $1 OR t.id::text = $2 ORDER BY t.name LIMIT 6`,
-          [like, q],
+            WHERE (t.name ILIKE $1 OR t.id::text = $2)${scopeClause} ORDER BY t.name LIMIT 6`,
+          financier ? [like, q, s.id] : [like, q],
         );
         for (const x of r.rows)
           results.push({
@@ -390,11 +394,14 @@ export class PlatformController {
           });
       }
       if (can('companies:people')) {
+        const pScope = financier
+          ? ` AND EXISTS (SELECT 1 FROM financier_assignments fa_s WHERE fa_s.tenant_id = t.id AND fa_s.financier_staff_id = $2::uuid AND fa_s.revoked_at IS NULL AND (fa_s.expires_at IS NULL OR fa_s.expires_at > now()))`
+          : '';
         const r = await tx.query(
           `SELECT u.id, u.name, u.email, t.id AS tenant_id, t.name AS company
              FROM users u JOIN tenant_users tu ON tu.user_id = u.id JOIN tenants t ON t.id = tu.tenant_id
-            WHERE u.name ILIKE $1 OR u.email ILIKE $1 ORDER BY u.name LIMIT 6`,
-          [like],
+            WHERE (u.name ILIKE $1 OR u.email ILIKE $1)${pScope} ORDER BY u.name LIMIT 6`,
+          financier ? [like, s.id] : [like],
         );
         for (const x of r.rows)
           results.push({
@@ -405,7 +412,7 @@ export class PlatformController {
             href: `/companies/${x.tenant_id}`,
           });
       }
-      if (can('support:tickets')) {
+      if (can('support:tickets') && !financier) {
         const r = await tx.query(
           `SELECT st.id, st.ticket_no, st.subject, t.name AS company FROM support_tickets st
              JOIN tenants t ON t.id = st.tenant_id
@@ -422,11 +429,14 @@ export class PlatformController {
           });
       }
       if (can('funding:review')) {
+        const fScope = financier
+          ? ` AND EXISTS (SELECT 1 FROM financier_assignments fa_s WHERE fa_s.tenant_id = t.id AND fa_s.financier_staff_id = $2::uuid AND fa_s.revoked_at IS NULL AND (fa_s.expires_at IS NULL OR fa_s.expires_at > now()))`
+          : '';
         const r = await tx.query(
           `SELECT fa.id, fa.reference, fa.status, t.name AS company FROM funding_applications fa
              JOIN tenants t ON t.id = fa.tenant_id
-            WHERE fa.reference ILIKE $1 ORDER BY fa.created_at DESC LIMIT 5`,
-          [like],
+            WHERE fa.reference ILIKE $1${fScope} ORDER BY fa.created_at DESC LIMIT 5`,
+          financier ? [like, s.id] : [like],
         );
         for (const x of r.rows)
           results.push({
@@ -449,6 +459,7 @@ export class PlatformController {
   @Get('queue-counts')
   async queueCounts(@Req() req: StaffRequest) {
     const s = req.staff!;
+    if (isFinancier(s)) return { counts: {} };
     const can = (p: Parameters<typeof staffCan>[1]) => staffCan(s.role, p, s.permissions);
     const queues: Array<[string, Parameters<typeof staffCan>[1], string]> = [
       [
@@ -494,6 +505,7 @@ export class PlatformController {
   @UseGuards(PlatformGuard)
   @Get('overview')
   async overview(@Req() req: StaffRequest) {
+    forbidFinancier(req.staff);
     const o = await this.overview_.get();
     // revenue is finance information: only roles that may read finance see it (SEC-14)
     return staffCan(req.staff!.role, 'finance:read', req.staff!.permissions)

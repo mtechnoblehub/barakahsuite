@@ -10,6 +10,7 @@ import { NotificationsModule } from '../../notifications/notifications.module.js
 import { OrgModule } from '../../org/org.module.js';
 import { CompanyDeletionJobs } from './company-deletion.jobs.js';
 import { CompanyOperations } from './company-operations.js';
+import { FinancierScopeService } from './financier-scope.service.js';
 import {
   PlatformActionsController,
   PlatformApprovalsController,
@@ -99,6 +100,7 @@ import { PlatformBlogService } from './platform-blog.service.js';
     PlatformAuditService,
     PlatformDirectoryService,
     PlatformCompaniesService,
+    FinancierScopeService,
     CompanyOperations,
     CompanyDeletionJobs,
     PlatformActionsService,

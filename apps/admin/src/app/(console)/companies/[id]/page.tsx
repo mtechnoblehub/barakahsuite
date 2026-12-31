@@ -9,6 +9,7 @@ import { FinancialRecordsTab } from '@/components/company/financial-records-tab'
 import { NotesTab } from '@/components/company/notes-tab';
 import { PeopleTab } from '@/components/company/people-tab';
 import { AmanahCard } from '@/components/company/amanah-card';
+import { FinancierAssignmentsCard } from '@/components/company/financier-assignments-card';
 import { ApiError, get } from '@/lib/api';
 import { ATTENTION_LABEL, day, LIFECYCLE, naira, relative, when } from '@/lib/companies';
 import type { CompanyDetail } from '@/lib/company-detail';
@@ -42,14 +43,15 @@ function CompanyPage() {
     void load();
   }, [load, permsKey]);
 
+  const isFinancier = staffRole === 'financier';
   const tabs: Array<[TabKey, string]> = d
     ? [
         ['overview', 'Overview'],
         ['financials', 'Financial records'],
         ...(d.people ? [['people', 'People'] as [TabKey, string]] : []),
-        ...(d.billing ? [['billing', 'Billing'] as [TabKey, string]] : []),
+        ...(d.billing && !isFinancier ? [['billing', 'Billing'] as [TabKey, string]] : []),
         ...(d.activity ? [['activity', 'Activity'] as [TabKey, string]] : []),
-        ['notes', 'Notes and follow-ups'],
+        ...(!isFinancier ? [['notes', 'Notes and follow-ups'] as [TabKey, string]] : []),
       ]
     : [];
   const wanted = (params.get('tab') as TabKey | null) ?? 'overview';
@@ -115,7 +117,7 @@ function CompanyPage() {
         </Alert>
       ) : null}
 
-      <ActionBar detail={d} reload={load} />
+      {!isFinancier && <ActionBar detail={d} reload={load} />}
 
       <div className="summary-grid">
         <div className="summary-item">
@@ -325,6 +327,9 @@ function CompanyPage() {
             </Card>
             {staffPerms.includes('funding:review') && (
               <AmanahCard companyId={c.id} superAdmin={staffRole === 'super_admin'} />
+            )}
+            {staffPerms.includes('funding:approve') && (
+              <FinancierAssignmentsCard companyId={c.id} />
             )}
           </div>
         </>

@@ -59,7 +59,14 @@ export default function ConsoleLayout({ children }: { children: ReactNode }) {
   }, [state.status, path]);
   useEffect(() => {
     if (state.status === 'anonymous') router.replace('/login');
-  }, [state.status, router]);
+    else if (
+      state.status === 'ready' &&
+      state.staff.role === 'financier' &&
+      (path === '/' || path === '/overview')
+    ) {
+      router.replace('/companies');
+    }
+  }, [state, path, router]);
 
   if (state.status !== 'ready')
     return (
@@ -68,7 +75,7 @@ export default function ConsoleLayout({ children }: { children: ReactNode }) {
       </div>
     );
   const { staff } = state;
-  const sections = visibleSections(undefined, staff.permissions);
+  const sections = visibleSections(undefined, staff.permissions, staff.role);
   // a business's own page (/companies/<id>) still belongs to its section
   const inSection = (key: string) => path === `/${key}` || path.startsWith(`/${key}/`);
   const here = sections.find((s) => inSection(s.key));
@@ -96,7 +103,7 @@ export default function ConsoleLayout({ children }: { children: ReactNode }) {
               color: 'var(--warning-text)',
             }}
           >
-            Admin
+            {staff.role === 'financier' ? 'Financier' : 'Admin'}
           </span>
         </div>
         <div className="sidebar-nav">

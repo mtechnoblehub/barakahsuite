@@ -125,6 +125,7 @@ const ORDER_SQL: Record<(typeof SORTS)[number], string> = {
 export function filterSql(
   f: CompanyFilters,
   firstParam = 1,
+  financierStaffId?: string,
 ): { where: string; order: string; params: unknown[] } {
   const params: unknown[] = [];
   const p = (v: unknown) => {
@@ -150,6 +151,11 @@ export function filterSql(
   if (f.assignee === 'none') w.push('assignee_id IS NULL');
   else if (f.assignee) w.push(`assignee_id = ${p(f.assignee)}::uuid`);
   if (f.attention) w.push(`(${ATTENTION_SQL[f.attention]})`);
+  if (financierStaffId) {
+    w.push(
+      `EXISTS (SELECT 1 FROM financier_assignments fa WHERE fa.tenant_id = base.id AND fa.financier_staff_id = ${p(financierStaffId)}::uuid AND fa.revoked_at IS NULL AND (fa.expires_at IS NULL OR fa.expires_at > now()))`,
+    );
+  }
   return {
     where: w.length ? `WHERE ${w.join(' AND ')}` : '',
     order: ORDER_SQL[f.sort],

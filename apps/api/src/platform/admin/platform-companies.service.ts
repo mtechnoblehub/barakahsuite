@@ -134,8 +134,9 @@ export class PlatformCompaniesService {
   async list(
     f: CompanyFilters,
     page: { limit: number; offset: number },
+    financierStaffId?: string,
   ): Promise<{ companies: CompanyListRow[]; total: number; more: boolean; counts: CompanyCounts }> {
-    const { where, order, params } = filterSql(f);
+    const { where, order, params } = filterSql(f, 1, financierStaffId);
     return this.db.tx(async (tx) => {
       const n = params.length;
       const rows = await tx.query(
@@ -149,12 +150,15 @@ export class PlatformCompaniesService {
         companies: rows.rows.slice(0, page.limit).map(toRow),
         total,
         more: rows.rows.length > page.limit,
-        counts: await this.counts(tx),
+        counts: await this.counts(tx, financierStaffId),
       };
     });
   }
 
-  private async counts(tx: PTx): Promise<CompanyCounts> {
+  private async counts(tx: PTx, financierStaffId?: string): Promise<CompanyCounts> {
+    const scopeWhere = financierStaffId
+      ? `WHERE EXISTS (SELECT 1 FROM financier_assignments fa WHERE fa.tenant_id = base.id AND fa.financier_staff_id = $1::uuid AND fa.revoked_at IS NULL AND (fa.expires_at IS NULL OR fa.expires_at > now()))`
+      : '';
     const r = (
       await tx.query(
         `${BASE_CTE} SELECT count(*)::int AS "all",
@@ -164,7 +168,8 @@ export class PlatformCompaniesService {
            count(*) FILTER (WHERE lifecycle = 'expired')::int AS expired,
            count(*) FILTER (WHERE lifecycle = 'suspended')::int AS suspended,
            count(*) FILTER (WHERE lifecycle = 'deleted')::int AS deleted
-         FROM base`,
+         FROM base ${scopeWhere}`,
+        financierStaffId ? [financierStaffId] : [],
       )
     ).rows[0];
     return {

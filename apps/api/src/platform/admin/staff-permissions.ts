@@ -98,7 +98,25 @@ export const ROLE_PERMISSIONS: Record<string, ReadonlySet<Permission>> = {
     'funding:review',
     'notes:write',
   ]),
+  financier: new Set<Permission>([
+    'companies:read',
+    'companies:people',
+    'companies:activity',
+    'funding:review',
+    'kyc:review',
+  ]),
 };
+
+/** Financiers are strictly scoped to businesses explicitly assigned to them. */
+export const isFinancier = (staff?: { role?: string } | null): boolean =>
+  staff?.role === 'financier';
+
+export function forbidFinancier(
+  staff?: { role?: string } | null,
+  message = 'Financier accounts may only access their assigned businesses',
+): void {
+  if (isFinancier(staff)) throw new DomainError('FORBIDDEN', 403, message);
+}
 
 export const staffCan = (role: string, p: Permission, permissions?: readonly string[]): boolean =>
   permissions ? permissions.includes(p) : (ROLE_PERMISSIONS[role]?.has(p) ?? false);

@@ -19,6 +19,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { act, ApiError, download, get, qs } from '@/lib/api';
+import { useSession } from '@/lib/session';
 import {
   type Alerts,
   ATTENTION_LABEL,
@@ -139,14 +140,19 @@ function CompaniesList() {
   }, [addOpen]);
   const pickedPartner = partnerOpts?.find((o) => o.referralCode === partnerCode);
 
+  const { state: sessionState } = useSession();
+  const isFinancier = sessionState.status === 'ready' && sessionState.staff.role === 'financier';
+
   useEffect(() => {
     get<Facets>('/admin/companies/facets')
       .then(setFacets)
       .catch(() => undefined);
-    get<Alerts>('/admin/companies/alerts')
-      .then(setAlerts)
-      .catch(() => undefined);
-  }, []);
+    if (!isFinancier) {
+      get<Alerts>('/admin/companies/alerts')
+        .then(setAlerts)
+        .catch(() => undefined);
+    }
+  }, [isFinancier]);
   useEffect(() => {
     let live = true;
     setError(null);
@@ -223,28 +229,34 @@ function CompaniesList() {
   return (
     <>
       <PageHead
-        title="Companies"
-        sub="Every business on the platform. Open one to see its people, plan and billing."
+        title={isFinancier ? 'Assigned businesses' : 'Companies'}
+        sub={
+          isFinancier
+            ? 'Businesses explicitly assigned to you for financing due diligence.'
+            : 'Every business on the platform. Open one to see its people, plan and billing.'
+        }
         actions={
-          <div className="actions">
-            <Button onClick={() => setAddOpen(true)}>Add company</Button>
-            <Link className="btn btn-secondary" href="/companies/locations">
-              <Icon name="map-pin" size="sm" /> By location
-            </Link>
-            {data?.permissions.includes('companies:close') && (
-              <Link className="btn btn-secondary" href="/companies/unverified">
-                <Icon name="users" size="sm" /> Unverified accounts
+          isFinancier ? undefined : (
+            <div className="actions">
+              <Button onClick={() => setAddOpen(true)}>Add company</Button>
+              <Link className="btn btn-secondary" href="/companies/locations">
+                <Icon name="map-pin" size="sm" /> By location
               </Link>
-            )}
-            {data?.permissions.includes('subscriptions:manage') && (
-              <Button variant="secondary" onClick={() => setFreeAllOpen(true)}>
-                <Icon name="calendar" size="sm" /> Free time for everyone
+              {data?.permissions.includes('companies:close') && (
+                <Link className="btn btn-secondary" href="/companies/unverified">
+                  <Icon name="users" size="sm" /> Unverified accounts
+                </Link>
+              )}
+              {data?.permissions.includes('subscriptions:manage') && (
+                <Button variant="secondary" onClick={() => setFreeAllOpen(true)}>
+                  <Icon name="calendar" size="sm" /> Free time for everyone
+                </Button>
+              )}
+              <Button variant="secondary" loading={exporting} onClick={() => void exportCsv()}>
+                <Icon name="download" size="sm" /> Export spreadsheet
               </Button>
-            )}
-            <Button variant="secondary" loading={exporting} onClick={() => void exportCsv()}>
-              <Icon name="download" size="sm" /> Export spreadsheet
-            </Button>
-          </div>
+            </div>
+          )
         }
       />
 

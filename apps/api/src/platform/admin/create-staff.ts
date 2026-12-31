@@ -4,7 +4,13 @@ import { encrypt } from '../../auth/crypto.js';
 import { checkPasswordPolicy, hashPassword } from '../../auth/password.js';
 import { base32Encode, newTotpSecret, otpauthUrl } from '../../auth/totp.js';
 
-export const STAFF_ROLES = ['super_admin', 'support', 'kyc_reviewer', 'finance'] as const;
+export const STAFF_ROLES = [
+  'super_admin',
+  'support',
+  'kyc_reviewer',
+  'finance',
+  'financier',
+] as const;
 export type StaffRole = string;
 
 export function generatePassword(): string {

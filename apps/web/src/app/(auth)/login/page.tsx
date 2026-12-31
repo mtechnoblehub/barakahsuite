@@ -131,7 +131,7 @@ function LoginForm() {
           </>
         )}
         <Button type="submit" loading={s.pending} disabled={!hydrated}>
-          {mfaToken ? t('login.verify') : t('logIn')}
+          <span>{mfaToken ? t('login.verify') : t('logIn')}</span>
         </Button>
       </form>
     </AuthLayout>

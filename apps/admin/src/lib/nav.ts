@@ -325,11 +325,18 @@ export const showUpcoming = (
 export const visibleSections = (
   upcoming = showUpcoming(),
   permissions?: readonly string[],
-): Section[] =>
-  SECTIONS.filter(
+  role?: string,
+): Section[] => {
+  if (role === 'financier') {
+    return SECTIONS.filter((s) => s.key === 'companies' || s.key === 'funding').map((s) =>
+      s.key === 'companies' ? { ...s, label: 'Assigned businesses', short: 'Businesses' } : s,
+    );
+  }
+  return SECTIONS.filter(
     (s) =>
       (s.built || upcoming) &&
       (!s.permission || !permissions || permissions.includes(s.permission)),
   );
+};
 
 export const sectionOf = (key: string) => SECTIONS.find((s) => s.key === key);

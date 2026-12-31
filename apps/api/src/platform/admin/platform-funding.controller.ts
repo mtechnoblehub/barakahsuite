@@ -35,9 +35,10 @@ import { DomainError } from '../../common/domain-error.js';
 import { Public } from '../../common/public.decorator.js';
 import { ZodValidationPipe } from '../../common/zod.pipe.js';
 import { FundingService } from '../../funding/funding.service.js';
+import { FinancierScopeService } from './financier-scope.service.js';
 import { PlatformFundingService } from './platform-funding.service.js';
 import { PlatformGuard, type StaffRequest } from './platform.guard.js';
-import { need } from './staff-permissions.js';
+import { forbidFinancier, isFinancier, need } from './staff-permissions.js';
 import { readPage } from './paging.js';
 
 const uuid = new ParseUUIDPipe();
@@ -111,16 +112,18 @@ export class PlatformFundingController {
     @Inject(PlatformFundingService) private readonly afcr: PlatformFundingService,
     @Inject(FundingService) private readonly flow: FundingService,
     @Inject(AttachmentsService) private readonly attachments: AttachmentsService,
+    @Inject(FinancierScopeService) private readonly financierScope: FinancierScopeService,
   ) {}
 
   // ---- An Amanah score set by a super admin ----------------------------------
 
   @Get('amanah/:tenantId')
-  amanahStanding(
+  async amanahStanding(
     @Req() req: StaffRequest,
     @Param('tenantId', new ParseUUIDPipe()) tenantId: string,
   ) {
     need(req.staff!, 'funding:review');
+    await this.financierScope.assertCompanyAccess(req.staff!, tenantId);
     return this.afcr.amanahStanding(tenantId);
   }
 
@@ -163,7 +166,7 @@ export class PlatformFundingController {
   }
 
   @Get('applications')
-  listApplications(
+  async listApplications(
     @Req() req: StaffRequest,
     @Query('product') product?: string,
     @Query('status') status?: string,
@@ -172,11 +175,15 @@ export class PlatformFundingController {
     @Query('q') q?: string,
   ) {
     need(req.staff!, 'funding:review');
-    return this.flow.adminListApplications({ product, status, from, to, q });
+    const res = await this.flow.adminListApplications({ product, status, from, to, q });
+    if (!isFinancier(req.staff)) return res;
+    const allowed = new Set(await this.financierScope.assignedTenantIds(req.staff!.id));
+    const filtered = res.applications.filter((a) => allowed.has(a.tenantId));
+    return { ...res, applications: filtered };
   }
 
   @Get('afcr-applications')
-  listAfcrApplications(
+  async listAfcrApplications(
     @Req() req: StaffRequest,
     @Query('status') status = 'all',
     @Query('limit') limit?: string,
@@ -184,15 +191,21 @@ export class PlatformFundingController {
   ) {
     need(req.staff!, 'funding:review');
     const page = readPage(limit, offset);
-    return this.afcr
-      .listApplications(status, page)
-      .then((r) => ({ applications: r.rows, total: r.total, ...page }));
+    const r = await this.afcr.listApplications(status, page);
+    if (!isFinancier(req.staff)) return { applications: r.rows, total: r.total, ...page };
+    const allowed = new Set(await this.financierScope.assignedTenantIds(req.staff!.id));
+    const rows = r.rows.filter((a: { tenantId?: string; tenant_id?: string }) =>
+      allowed.has(a.tenantId ?? a.tenant_id ?? ''),
+    );
+    return { applications: rows, total: rows.length, ...page };
   }
 
   @Get('applications/:id')
-  getApplication(@Req() req: StaffRequest, @Param('id', uuid) id: string) {
+  async getApplication(@Req() req: StaffRequest, @Param('id', uuid) id: string) {
     need(req.staff!, 'funding:review');
-    return this.flow.adminGetApplication(id);
+    const detail = await this.flow.adminGetApplication(id);
+    await this.financierScope.assertCompanyAccess(req.staff!, detail.application.tenantId);
+    return detail;
   }
 
   @Get('applications/:id/attachments/:attId')
@@ -204,6 +217,7 @@ export class PlatformFundingController {
   ) {
     need(req.staff!, 'funding:review');
     const detail = await this.flow.adminGetApplication(id);
+    await this.financierScope.assertCompanyAccess(req.staff!, detail.application.tenantId);
     const f = await this.attachments.downloadForTenant(
       detail.application.tenantId,
       'funding_application',
@@ -224,6 +238,7 @@ export class PlatformFundingController {
   @HttpCode(200)
   startReview(@Req() req: StaffRequest, @Param('id', uuid) id: string) {
     need(req.staff!, 'funding:review');
+    forbidFinancier(req.staff);
     return this.flow.adminStartReview({ id: req.staff!.id, name: req.staff!.name }, id, req.ip);
   }
 

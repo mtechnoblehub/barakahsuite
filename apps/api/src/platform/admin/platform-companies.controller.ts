@@ -1,9 +1,12 @@
 import {
+  Body,
   Controller,
+  Delete,
   Get,
   Inject,
   Param,
   ParseUUIDPipe,
+  Post,
   Query,
   Req,
   Res,
@@ -15,9 +18,18 @@ import { z } from 'zod';
 import { Public } from '../../common/public.decorator.js';
 import { ZodValidationPipe } from '../../common/zod.pipe.js';
 import { companyFilters } from './company-filters.js';
+import { FinancierScopeService } from './financier-scope.service.js';
 import { PlatformCompaniesService } from './platform-companies.service.js';
 import { PlatformGuard, type StaffRequest } from './platform.guard.js';
-import { need, permissionsOf } from './staff-permissions.js';
+import { forbidFinancier, isFinancier, need, permissionsOf } from './staff-permissions.js';
+
+const assignFinancierBody = z
+  .object({
+    financierStaffId: z.string().uuid(),
+    expiresAt: z.string().datetime().optional(),
+    notes: z.string().trim().max(400).optional(),
+  })
+  .strict();
 
 const paging = {
   limit: z.coerce.number().int().min(1).max(100).default(25),
@@ -47,6 +59,7 @@ const activityQuery = z
 export class PlatformCompaniesController {
   constructor(
     @Inject(PlatformCompaniesService) private readonly companies: PlatformCompaniesService,
+    @Inject(FinancierScopeService) private readonly financierScope: FinancierScopeService,
   ) {}
 
   @Get('companies')
@@ -57,14 +70,16 @@ export class PlatformCompaniesController {
     need(req.staff!, 'companies:read');
     const { limit, offset, ...f } = q;
     if (f.assignee === 'me') f.assignee = req.staff!.id;
+    const financierId = isFinancier(req.staff) ? req.staff!.id : undefined;
     return this.companies
-      .list(f, { limit, offset })
+      .list(f, { limit, offset }, financierId)
       .then((r) => ({ ...r, permissions: permissionsOf(req.staff!.role, req.staff!.permissions) }));
   }
 
   @Get('companies/facets')
   facets(@Req() req: StaffRequest) {
     need(req.staff!, 'companies:read');
+    if (isFinancier(req.staff)) return { plans: [], states: [], tags: [], staff: [] };
     return this.companies.facets();
   }
 
@@ -81,12 +96,14 @@ export class PlatformCompaniesController {
     @Req() req: StaffRequest,
   ) {
     need(req.staff!, 'companies:read');
+    forbidFinancier(req.staff);
     return this.companies.locations(q.state);
   }
 
   @Get('companies/alerts')
   alerts(@Req() req: StaffRequest) {
     need(req.staff!, 'companies:read');
+    forbidFinancier(req.staff);
     return this.companies.alerts();
   }
 
@@ -97,6 +114,7 @@ export class PlatformCompaniesController {
     @Res({ passthrough: true }) res: Response,
   ) {
     need(req.staff!, 'companies:read');
+    forbidFinancier(req.staff);
     if (f.assignee === 'me') f.assignee = req.staff!.id;
     const csv = await this.companies.exportCsv(req.staff!, f, req.ip);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -108,12 +126,45 @@ export class PlatformCompaniesController {
     return csv;
   }
 
+  @Get('financiers')
+  listFinanciers(@Req() req: StaffRequest) {
+    need(req.staff!, 'funding:approve');
+    return this.financierScope.listFinanciers();
+  }
+
+  @Get('companies/:id/financiers')
+  listCompanyFinanciers(@Param('id', uuid) id: string, @Req() req: StaffRequest) {
+    need(req.staff!, 'funding:approve');
+    return this.financierScope.listForCompany(id);
+  }
+
+  @Post('companies/:id/financiers')
+  assignFinancier(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(assignFinancierBody)) body: z.infer<typeof assignFinancierBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'funding:approve');
+    return this.financierScope.assign(req.staff!, id, body, req.ip);
+  }
+
+  @Delete('companies/:id/financiers/:assignmentId')
+  revokeFinancier(
+    @Param('id', uuid) id: string,
+    @Param('assignmentId', uuid) assignmentId: string,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'funding:approve');
+    return this.financierScope.revoke(req.staff!, id, assignmentId, req.ip);
+  }
+
   @Get('companies/:id/activity')
-  activity(
+  async activity(
     @Param('id', uuid) id: string,
     @Query(new ZodValidationPipe(activityQuery)) q: z.infer<typeof activityQuery>,
     @Req() req: StaffRequest,
   ) {
+    await this.financierScope.assertCompanyAccess(req.staff!, id);
     const { section, ...rest } = q;
     return this.companies.activityPage(req.staff!, id, section, rest);
   }
@@ -125,6 +176,7 @@ export class PlatformCompaniesController {
     @Res({ passthrough: true }) res: Response,
   ) {
     need(req.staff!, 'companies:read');
+    await this.financierScope.assertCompanyAccess(req.staff!, id);
     const out = await this.companies.exportFinancialRecordsCsv(req.staff!, id, req.ip);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
@@ -133,14 +185,16 @@ export class PlatformCompaniesController {
   }
 
   @Get('companies/:id/financial-records')
-  financialRecords(@Param('id', uuid) id: string, @Req() req: StaffRequest) {
+  async financialRecords(@Param('id', uuid) id: string, @Req() req: StaffRequest) {
     need(req.staff!, 'companies:read');
+    await this.financierScope.assertCompanyAccess(req.staff!, id);
     return this.companies.financialRecords(req.staff!, id, req.ip);
   }
 
   @Get('companies/:id')
-  detail(@Param('id', uuid) id: string, @Req() req: StaffRequest) {
+  async detail(@Param('id', uuid) id: string, @Req() req: StaffRequest) {
     need(req.staff!, 'companies:read');
+    await this.financierScope.assertCompanyAccess(req.staff!, id);
     return this.companies.detail(req.staff!, id, req.ip);
   }
 }

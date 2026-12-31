@@ -110,6 +110,7 @@ export const ROLE_LABEL: Record<string, string> = {
   support: 'Support',
   kyc_reviewer: 'KYC reviewer',
   finance: 'Finance',
+  financier: 'Financier',
 };
 export const roleLabel = (role: string) =>
   ROLE_LABEL[role] ?? role.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());

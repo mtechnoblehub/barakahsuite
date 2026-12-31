@@ -33,7 +33,12 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const locale = await getLocale();
   const t = await getTranslations('meta');
   return (
-    <html {...htmlLangAttrs(locale)} suppressHydrationWarning>
+    <html
+      {...htmlLangAttrs(locale)}
+      translate="no"
+      className="notranslate"
+      suppressHydrationWarning
+    >
       <head>
         <ThemeScript nonce={nonce} />
       </head>

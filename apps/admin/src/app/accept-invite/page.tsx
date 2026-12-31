@@ -22,6 +22,7 @@ const ROLE: Record<string, string> = {
   super_admin: 'Super admin',
   support: 'Support',
   kyc_reviewer: 'KYC reviewer',
+  financier: 'Financier',
   finance: 'Finance',
 };
 
