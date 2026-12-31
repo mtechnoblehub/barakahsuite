@@ -63,7 +63,8 @@ Evidence names a test file in `apps/api/test`. "P1" to "P14" stand for `accounti
 | Backdating stock out to before it came in | Refused in the same way |
 | Refunding more than was paid | Refused |
 | Posting cut off halfway | Nothing is saved |
-| Personal spending | Recorded as drawings when the user chooses that account |
+| Personal spending | Recorded as drawings, on the Owner's money page or when the user chooses that account |
+| Capital, drawings and dividends | Owner's money page. Money out and dividends wait for a second person when there is one. A dividend cannot be more than the profit |
 | Using another business's entry | "Not found" |
 | Leaving out an exchange rate | Refused, unless a rate is saved for that day or before it |
 | Skipping approval | Refused |

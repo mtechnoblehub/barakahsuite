@@ -22,6 +22,9 @@ export const REQUEST_LABELS = {
   deferred_tax: 'Deferred tax',
   acquisition: 'Company acquisition',
   acquisition_link: 'Acquisition added to the group statements',
+  owner_money_out: 'Money taken out by an owner',
+  dividend: 'Dividend',
+  dividend_payment: 'Dividend payment',
 } as const;
 export type RequestKind = keyof typeof REQUEST_LABELS;
 
@@ -35,6 +38,9 @@ const PERMISSION: Record<RequestKind, string> = {
   deferred_tax: 'accounting:journal:approve',
   acquisition: 'accounting:period:approve',
   acquisition_link: 'accounting:period:approve',
+  owner_money_out: 'accounting:journal:approve',
+  dividend: 'accounting:journal:approve',
+  dividend_payment: 'accounting:journal:approve',
 };
 
 type Run = (tx: Tx, a: Actor, payload: never) => Promise<object>;

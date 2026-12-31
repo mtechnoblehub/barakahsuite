@@ -15,7 +15,10 @@ export type PostingRequestKind =
   | 'tax_accrual'
   | 'deferred_tax'
   | 'acquisition'
-  | 'acquisition_link';
+  | 'acquisition_link'
+  | 'owner_money_out'
+  | 'dividend'
+  | 'dividend_payment';
 
 interface PostingRequest {
   id: string;

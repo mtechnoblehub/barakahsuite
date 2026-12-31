@@ -797,9 +797,10 @@ export class TaxComplianceService {
   /** Detailed VAT & WHT registers (Receivable, Payable, Received, Paid) for Tax Compliance & NRS. */
   registers(tenantId: string) {
     return this.db.forTenant(tenantId, async (tx) => {
-      const [invoices, bills, supplierWht, taxPmts, ledger] = await Promise.all([
-        tx.query(
-          `SELECT i.id, i.number, i.issue_date::text AS d, c.name AS party,
+      const [invoices, bills, supplierWht, taxPmts, refunds, dividendWht, ledger] =
+        await Promise.all([
+          tx.query(
+            `SELECT i.id, i.number, i.issue_date::text AS d, c.name AS party,
                   i.total, i.vat_total, i.wht_total, i.vat_withheld, i.vat_withheld_total,
                   COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.tenant_id = i.tenant_id AND a.invoice_id = i.id), 0) AS paid_amount
              FROM sales_invoices i
@@ -808,9 +809,9 @@ export class TaxComplianceService {
               AND (i.vat_total > 0 OR i.wht_total > 0 OR i.vat_withheld_total > 0)
             ORDER BY i.issue_date DESC, i.created_at DESC
             LIMIT 200`,
-        ),
-        tx.query(
-          `SELECT b.id, COALESCE(b.number, b.supplier_ref, 'BILL') AS number,
+          ),
+          tx.query(
+            `SELECT b.id, COALESCE(b.number, b.supplier_ref, 'BILL') AS number,
                   b.bill_date::text AS d, c.name AS party,
                   b.total, b.vat_total,
                   COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.tenant_id = b.tenant_id AND a.bill_id = b.id), 0) AS paid_amount
@@ -819,33 +820,48 @@ export class TaxComplianceService {
             WHERE b.status = 'posted' AND b.vat_total > 0
             ORDER BY b.bill_date DESC, b.created_at DESC
             LIMIT 200`,
-        ),
-        tx.query(
-          `SELECT p.id, p.number, p.payment_date::text AS d, c.name AS party,
+          ),
+          tx.query(
+            `SELECT p.id, p.number, p.payment_date::text AS d, c.name AS party,
                   p.wht_total, p.reference
              FROM supplier_payments p
              JOIN contacts c ON c.id = p.contact_id
             WHERE p.status = 'posted' AND p.wht_total > 0
             ORDER BY p.payment_date DESC, p.created_at DESC
             LIMIT 200`,
-        ),
-        tx.query(
-          `SELECT t.id, t.number, t.tax, t.paid_date::text AS d, t.period,
+          ),
+          tx.query(
+            `SELECT t.id, t.number, t.tax, t.paid_date::text AS d, t.period,
                   t.amount, t.settled, t.reference, t.method
              FROM tax_payments t
             WHERE t.status = 'posted' AND t.tax IN ('vat', 'wht')
             ORDER BY t.paid_date DESC, t.created_at DESC
             LIMIT 200`,
-        ),
-        tx.query(
-          `SELECT m.key, COALESCE(SUM(l.debit - l.credit), 0) AS net
+          ),
+          tx.query(
+            `SELECT t.id, t.number, t.source, t.received_date::text AS d, t.period, t.amount, t.reference
+             FROM tax_refunds t
+            WHERE t.status = 'posted'
+              AND t.source IN ('VAT_INPUT', 'VAT_WITHHELD', 'VAT_OUTPUT', 'WHT_RECEIVABLE', 'WHT_PAYABLE')
+            ORDER BY t.received_date DESC, t.created_at DESC
+            LIMIT 200`,
+          ),
+          tx.query(
+            `SELECT o.id, o.number, o.entry_date::text AS d, o.person, o.wht
+             FROM owner_entries o
+            WHERE o.status = 'posted' AND o.wht > 0
+            ORDER BY o.entry_date DESC, o.created_at DESC
+            LIMIT 200`,
+          ),
+          tx.query(
+            `SELECT m.key, COALESCE(SUM(l.debit - l.credit), 0) AS net
              FROM account_mappings m
              LEFT JOIN journal_lines l ON l.account_id = m.account_id AND l.tenant_id = m.tenant_id
             WHERE m.key = ANY($1::text[])
             GROUP BY m.key`,
-          [['VAT_INPUT', 'VAT_WITHHELD', 'VAT_OUTPUT', 'WHT_RECEIVABLE', 'WHT_PAYABLE']],
-        ),
-      ]);
+            [['VAT_INPUT', 'VAT_WITHHELD', 'VAT_OUTPUT', 'WHT_RECEIVABLE', 'WHT_PAYABLE']],
+          ),
+        ]);
 
       const netMap = new Map(ledger.rows.map((r) => [r.key as string, BigInt(r.net)]));
       const pos = (v: bigint) => (v > 0n ? v : 0n).toString();
@@ -855,7 +871,13 @@ export class TaxComplianceService {
         date: string;
         number: string;
         party: string;
-        sourceType: 'invoice' | 'bill' | 'supplier_payment' | 'tax_payment';
+        sourceType:
+          | 'invoice'
+          | 'bill'
+          | 'supplier_payment'
+          | 'tax_payment'
+          | 'tax_refund'
+          | 'owner_entry';
         sourceId: string;
         amountKobo: string;
         status: string;
@@ -1022,6 +1044,33 @@ export class TaxComplianceService {
         if (tp.tax === 'vat') vatPaid.push(row);
         else if (tp.tax === 'wht') whtPaid.push(row);
       }
+
+      for (const t of refunds.rows)
+        ((t.source as string).startsWith('VAT') ? vatReceived : whtReceived).push({
+          id: `tr-${t.id}`,
+          date: t.d as string,
+          number: t.number as string,
+          party: 'NRS / Tax Authority',
+          sourceType: 'tax_refund',
+          sourceId: t.id as string,
+          amountKobo: String(t.amount),
+          status: 'paid',
+          note: ['Refund', t.period && `Period: ${t.period}`, t.reference && `Ref: ${t.reference}`]
+            .filter(Boolean)
+            .join(' · '),
+        });
+      for (const o of dividendWht.rows)
+        whtPayable.push({
+          id: `own-wpay-${o.id}`,
+          date: o.d as string,
+          number: o.number as string,
+          party: (o.person as string | null) ?? 'Shareholders',
+          sourceType: 'owner_entry',
+          sourceId: o.id as string,
+          amountKobo: String(o.wht),
+          status: 'posted',
+          note: 'WHT kept back from a dividend',
+        });
 
       const sum = (rows: Row[]) =>
         rows.reduce((acc, r) => acc + BigInt(r.amountKobo), 0n).toString();

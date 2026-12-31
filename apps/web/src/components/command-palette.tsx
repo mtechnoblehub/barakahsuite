@@ -243,7 +243,7 @@ const COMMANDS: CommandItem[] = [
   },
   {
     id: 'supplier-payments',
-    label: 'Payments out',
+    label: 'Supplier payments',
     group: 'Accounting',
     href: '/accounting/supplier-payments',
     icon: 'banknote',

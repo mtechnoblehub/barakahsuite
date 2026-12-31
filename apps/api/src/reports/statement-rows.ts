@@ -364,7 +364,8 @@ export function classifyCash(l: Omit<CashLine, 'amount' | 'accountId' | 'code' |
       return { section: 'investing', key: null };
     if (l.type === 'equity' || by === 'financing') return { section: 'financing', key: null };
   }
-  if (l.sourceType === 'tax_payment') return { section: 'operating', key: 'tax' };
+  if (l.sourceType === 'tax_payment' || l.sourceType === 'tax_refund')
+    return { section: 'operating', key: 'tax' };
   if (CUSTOMER_SOURCES.has(l.sourceType)) return { section: 'operating', key: 'customers' };
   if (SUPPLIER_SOURCES.has(l.sourceType) && l.type !== 'expense')
     return { section: 'operating', key: 'suppliers' };

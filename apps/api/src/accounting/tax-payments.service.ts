@@ -1,6 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { type Tax, TAX_KEYS, TAXES, type taxPaymentSchema } from '@barakah/contracts';
+import {
+  type Tax,
+  TAX_KEYS,
+  TAX_REFUND_SOURCE_KEYS,
+  TAX_REFUND_SOURCES,
+  TAXES,
+  type taxPaymentSchema,
+  type TaxRefundSource,
+  type taxRefundSchema,
+} from '@barakah/contracts';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
@@ -27,7 +36,12 @@ export class TaxPaymentsService {
 
   /** Net debit on the account behind each posting name; 0 where the business has none yet. */
   private async balances(tx: Tx): Promise<(key: string) => bigint> {
-    const keys = TAX_KEYS.flatMap((t) => [TAXES[t].key, ...TAXES[t].credits]);
+    const keys = [
+      ...new Set<string>([
+        ...TAX_KEYS.flatMap((t) => [TAXES[t].key, ...TAXES[t].credits]),
+        ...TAX_REFUND_SOURCE_KEYS,
+      ]),
+    ];
     const r = await tx.query(
       `SELECT m.key, COALESCE(SUM(l.debit - l.credit),0) AS net FROM account_mappings m
          LEFT JOIN journal_lines l ON l.account_id = m.account_id AND l.tenant_id = m.tenant_id
@@ -61,6 +75,26 @@ export class TaxPaymentsService {
     }));
   }
 
+  private async refunds(tx: Tx, id?: string) {
+    const r = await tx.query(
+      `SELECT t.*, t.received_date::text AS d FROM tax_refunds t WHERE $1::uuid IS NULL OR t.id=$1
+        ORDER BY t.received_date DESC, t.created_at DESC LIMIT 100`,
+      [id ?? null],
+    );
+    return r.rows.map((x) => ({
+      id: x.id as string,
+      number: x.number as string,
+      source: x.source as TaxRefundSource,
+      label: TAX_REFUND_SOURCES[x.source as TaxRefundSource],
+      date: x.d as string,
+      period: x.period as string | null,
+      amount: String(x.amount),
+      reference: x.reference as string | null,
+      status: x.status as 'posted' | 'reversed',
+      entryId: x.entry_id as string,
+    }));
+  }
+
   overview(tenantId: string) {
     return this.db.forTenant(tenantId, async (tx) => {
       const net = await this.balances(tx);
@@ -73,6 +107,12 @@ export class TaxPaymentsService {
           credits: TAXES[tax].credits.map((key) => ({ key, available: pos(net(key)) })),
         })),
         payments: await this.history(tx),
+        refundable: TAX_REFUND_SOURCE_KEYS.map((key) => ({
+          key,
+          label: TAX_REFUND_SOURCES[key],
+          available: pos(net(key)),
+        })).filter((x) => x.available !== '0'),
+        refunds: await this.refunds(tx),
       };
     });
   }
@@ -180,6 +220,97 @@ export class TaxPaymentsService {
         summary: `Tax payment ${t.number} reversed: ${reason}`,
       });
       return (await this.history(tx, id))[0]!;
+    });
+  }
+
+  /** Money the tax authority paid back. It uses up the credit it came from, and is never income. */
+  async refund(a: Actor, i: z.infer<typeof taxRefundSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      // the same lock as paying tax: a credit must not be used against a payment and refunded at once
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`tax-payment:${a.tenantId}`]);
+      const amount = BigInt(i.amount);
+      if (amount <= 0n) throw fail('INVALID_AMOUNT', 422, 'The amount must be above zero');
+      const net = (await this.balances(tx))(i.source);
+      const available = net > 0n ? net : 0n;
+      if (amount > available)
+        throw fail(
+          'MORE_THAN_REFUNDABLE',
+          409,
+          `The books show only ${formatNaira(available)} to get back there`,
+        );
+      const id = randomUUID();
+      const number = await nextNumber(tx, a.tenantId, 'tax_refund', 'TRF-');
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: i.date,
+        sourceType: 'tax_refund',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `Tax refund ${number}: ${TAX_REFUND_SOURCES[i.source]}${i.period ? ` for ${i.period}` : ''}`,
+        postedBy: a.userId,
+        journalType: 'J25',
+        lines: [
+          {
+            ...holding(i.method as Method, await bankCodeFor(tx, i.method, i.bankAccountId)),
+            debit: amount,
+          },
+          { accountKey: i.source, credit: amount },
+        ],
+      });
+      await tx.query(
+        `INSERT INTO tax_refunds (id, tenant_id, number, source, received_date, period, amount, method, bank_account_id, reference, entry_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          i.source,
+          i.date,
+          i.period || null,
+          amount.toString(),
+          i.method,
+          i.bankAccountId ?? null,
+          i.reference || null,
+          entry.id,
+          a.userId,
+        ],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'tax_refunded',
+        category: 'financial',
+        entityType: 'tax_refund',
+        entityId: id,
+        summary: `Tax refund ${number} received: ${TAX_REFUND_SOURCES[i.source]}`,
+        changes: { amount: { from: null, to: amount.toString() } },
+      });
+      return (await this.refunds(tx, id))[0]!;
+    });
+  }
+
+  async reverseRefund(a: Actor, id: string, reason: string) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const t = (await tx.query(`SELECT * FROM tax_refunds WHERE id=$1 FOR UPDATE`, [id])).rows[0];
+      if (!t) throw fail('TAX_REFUND_NOT_FOUND', 404, 'Tax refund not found');
+      if (t.status === 'reversed')
+        throw fail('ALREADY_REVERSED', 409, 'This refund has already been reversed');
+      const rev = await this.posting.reverse(tx, a.tenantId, t.entry_id, {
+        entryDate: lagosDate(this.clock.now()),
+        memo: `Reversal of ${t.number}: ${reason}`,
+        postedBy: a.userId,
+      });
+      await tx.query(
+        `UPDATE tax_refunds SET status='reversed', reversal_entry_id=$2, reversal_reason=$3 WHERE id=$1`,
+        [id, rev.id, reason],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'tax_refund_reversed',
+        category: 'financial',
+        entityType: 'tax_refund',
+        entityId: id,
+        summary: `Tax refund ${t.number} reversed: ${reason}`,
+      });
+      return (await this.refunds(tx, id))[0]!;
     });
   }
 }

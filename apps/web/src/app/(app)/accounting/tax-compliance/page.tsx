@@ -86,7 +86,13 @@ interface TaxRegisterRow {
   date: string;
   number: string;
   party: string;
-  sourceType: 'invoice' | 'bill' | 'supplier_payment' | 'tax_payment';
+  sourceType:
+    | 'invoice'
+    | 'bill'
+    | 'supplier_payment'
+    | 'tax_payment'
+    | 'tax_refund'
+    | 'owner_entry';
   sourceId: string;
   amountKobo: string;
   status: string;
@@ -160,6 +166,7 @@ function sourceHref(r: TaxRegisterRow): string {
   if (r.sourceType === 'invoice') return `/accounting/invoices/${r.sourceId}`;
   if (r.sourceType === 'bill') return `/accounting/bills/${r.sourceId}`;
   if (r.sourceType === 'supplier_payment') return `/accounting/supplier-payments/${r.sourceId}`;
+  if (r.sourceType === 'owner_entry') return '/accounting/owner-money';
   return '/accounting/tax';
 }
 

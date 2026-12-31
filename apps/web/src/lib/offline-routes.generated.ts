@@ -24,6 +24,7 @@ export const APP_PAGES: readonly string[] = [
   '/accounting/management',
   '/accounting/marketplaces',
   '/accounting/memorandum',
+  '/accounting/owner-money',
   '/accounting/petty-cash',
   '/accounting/quick-sale',
   '/accounting/receipts',

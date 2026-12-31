@@ -31,6 +31,7 @@ export * from './investments.js';
 export * from './partner-training.js';
 export * from './locations.js';
 export * from './settlement.js';
+export * from './owner-money.js';
 export * from './financing.js';
 export * from './adjustments.js';
 export * from './selling.js';

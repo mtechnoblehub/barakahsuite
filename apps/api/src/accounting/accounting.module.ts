@@ -42,6 +42,7 @@ import { PeriodsService } from './periods.service.js';
 import { JournalsService } from './journals.service.js';
 import { SalesService } from './sales.service.js';
 import { MoneyController } from './money.controller.js';
+import { OwnerMoneyService } from './owner-money.service.js';
 import { RefundsService } from './refunds.service.js';
 import { SettlementsService } from './settlements.service.js';
 import { TaxPaymentsService } from './tax-payments.service.js';
@@ -136,6 +137,7 @@ import { PostingRequestsService } from './posting-requests.service.js';
     RefundsService,
     SettlementsService,
     TaxPaymentsService,
+    OwnerMoneyService,
     AdjustmentsService,
     LandedCostsService,
     RecurringDocumentsService,

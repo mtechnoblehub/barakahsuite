@@ -105,7 +105,7 @@ export class ReportsService {
       const mv = async (key: string, payments = true) => {
         const r = (
           await tx.query(
-            `SELECT COALESCE(SUM(jl.debit),0) AS d, COALESCE(SUM(jl.credit),0) AS c FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN account_mappings am ON am.account_id = jl.account_id AND am.key=$3 WHERE je.entry_date BETWEEN $1::date AND $2::date AND ($4 OR je.source_type <> 'tax_payment')`,
+            `SELECT COALESCE(SUM(jl.debit),0) AS d, COALESCE(SUM(jl.credit),0) AS c FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN account_mappings am ON am.account_id = jl.account_id AND am.key=$3 WHERE je.entry_date BETWEEN $1::date AND $2::date AND ($4 OR je.source_type NOT IN ('tax_payment','tax_refund'))`,
             [from, to, key, payments],
           )
         ).rows[0];

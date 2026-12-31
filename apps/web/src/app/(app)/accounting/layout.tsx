@@ -124,7 +124,7 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
       {
         key: 'paymentsOut',
         href: '/accounting/supplier-payments',
-        label: 'Payments out',
+        label: 'Supplier payments',
         permission: 'accounting:payment:read',
       },
       {
@@ -174,6 +174,12 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         href: '/accounting/chart',
         label: 'Chart of accounts',
         permission: 'accounting:account:read',
+      },
+      {
+        key: 'ownerMoney',
+        href: '/accounting/owner-money',
+        label: 'Owner’s money',
+        permission: 'accounting:journal:read',
       },
       {
         key: 'fiscalYears',
@@ -244,7 +250,7 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
       {
         key: 'taxRates',
         href: '/accounting/tax',
-        label: 'Tax rates',
+        label: 'Tax rates & payments',
         permission: 'accounting:account:read',
       },
       {
@@ -278,6 +284,7 @@ const NOT_FOR_CHARITIES = new Set([
   '/accounting/quick-sale',
   '/accounting/waybills',
   '/accounting/vendors',
+  '/accounting/owner-money',
 ]);
 
 /** Advanced accounting tabs hidden on Free Bookkeeping. */

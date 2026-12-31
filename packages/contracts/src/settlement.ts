@@ -87,6 +87,33 @@ export const taxPaymentSchema = z
   })
   .strict();
 
+/** Where a refund from the tax authority can come from: tax credits not used, and tax paid that was not owed. */
+export const TAX_REFUND_SOURCES = {
+  VAT_INPUT: 'VAT you paid suppliers',
+  VAT_WITHHELD: 'VAT customers kept back',
+  WHT_RECEIVABLE: 'Withholding tax customers kept back',
+  VAT_OUTPUT: 'VAT paid over by mistake',
+  WHT_PAYABLE: 'Withholding tax paid over by mistake',
+  PAYE_PAYABLE: 'PAYE paid over by mistake',
+  INCOME_TAX_PAYABLE: 'Company income tax paid over by mistake',
+} as const;
+export type TaxRefundSource = keyof typeof TAX_REFUND_SOURCES;
+export const TAX_REFUND_SOURCE_KEYS = Object.keys(TAX_REFUND_SOURCES) as [
+  TaxRefundSource,
+  ...TaxRefundSource[],
+];
+export const taxRefundSchema = z
+  .object({
+    source: z.enum(TAX_REFUND_SOURCE_KEYS),
+    date,
+    amount: kobo,
+    period: text(60).optional(),
+    method,
+    bankAccountId: z.string().uuid().optional(),
+    reference: text(120).optional(),
+  })
+  .strict();
+
 /** Says which customer money in a virtual account came from. Without allocations the oldest invoices are paid first. */
 export const assignVirtualPaymentSchema = z
   .object({ contactId: z.string().uuid(), allocations: allocationsSchema.optional() })

@@ -163,8 +163,8 @@ export default function TaxSettingsPage() {
   return (
     <>
       <PageHead
-        title="Tax Rates & Schedules"
-        sub="Manage VAT, Withholding Tax (WHT), CIT, and Education Tax codes used across invoices and bills."
+        title="Tax rates & payments"
+        sub="Record tax you have paid or got back, and set the rates used on invoices and bills."
         actions={
           <div className="actions">
             <ExportRows

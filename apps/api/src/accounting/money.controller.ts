@@ -12,16 +12,19 @@ import {
 } from '@nestjs/common';
 import {
   cancelSchema,
+  ownerEntrySchema,
   REFUND_SOURCES,
   refundSchema,
   settlementSchema,
   settlementSettingSchema,
   taxPaymentSchema,
+  taxRefundSchema,
 } from '@barakah/contracts';
 import { z } from 'zod';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
+import { OwnerMoneyService } from './owner-money.service.js';
 import { RefundsService } from './refunds.service.js';
 import { SettlementsService } from './settlements.service.js';
 import { TaxPaymentsService } from './tax-payments.service.js';
@@ -31,7 +34,7 @@ const refundQuery = z
   .object({ sourceType: z.enum(REFUND_SOURCES), sourceId: z.string().uuid() })
   .strict();
 
-/** Refunds, card and online payouts, and paying tax over. */
+/** Refunds, card and online payouts, tax paid over and paid back, and money between the business and its owners. */
 @Controller('accounting')
 @RequireModule('accounting')
 export class MoneyController {
@@ -39,6 +42,7 @@ export class MoneyController {
     @Inject(RefundsService) private readonly refunds: RefundsService,
     @Inject(SettlementsService) private readonly settlements: SettlementsService,
     @Inject(TaxPaymentsService) private readonly taxes: TaxPaymentsService,
+    @Inject(OwnerMoneyService) private readonly owners: OwnerMoneyService,
   ) {}
 
   @Get('refunds')
@@ -107,5 +111,42 @@ export class MoneyController {
     @Body(new ZodValidationPipe(cancelSchema)) b: z.infer<typeof cancelSchema>,
   ) {
     return this.taxes.reverse(actor(), id, b.reason);
+  }
+
+  @Post('tax-refunds')
+  @RequirePermission('accounting:payment:approve')
+  taxRefund(@Body(new ZodValidationPipe(taxRefundSchema)) b: z.infer<typeof taxRefundSchema>) {
+    return this.taxes.refund(actor(), b);
+  }
+  @Post('tax-refunds/:id/reverse')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:approve')
+  reverseTaxRefund(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(cancelSchema)) b: z.infer<typeof cancelSchema>,
+  ) {
+    return this.taxes.reverseRefund(actor(), id, b.reason);
+  }
+
+  @Get('owner-money')
+  @RequirePermission('accounting:journal:read')
+  ownerMoney() {
+    return this.owners.overview(actor().tenantId);
+  }
+  @Post('owner-money')
+  @RequirePermission('accounting:journal:approve')
+  recordOwnerMoney(
+    @Body(new ZodValidationPipe(ownerEntrySchema)) b: z.infer<typeof ownerEntrySchema>,
+  ) {
+    return this.owners.record(actor(), b);
+  }
+  @Post('owner-money/:id/reverse')
+  @HttpCode(200)
+  @RequirePermission('accounting:journal:approve')
+  reverseOwnerMoney(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(cancelSchema)) b: z.infer<typeof cancelSchema>,
+  ) {
+    return this.owners.reverse(actor(), id, b.reason);
   }
 }
