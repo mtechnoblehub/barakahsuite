@@ -285,8 +285,8 @@ export class VirtualAccountsService {
         // a new choice starts the attempts afresh
         await tx.query(
           `UPDATE virtual_accounts SET bank_key = $2, status = 'pending', attempts = 0, last_error = NULL,
-                  next_attempt_at = now(), updated_at = now() WHERE id = $1`,
-          [cur.id, bankKey],
+                  next_attempt_at = $3, updated_at = now() WHERE id = $1`,
+          [cur.id, bankKey, this.clock.now().toISOString()],
         );
       } else {
         throw fail('VIRTUAL_ACCOUNT_EXISTS', 409, 'Your business already has a virtual account');
@@ -304,11 +304,12 @@ export class VirtualAccountsService {
 
   /** Staff asking for another try at an account that could not be opened. */
   async retry(tenantId: string): Promise<'active' | 'pending' | 'failed' | 'skipped'> {
+    const nowIso = this.clock.now().toISOString();
     const reset = await this.db.forTenantJob(tenantId, (tx) =>
       tx.query(
-        `UPDATE virtual_accounts SET status = 'pending', attempts = 0, next_attempt_at = now(), updated_at = now()
+        `UPDATE virtual_accounts SET status = 'pending', attempts = 0, next_attempt_at = $2, updated_at = now()
           WHERE tenant_id = $1 AND status IN ('pending', 'failed')`,
-        [tenantId],
+        [tenantId, nowIso],
       ),
     );
     if (!reset.rowCount)

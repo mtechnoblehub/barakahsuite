@@ -19,3 +19,5 @@ infra/server/backups/
 *.dump
 *.sql.gz
 
+Barakah_Suite_Accounting_Module.pdf
+Barakah_Suite_Accounting_Module_PRD_v2.pdf
