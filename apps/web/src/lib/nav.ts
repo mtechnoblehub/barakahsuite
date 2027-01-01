@@ -24,7 +24,7 @@ export const NAV: NavEntry[] = [
     href: '/accounting',
     icon: 'receipt',
     module: 'accounting',
-    permission: '',
+    permission: 'accounting:invoice:read',
     match: '/accounting',
   },
   {
