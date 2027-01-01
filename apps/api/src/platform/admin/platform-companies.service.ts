@@ -1637,6 +1637,353 @@ export class PlatformCompaniesService {
       return { id: groupId, status };
     });
   }
+
+  // ------------------------------------------------------------------ Central Cooperative: Savings Confirmation, Withdrawals, Surplus & Group Buying
+
+  async listCooperativeSavings() {
+    return this.db.tx(async (tx) => {
+      const rows = (
+        await tx.query(
+          `SELECT s.id, s.tenant_id, t.name AS company_name, s.kind, s.amount_kobo::text,
+                  s.contribution_date::text AS contribution_date, s.reference, s.notes, s.status
+             FROM barakah_coop_savings s
+             JOIN tenants t ON t.id = s.tenant_id
+            ORDER BY CASE WHEN s.status = 'recorded' THEN 0 ELSE 1 END, s.contribution_date DESC
+            LIMIT 200`,
+        )
+      ).rows;
+      return {
+        entries: rows.map((r) => ({
+          id: r.id as string,
+          tenantId: r.tenant_id as string,
+          companyName: r.company_name as string,
+          kind: r.kind as 'savings' | 'ajo_collection',
+          amountKobo: String(r.amount_kobo),
+          date: r.contribution_date as string,
+          reference: (r.reference as string | null) ?? null,
+          notes: (r.notes as string | null) ?? null,
+          status: r.status as 'recorded' | 'confirmed',
+        })),
+      };
+    });
+  }
+
+  async confirmCooperativeSaving(staff: StaffProfile, savingId: string, ip?: string) {
+    return this.db.tx(async (tx) => {
+      const r = await tx.query(
+        `UPDATE barakah_coop_savings SET status = 'confirmed' WHERE id = $1 RETURNING id, tenant_id, amount_kobo::text`,
+        [savingId],
+      );
+      if (r.rowCount === 0) throw new DomainError('NOT_FOUND', 404, 'Savings entry not found');
+      await this.audit.record(tx, staff, {
+        action: 'cooperative.saving_confirmed',
+        entityType: 'barakah_coop_saving',
+        entityId: savingId,
+        summary: `Confirmed cooperative contribution ${r.rows[0].amount_kobo} kobo`,
+        ip,
+      });
+      return { id: savingId, status: 'confirmed' as const };
+    });
+  }
+
+  async listCooperativeWithdrawals() {
+    return this.db.tx(async (tx) => {
+      const rows = (
+        await tx.query(
+          `SELECT w.id, w.tenant_id, t.name AS company_name, w.amount_kobo::text, w.reason,
+                  w.bank_details, w.status, w.decision_note, w.created_at, w.paid_at
+             FROM barakah_coop_withdrawals w
+             JOIN tenants t ON t.id = w.tenant_id
+            ORDER BY CASE WHEN w.status = 'pending' THEN 0 ELSE 1 END, w.created_at DESC
+            LIMIT 200`,
+        )
+      ).rows;
+      return {
+        withdrawals: rows.map((r) => ({
+          id: r.id as string,
+          tenantId: r.tenant_id as string,
+          companyName: r.company_name as string,
+          amountKobo: String(r.amount_kobo),
+          reason: r.reason as string,
+          bankDetails: (r.bank_details as string | null) ?? null,
+          status: r.status as 'pending' | 'approved' | 'paid' | 'rejected',
+          decisionNote: (r.decision_note as string | null) ?? null,
+          createdAt: new Date(r.created_at).toISOString(),
+          paidAt: r.paid_at ? new Date(r.paid_at).toISOString() : null,
+        })),
+      };
+    });
+  }
+
+  async decideCooperativeWithdrawal(
+    staff: StaffProfile,
+    withdrawalId: string,
+    input: { status: 'approved' | 'paid' | 'rejected'; decisionNote?: string },
+    ip?: string,
+  ) {
+    return this.db.tx(async (tx) => {
+      const cur = (
+        await tx.query(`SELECT * FROM barakah_coop_withdrawals WHERE id = $1 FOR UPDATE`, [
+          withdrawalId,
+        ])
+      ).rows[0];
+      if (!cur) throw new DomainError('NOT_FOUND', 404, 'Withdrawal request not found');
+      if (cur.status === 'paid' || cur.status === 'rejected')
+        throw new DomainError('INVALID_STATE', 409, `Withdrawal is already ${cur.status}`);
+
+      await tx.query(
+        `UPDATE barakah_coop_withdrawals
+            SET status = $2,
+                decision_note = COALESCE($3, decision_note),
+                decided_by = $4,
+                decided_at = now(),
+                paid_at = CASE WHEN $2 = 'paid' THEN now() ELSE paid_at END
+          WHERE id = $1`,
+        [withdrawalId, input.status, input.decisionNote ?? null, staff.id],
+      );
+      await this.audit.record(tx, staff, {
+        action: `cooperative.withdrawal_${input.status}`,
+        entityType: 'barakah_coop_withdrawal',
+        entityId: withdrawalId,
+        summary: `Withdrawal ${withdrawalId} marked ${input.status}`,
+        ip,
+      });
+      return { id: withdrawalId, status: input.status };
+    });
+  }
+
+  async listCooperativeDistributions() {
+    return this.db.tx(async (tx) => {
+      const [distsQ, linesQ] = await Promise.all([
+        tx.query(`SELECT * FROM barakah_coop_distributions ORDER BY created_at DESC LIMIT 100`),
+        tx.query(
+          `SELECT l.distribution_id, l.tenant_id, t.name AS company_name, l.amount_kobo::text
+             FROM barakah_coop_distribution_lines l
+             JOIN tenants t ON t.id = l.tenant_id
+            ORDER BY l.amount_kobo DESC`,
+        ),
+      ]);
+      return {
+        distributions: distsQ.rows.map((d) => ({
+          id: d.id as string,
+          title: d.title as string,
+          periodLabel: d.period_label as string,
+          basis: d.basis as 'equal' | 'savings_pro_rata',
+          totalKobo: String(d.total_kobo),
+          status: d.status as 'draft' | 'distributed' | 'cancelled',
+          distributedAt: d.distributed_at ? new Date(d.distributed_at).toISOString() : null,
+          lines: linesQ.rows
+            .filter((l) => l.distribution_id === d.id)
+            .map((l) => ({
+              tenantId: l.tenant_id as string,
+              companyName: l.company_name as string,
+              amountKobo: String(l.amount_kobo),
+            })),
+        })),
+      };
+    });
+  }
+
+  async createCooperativeDistribution(
+    staff: StaffProfile,
+    input: {
+      title: string;
+      periodLabel: string;
+      totalKobo: string;
+      basis: 'equal' | 'savings_pro_rata';
+    },
+    ip?: string,
+  ) {
+    return this.db.tx(async (tx) => {
+      const mems = (
+        await tx.query<{ tenant_id: string; savings: string }>(
+          `SELECT m.tenant_id,
+                  COALESCE((SELECT SUM(s.amount_kobo) FROM barakah_coop_savings s
+                             WHERE s.tenant_id = m.tenant_id AND s.status = 'confirmed'), 0)::text AS savings
+             FROM barakah_coop_memberships m
+            WHERE m.status = 'active'
+            ORDER BY m.joined_at ASC`,
+        )
+      ).rows;
+      if (mems.length === 0)
+        throw new DomainError(
+          'NO_ACTIVE_MEMBERS',
+          422,
+          'Approve at least one active cooperative member first',
+        );
+
+      const total = BigInt(input.totalKobo);
+      const totalSav = mems.reduce((acc, m) => acc + BigInt(m.savings), 0n);
+      const useProRata = input.basis === 'savings_pro_rata' && totalSav > 0n;
+
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO barakah_coop_distributions (id, title, period_label, basis, total_kobo, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [id, input.title.trim(), input.periodLabel.trim(), input.basis, total.toString(), staff.id],
+      );
+
+      let allocated = 0n;
+      for (let i = 0; i < mems.length; i++) {
+        const m = mems[i]!;
+        const isLast = i === mems.length - 1;
+        const share = isLast
+          ? total - allocated
+          : useProRata
+            ? (total * BigInt(m.savings)) / totalSav
+            : total / BigInt(mems.length);
+        allocated += share;
+        await tx.query(
+          `INSERT INTO barakah_coop_distribution_lines (distribution_id, tenant_id, amount_kobo)
+           VALUES ($1,$2,$3)`,
+          [id, m.tenant_id, share.toString()],
+        );
+      }
+
+      await this.audit.record(tx, staff, {
+        action: 'cooperative.distribution_created',
+        entityType: 'barakah_coop_distribution',
+        entityId: id,
+        summary: `Created surplus distribution "${input.title}" (${total} kobo across ${mems.length} members)`,
+        ip,
+      });
+      return { id, status: 'draft' as const, memberCount: mems.length };
+    });
+  }
+
+  async distributeCooperativeSurplus(staff: StaffProfile, distributionId: string, ip?: string) {
+    return this.db.tx(async (tx) => {
+      const r = await tx.query(
+        `UPDATE barakah_coop_distributions
+            SET status = 'distributed', distributed_at = now()
+          WHERE id = $1 AND status = 'draft'
+          RETURNING id, title`,
+        [distributionId],
+      );
+      if (r.rowCount === 0)
+        throw new DomainError(
+          'INVALID_STATE',
+          409,
+          'Distribution not found or already distributed',
+        );
+      await this.audit.record(tx, staff, {
+        action: 'cooperative.distribution_released',
+        entityType: 'barakah_coop_distribution',
+        entityId: distributionId,
+        summary: `Released surplus distribution "${r.rows[0].title}" to members`,
+        ip,
+      });
+      return { id: distributionId, status: 'distributed' as const };
+    });
+  }
+
+  async listCooperativeGroupOrders() {
+    return this.db.tx(async (tx) => {
+      const [ordersQ, pledgesQ] = await Promise.all([
+        tx.query(
+          `SELECT id, title, supplier_name, item_description, unit_price_kobo::text, target_quantity,
+                  closes_on::text AS closes_on, status, created_at
+             FROM barakah_coop_group_orders
+            ORDER BY created_at DESC LIMIT 100`,
+        ),
+        tx.query(
+          `SELECT p.order_id, p.tenant_id, t.name AS company_name, p.quantity, p.total_kobo::text, p.notes
+             FROM barakah_coop_group_order_pledges p
+             JOIN tenants t ON t.id = p.tenant_id
+            ORDER BY p.created_at ASC`,
+        ),
+      ]);
+      return {
+        orders: ordersQ.rows.map((o) => {
+          const pledges = pledgesQ.rows.filter((p) => p.order_id === o.id);
+          const pledgedQty = pledges.reduce((acc, p) => acc + Number(p.quantity), 0);
+          const pledgedKobo = pledges.reduce((acc, p) => acc + BigInt(p.total_kobo as string), 0n);
+          return {
+            id: o.id as string,
+            title: o.title as string,
+            supplierName: o.supplier_name as string,
+            itemDescription: o.item_description as string,
+            unitPriceKobo: String(o.unit_price_kobo),
+            targetQuantity: Number(o.target_quantity),
+            pledgedQuantity: pledgedQty,
+            pledgedKobo: pledgedKobo.toString(),
+            closesOn: o.closes_on as string,
+            status: o.status as 'open' | 'ordered' | 'delivered' | 'cancelled',
+            pledges: pledges.map((p) => ({
+              tenantId: p.tenant_id as string,
+              companyName: p.company_name as string,
+              quantity: Number(p.quantity),
+              totalKobo: String(p.total_kobo),
+              notes: (p.notes as string | null) ?? null,
+            })),
+          };
+        }),
+      };
+    });
+  }
+
+  async createCooperativeGroupOrder(
+    staff: StaffProfile,
+    input: {
+      title: string;
+      supplierName: string;
+      itemDescription: string;
+      unitPriceKobo: string;
+      targetQuantity: number;
+      closesOn: string;
+    },
+    ip?: string,
+  ) {
+    return this.db.tx(async (tx) => {
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO barakah_coop_group_orders
+           (id, title, supplier_name, item_description, unit_price_kobo, target_quantity, closes_on, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8)`,
+        [
+          id,
+          input.title.trim(),
+          input.supplierName.trim(),
+          input.itemDescription.trim(),
+          input.unitPriceKobo,
+          input.targetQuantity,
+          input.closesOn,
+          staff.id,
+        ],
+      );
+      await this.audit.record(tx, staff, {
+        action: 'cooperative.group_order_created',
+        entityType: 'barakah_coop_group_order',
+        entityId: id,
+        summary: `Opened group-buying pool "${input.title}" (${input.targetQuantity} units)`,
+        ip,
+      });
+      return { id, status: 'open' as const };
+    });
+  }
+
+  async updateCooperativeGroupOrderStatus(
+    staff: StaffProfile,
+    orderId: string,
+    status: 'open' | 'ordered' | 'delivered' | 'cancelled',
+    ip?: string,
+  ) {
+    return this.db.tx(async (tx) => {
+      const r = await tx.query(
+        `UPDATE barakah_coop_group_orders SET status = $2, updated_at = now() WHERE id = $1 RETURNING id`,
+        [orderId, status],
+      );
+      if (r.rowCount === 0) throw new DomainError('NOT_FOUND', 404, 'Group order not found');
+      await this.audit.record(tx, staff, {
+        action: 'cooperative.group_order_status',
+        entityType: 'barakah_coop_group_order',
+        entityId: orderId,
+        summary: `Updated group-buying pool status to ${status}`,
+        ip,
+      });
+      return { id: orderId, status };
+    });
+  }
 }
 
 export { ATTENTION };

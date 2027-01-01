@@ -81,6 +81,45 @@ const updateAjoGroupStatusBody = z
   })
   .strict();
 
+const decideWithdrawalBody = z
+  .object({
+    status: z.enum(['approved', 'paid', 'rejected']),
+    decisionNote: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+const createDistributionBody = z
+  .object({
+    title: z.string().trim().min(2).max(150),
+    periodLabel: z.string().trim().min(2).max(60),
+    totalKobo: z
+      .string()
+      .regex(/^\d{1,15}$/)
+      .refine((v) => BigInt(v) > 0n, 'Total surplus must be greater than zero'),
+    basis: z.enum(['equal', 'savings_pro_rata']).default('savings_pro_rata'),
+  })
+  .strict();
+
+const createGroupOrderBody = z
+  .object({
+    title: z.string().trim().min(2).max(150),
+    supplierName: z.string().trim().min(2).max(150),
+    itemDescription: z.string().trim().min(2).max(300),
+    unitPriceKobo: z
+      .string()
+      .regex(/^\d{1,15}$/)
+      .refine((v) => BigInt(v) > 0n, 'Unit price must be greater than zero'),
+    targetQuantity: z.coerce.number().int().min(1).max(100000),
+    closesOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD'),
+  })
+  .strict();
+
+const updateGroupOrderStatusBody = z
+  .object({
+    status: z.enum(['open', 'ordered', 'delivered', 'cancelled']),
+  })
+  .strict();
+
 const paging = {
   limit: z.coerce.number().int().min(1).max(100).default(25),
   offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
@@ -282,6 +321,92 @@ export class PlatformCompaniesController {
     need(req.staff!, 'companies:status');
     forbidFinancier(req.staff);
     return this.companies.updateCentralAjoGroupStatus(req.staff!, id, body.status, req.ip);
+  }
+
+  @Get('cooperative/savings')
+  listCooperativeSavings(@Req() req: StaffRequest) {
+    need(req.staff!, 'companies:read');
+    forbidFinancier(req.staff);
+    return this.companies.listCooperativeSavings();
+  }
+
+  @Patch('cooperative/savings/:id/confirm')
+  confirmCooperativeSaving(@Param('id', uuid) id: string, @Req() req: StaffRequest) {
+    need(req.staff!, 'companies:status');
+    forbidFinancier(req.staff);
+    return this.companies.confirmCooperativeSaving(req.staff!, id, req.ip);
+  }
+
+  @Get('cooperative/withdrawals')
+  listCooperativeWithdrawals(@Req() req: StaffRequest) {
+    need(req.staff!, 'companies:read');
+    forbidFinancier(req.staff);
+    return this.companies.listCooperativeWithdrawals();
+  }
+
+  @Patch('cooperative/withdrawals/:id')
+  decideCooperativeWithdrawal(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(decideWithdrawalBody)) body: z.infer<typeof decideWithdrawalBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:status');
+    forbidFinancier(req.staff);
+    return this.companies.decideCooperativeWithdrawal(req.staff!, id, body, req.ip);
+  }
+
+  @Get('cooperative/distributions')
+  listCooperativeDistributions(@Req() req: StaffRequest) {
+    need(req.staff!, 'companies:read');
+    forbidFinancier(req.staff);
+    return this.companies.listCooperativeDistributions();
+  }
+
+  @Post('cooperative/distributions')
+  createCooperativeDistribution(
+    @Body(new ZodValidationPipe(createDistributionBody))
+    body: z.infer<typeof createDistributionBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:status');
+    forbidFinancier(req.staff);
+    return this.companies.createCooperativeDistribution(req.staff!, body, req.ip);
+  }
+
+  @Post('cooperative/distributions/:id/distribute')
+  distributeCooperativeSurplus(@Param('id', uuid) id: string, @Req() req: StaffRequest) {
+    need(req.staff!, 'companies:status');
+    forbidFinancier(req.staff);
+    return this.companies.distributeCooperativeSurplus(req.staff!, id, req.ip);
+  }
+
+  @Get('cooperative/group-orders')
+  listCooperativeGroupOrders(@Req() req: StaffRequest) {
+    need(req.staff!, 'companies:read');
+    forbidFinancier(req.staff);
+    return this.companies.listCooperativeGroupOrders();
+  }
+
+  @Post('cooperative/group-orders')
+  createCooperativeGroupOrder(
+    @Body(new ZodValidationPipe(createGroupOrderBody)) body: z.infer<typeof createGroupOrderBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:status');
+    forbidFinancier(req.staff);
+    return this.companies.createCooperativeGroupOrder(req.staff!, body, req.ip);
+  }
+
+  @Patch('cooperative/group-orders/:id')
+  updateCooperativeGroupOrderStatus(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(updateGroupOrderStatusBody))
+    body: z.infer<typeof updateGroupOrderStatusBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:status');
+    forbidFinancier(req.staff);
+    return this.companies.updateCooperativeGroupOrderStatus(req.staff!, id, body.status, req.ip);
   }
 
   @Get('companies/:id/activity')

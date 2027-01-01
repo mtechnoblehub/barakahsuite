@@ -381,7 +381,7 @@ export class RefinementsService {
           `SELECT *, contribution_date::text AS d FROM barakah_coop_savings ORDER BY contribution_date DESC, created_at DESC LIMIT 100`,
         )
       ).rows;
-      const [ajoGroupsQ, ajoPaysQ] = await Promise.all([
+      const [ajoGroupsQ, ajoPaysQ, withdrawalsQ, distsQ, ordersQ, myPledgesQ] = await Promise.all([
         tx.query(
           `SELECT g.id, g.name, g.amount_kobo::text, g.every, g.starts_on::text AS starts_on, g.status, m.turn
              FROM barakah_coop_ajo_groups g
@@ -393,10 +393,41 @@ export class RefinementsService {
              FROM barakah_coop_ajo_payments
             ORDER BY payment_date DESC, created_at DESC`,
         ),
+        tx.query(
+          `SELECT id, amount_kobo::text, reason, bank_details, status, decision_note, created_at
+             FROM barakah_coop_withdrawals
+            ORDER BY created_at DESC LIMIT 50`,
+        ),
+        tx.query(
+          `SELECT d.id, d.title, d.period_label, d.basis, d.distributed_at, l.amount_kobo::text
+             FROM barakah_coop_distributions d
+             JOIN barakah_coop_distribution_lines l ON l.distribution_id = d.id
+            WHERE d.status = 'distributed'
+            ORDER BY d.distributed_at DESC LIMIT 50`,
+        ),
+        tx.query(
+          `SELECT id, title, supplier_name, item_description, unit_price_kobo::text, target_quantity,
+                  closes_on::text AS closes_on, status
+             FROM barakah_coop_group_orders
+            WHERE status IN ('open', 'ordered', 'delivered')
+            ORDER BY created_at DESC LIMIT 50`,
+        ),
+        tx.query(
+          `SELECT order_id, quantity, total_kobo::text, notes
+             FROM barakah_coop_group_order_pledges`,
+        ),
       ]);
       const totalSavings = savings
         .filter((s) => s.kind === 'savings')
         .reduce((acc, s) => acc + BigInt(s.amount_kobo), 0n);
+      const confirmedSavings = savings
+        .filter((s) => s.kind === 'savings' && s.status === 'confirmed')
+        .reduce((acc, s) => acc + BigInt(s.amount_kobo), 0n);
+      const reservedWithdrawals = withdrawalsQ.rows
+        .filter((w) => w.status === 'pending' || w.status === 'approved' || w.status === 'paid')
+        .reduce((acc, w) => acc + BigInt(w.amount_kobo as string), 0n);
+      const availableToWithdraw =
+        confirmedSavings > reservedWithdrawals ? confirmedSavings - reservedWithdrawals : 0n;
       const totalAjo = savings
         .filter((s) => s.kind === 'ajo_collection')
         .reduce((acc, s) => acc + BigInt(s.amount_kobo), 0n);
@@ -414,9 +445,42 @@ export class RefinementsService {
           : null,
         totals: {
           savingsKobo: totalSavings.toString(),
+          confirmedSavingsKobo: confirmedSavings.toString(),
+          availableToWithdrawKobo: availableToWithdraw.toString(),
           ajoKobo: totalAjo.toString(),
           combinedKobo: (totalSavings + totalAjo).toString(),
         },
+        withdrawals: withdrawalsQ.rows.map((w) => ({
+          id: w.id as string,
+          amountKobo: String(w.amount_kobo),
+          reason: w.reason as string,
+          status: w.status as string,
+          decisionNote: (w.decision_note as string | null) ?? null,
+          createdAt: new Date(w.created_at).toISOString(),
+        })),
+        distributions: distsQ.rows.map((d) => ({
+          id: d.id as string,
+          title: d.title as string,
+          periodLabel: d.period_label as string,
+          basis: d.basis as string,
+          amountKobo: String(d.amount_kobo),
+          distributedAt: d.distributed_at ? new Date(d.distributed_at).toISOString() : null,
+        })),
+        groupOrders: ordersQ.rows.map((o) => {
+          const mine = myPledgesQ.rows.find((p) => p.order_id === o.id);
+          return {
+            id: o.id as string,
+            title: o.title as string,
+            supplierName: o.supplier_name as string,
+            itemDescription: o.item_description as string,
+            unitPriceKobo: String(o.unit_price_kobo),
+            targetQuantity: Number(o.target_quantity),
+            closesOn: o.closes_on as string,
+            status: o.status as string,
+            myQuantity: mine ? Number(mine.quantity) : 0,
+            myTotalKobo: mine ? String(mine.total_kobo) : '0',
+          };
+        }),
         ajoGroups: ajoGroupsQ.rows.map((g) => {
           const pays = ajoPaysQ.rows.filter((p) => p.group_id === g.id);
           const myContributed = pays
@@ -498,6 +562,86 @@ export class RefinementsService {
         ],
       );
       return { id, kind: input.kind, amountKobo: input.amountKobo };
+    });
+  }
+
+  requestCoopWithdrawal(
+    a: Actor,
+    input: { amountKobo: string; reason: string; bankDetails?: string },
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const mem = (await tx.query(`SELECT status FROM barakah_coop_memberships LIMIT 1`)).rows[0];
+      if (!mem || mem.status !== 'active')
+        throw fail(
+          'NOT_ACTIVE_MEMBER',
+          409,
+          'Only active cooperative members can request a withdrawal',
+        );
+
+      const [confQ, resQ] = await Promise.all([
+        tx.query<{ v: string }>(
+          `SELECT COALESCE(SUM(amount_kobo), 0)::text AS v FROM barakah_coop_savings WHERE kind = 'savings' AND status = 'confirmed'`,
+        ),
+        tx.query<{ v: string }>(
+          `SELECT COALESCE(SUM(amount_kobo), 0)::text AS v FROM barakah_coop_withdrawals WHERE status IN ('pending', 'approved', 'paid')`,
+        ),
+      ]);
+      const available = BigInt(confQ.rows[0]!.v) - BigInt(resQ.rows[0]!.v);
+      const reqAmt = BigInt(input.amountKobo);
+      if (reqAmt > available)
+        throw fail(
+          'EXCEEDS_CONFIRMED_SAVINGS',
+          422,
+          'Withdrawal request exceeds your confirmed available savings balance',
+        );
+
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO barakah_coop_withdrawals (id, tenant_id, amount_kobo, reason, bank_details, requested_by)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [
+          id,
+          a.tenantId,
+          reqAmt.toString(),
+          input.reason.trim(),
+          input.bankDetails?.trim() || null,
+          a.userId,
+        ],
+      );
+      return { id, status: 'pending' as const, amountKobo: reqAmt.toString() };
+    });
+  }
+
+  pledgeGroupOrder(a: Actor, orderId: string, input: { quantity: number; notes?: string }) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const order = (
+        await tx.query(
+          `SELECT id, unit_price_kobo::text, status FROM barakah_coop_group_orders WHERE id = $1`,
+          [orderId],
+        )
+      ).rows[0];
+      if (!order) throw fail('NOT_FOUND', 404, 'Group-buying pool not found');
+      if (order.status !== 'open')
+        throw fail('ORDER_CLOSED', 409, 'This group-buying pool is no longer open for pledges');
+
+      const total = BigInt(order.unit_price_kobo as string) * BigInt(input.quantity);
+      await tx.query(
+        `INSERT INTO barakah_coop_group_order_pledges (order_id, tenant_id, quantity, total_kobo, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (order_id, tenant_id) DO UPDATE SET
+           quantity = EXCLUDED.quantity,
+           total_kobo = EXCLUDED.total_kobo,
+           notes = EXCLUDED.notes`,
+        [
+          orderId,
+          a.tenantId,
+          input.quantity,
+          total.toString(),
+          input.notes?.trim() || null,
+          a.userId,
+        ],
+      );
+      return { orderId, quantity: input.quantity, totalKobo: total.toString() };
     });
   }
 }

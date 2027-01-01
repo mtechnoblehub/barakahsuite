@@ -17,6 +17,7 @@ import Link from 'next/link';
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { act, get } from '@/lib/api';
 import { when } from '@/lib/companies';
+import { CooperativeOperations } from '@/components/cooperative-operations';
 
 interface CoopMember {
   id: string;
@@ -362,6 +363,8 @@ export default function AdminCooperativePage() {
           </div>
         )}
       </Card>
+
+      <CooperativeOperations />
 
       <Modal open={groupOpen} onClose={() => setGroupOpen(false)} title="Start a central Ajo group">
         <form className="stack" onSubmit={(e) => void createGroup(e)}>
