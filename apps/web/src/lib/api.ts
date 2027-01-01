@@ -80,6 +80,7 @@ export const setActiveBranchId = (id: string | null) => {
 
 export const setAccessToken = (t: string | null) => {
   accessToken = t;
+  if (!t) setActiveBranchId(null);
 };
 export const getAccessToken = () => accessToken;
 export const consumeBootstrapSession = () => {
@@ -204,7 +205,9 @@ async function send(path: string, o: RequestOptions, token: string | null): Prom
   const headers: Record<string, string> = {};
   if (o.body !== undefined) headers['content-type'] = 'application/json';
   if (token && !o.anonymous) headers.authorization = `Bearer ${token}`;
-  const branchId = !o.anonymous ? getActiveBranchId() : null;
+  const skipBranch =
+    o.anonymous || path === '/me' || path === '/me/access' || path.startsWith('/auth/');
+  const branchId = !skipBranch ? getActiveBranchId() : null;
   if (branchId) headers['x-branch-id'] = branchId;
   if (o.idempotencyKey) headers['idempotency-key'] = o.idempotencyKey;
   return fetch(url(path, o.query), {

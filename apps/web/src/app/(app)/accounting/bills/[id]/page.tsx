@@ -453,18 +453,6 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
                     Repeat this bill
                   </Link>
                 )}
-                {owing && can('accounting:bill:edit') && (
-                  <Button
-                    variant="secondary"
-                    loading={act.pending}
-                    onClick={() => {
-                      setDisputeReason('');
-                      setDisputing(true);
-                    }}
-                  >
-                    Dispute
-                  </Button>
-                )}
                 {owing && can('accounting:payment:create') && (
                   <Button
                     variant="secondary"

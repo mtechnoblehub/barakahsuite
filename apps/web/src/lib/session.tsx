@@ -19,6 +19,7 @@ import {
   lastRefreshWasOffline,
   refreshSession,
   setAccessToken,
+  setActiveBranchId,
   setSessionLostHandler,
   startSupportSession,
   SUPPORT_KEY,
@@ -199,6 +200,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       );
       if (r.mfaRequired) return { mfaToken: r.mfaToken };
       clearProfileReminderDismissal();
+      setActiveBranchId(null);
       setAccessToken(r.accessToken!);
       await reload();
       return {};
@@ -214,6 +216,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         anonymous: true,
       });
       clearProfileReminderDismissal();
+      setActiveBranchId(null);
       setAccessToken(r.accessToken);
       await reload();
     },
@@ -227,6 +230,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       );
       if (r.mfaRequired) return { mfaToken: r.mfaToken };
       clearProfileReminderDismissal();
+      setActiveBranchId(null);
       setAccessToken(r.accessToken!);
       await reload();
       return {};

@@ -1487,18 +1487,20 @@ export class StatementsService {
     const cfClosing = cfJson.rows.find((r) => r.key === 'closingCash')?.amounts?.at(-1) ?? '0';
     const cfOk = cfJson.reconciles ?? cfJson.balanced ?? true;
 
+    const tbDebit = tbJson.totals.debit ?? '0';
+    const tbCredit = tbJson.totals.credit ?? '0';
     const checks = [
       {
         key: 'trial_balance',
         label: 'Trial balance debits equal credits',
         passed: tbJson.balanced,
-        detail: `Debit ${tbJson.totals.closingDebit ?? '0'} vs Credit ${tbJson.totals.closingCredit ?? '0'}`,
+        detail: `Debit ${formatNaira(tbDebit)} vs Credit ${formatNaira(tbCredit)}`,
       },
       {
         key: 'balance_sheet',
         label: 'Balance sheet assets equal liabilities plus equity',
         passed: bsJson.balanced,
-        detail: bsJson.balanced ? 'Difference is 0' : 'Assets and Liabilities + Equity differ',
+        detail: bsJson.balanced ? 'Difference is ₦0.00' : 'Assets and Liabilities + Equity differ',
       },
       {
         key: 'pl_to_bs',
@@ -1506,13 +1508,13 @@ export class StatementsService {
         passed:
           plNet === bsThisYear ||
           (q.from !== undefined && q.from !== `${plJson.to.slice(0, 4)}-01-01`),
-        detail: `P&L Net Profit ${plNet} vs BS Current Year ${bsThisYear}`,
+        detail: `P&L Net Profit ${formatNaira(plNet)} vs BS Current Year ${formatNaira(bsThisYear)}`,
       },
       {
         key: 'cf_to_bs',
         label: 'Cash Flow closing cash ties to Balance Sheet cash & equivalents',
         passed: cfOk,
-        detail: `Cash Flow Closing Cash ${cfClosing}`,
+        detail: `Cash Flow Closing Cash ${formatNaira(cfClosing)}`,
       },
     ];
 
