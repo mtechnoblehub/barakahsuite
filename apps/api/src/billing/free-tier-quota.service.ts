@@ -458,12 +458,30 @@ export class FreeTierQuotaService {
           'Only businesses on the Free Bookkeeping plan can run an annual data reset.',
         );
       }
-      const held = await tx.query(`SELECT 1 FROM tenant_settings WHERE legal_hold`);
-      if (held.rowCount) {
+      const settings = (
+        await tx.query<{ legal_hold: boolean; tax_retention_years: number | null }>(
+          `SELECT legal_hold, tax_retention_years FROM tenant_settings LIMIT 1`,
+        )
+      ).rows[0];
+      if (settings?.legal_hold) {
         throw new DomainError(
           'LEGAL_HOLD',
           409,
           'The accounting records are on legal hold, so nothing can be deleted',
+        );
+      }
+      const retentionYears = Math.max(1, Number(settings?.tax_retention_years ?? 6));
+      const retained = await tx.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n
+           FROM journal_entries
+          WHERE entry_date > (CURRENT_DATE - make_interval(years => $1))::date`,
+        [retentionYears],
+      );
+      if (Number(retained.rows[0]?.n ?? 0) > 0) {
+        throw new DomainError(
+          'TAX_RETENTION_ACTIVE',
+          409,
+          `Posted accounting records must be retained for at least ${retentionYears} years under statutory tax retention policy and cannot be wiped.`,
         );
       }
       if (!status.canResetNow) {

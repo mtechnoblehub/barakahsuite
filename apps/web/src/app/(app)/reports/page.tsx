@@ -9,31 +9,31 @@ const SECTIONS = [
       {
         title: 'Trial Balance',
         desc: 'Debit and credit balances across all active chart accounts.',
-        href: '/accounting/reports',
+        href: '/accounting/reports?r=trial-balance',
         icon: 'scale',
       },
       {
         title: 'Profit & Loss',
         desc: 'Income, cost of goods sold, operating expenses, and net profit.',
-        href: '/accounting/reports',
+        href: '/accounting/reports?r=profit-and-loss',
         icon: 'trending-up',
       },
       {
         title: 'Balance Sheet',
         desc: 'Assets, liabilities, and equity at the reporting cutoff.',
-        href: '/accounting/reports',
+        href: '/accounting/reports?r=balance-sheet',
         icon: 'landmark',
       },
       {
         title: 'Cash Flow Statement',
         desc: 'Operating, investing, and financing cash movements.',
-        href: '/accounting/reports',
+        href: '/accounting/reports?r=cash-flow',
         icon: 'banknote',
       },
       {
-        title: 'General Ledger & Journal Entries',
-        desc: 'Full double-entry audit trail across posted journals.',
-        href: '/accounting/journal-entries',
+        title: 'General Ledger',
+        desc: 'Every entry in your books, account by account, with a running balance.',
+        href: '/accounting/reports?r=general-ledger',
         icon: 'book-open',
       },
     ],
@@ -42,9 +42,15 @@ const SECTIONS = [
     group: 'Receivables, Payables & Tax',
     items: [
       {
-        title: 'AR & AP Ageing Reports',
-        desc: 'Customer receivables and supplier payables broken down by ageing buckets.',
-        href: '/accounting/reports',
+        title: 'Receivables Ageing',
+        desc: 'Customer receivables broken down by ageing buckets.',
+        href: '/accounting/reports?r=receivables-ageing',
+        icon: 'clock',
+      },
+      {
+        title: 'Payables Ageing',
+        desc: 'Supplier payables broken down by ageing buckets.',
+        href: '/accounting/reports?r=payables-ageing',
         icon: 'clock',
       },
       {

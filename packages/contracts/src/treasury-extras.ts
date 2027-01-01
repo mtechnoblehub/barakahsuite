@@ -39,5 +39,11 @@ export const createArApOffsetSchema = z
       .min(3, 'Provide the written set-off agreement reference')
       .max(120),
     notes: z.string().trim().max(500).optional(),
+    invoiceAllocations: z
+      .array(z.object({ invoiceId: z.string().uuid(), amountKobo: kobo }).strict())
+      .optional(),
+    billAllocations: z
+      .array(z.object({ billId: z.string().uuid(), amountKobo: kobo }).strict())
+      .optional(),
   })
   .strict();

@@ -1260,7 +1260,10 @@ export class BankingService {
       asOf: r.as_of_d,
       status: r.status,
       note: r.note,
+      submittedAt: r.submitted_at ?? null,
+      submittedBy: r.submitted_by ?? null,
       finishedAt: r.finished_at,
+      finishedBy: r.finished_by ?? null,
       reopenedCount: r.reopened_count,
       ...(await this.position(tx, b, r.as_of_d, BigInt(r.statement_balance))),
     };
@@ -1281,7 +1284,7 @@ export class BankingService {
       if (
         (
           await tx.query(
-            `SELECT 1 FROM bank_reconciliations WHERE bank_account_id=$1 AND status='draft'`,
+            `SELECT 1 FROM bank_reconciliations WHERE bank_account_id=$1 AND status IN ('draft','submitted')`,
             [accountId],
           )
         ).rowCount
@@ -1352,7 +1355,7 @@ export class BankingService {
     return this.db.forTenant(a.tenantId, async (tx) => {
       await this.load(tx, accountId);
       const r = await tx.query(
-        `SELECT id, as_of::text AS as_of, statement_balance, status, finished_at, reopened_count FROM bank_reconciliations WHERE bank_account_id=$1 ORDER BY as_of DESC, created_at DESC`,
+        `SELECT id, as_of::text AS as_of, statement_balance, status, submitted_at, finished_at, reopened_count FROM bank_reconciliations WHERE bank_account_id=$1 ORDER BY as_of DESC, created_at DESC`,
         [accountId],
       );
       return {
@@ -1361,10 +1364,53 @@ export class BankingService {
           asOf: x.as_of,
           statementBalance: String(x.statement_balance),
           status: x.status,
+          submittedAt: x.submitted_at ?? null,
           finishedAt: x.finished_at,
           reopenedCount: x.reopened_count,
         })),
       };
+    });
+  }
+
+  async submitReconciliation(a: Actor, id: string) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const r = (
+        await tx.query(
+          `SELECT *, as_of::text AS as_of_d FROM bank_reconciliations WHERE id=$1 FOR UPDATE`,
+          [id],
+        )
+      ).rows[0];
+      if (!r) throw fail('RECONCILIATION_NOT_FOUND', 404, 'Reconciliation not found');
+      if (r.status !== 'draft')
+        throw fail('NOT_A_DRAFT', 409, 'Only a draft reconciliation can be submitted for review');
+      const b = await this.load(tx, r.bank_account_id, true);
+      const pos = await this.position(tx, b, r.as_of_d, BigInt(r.statement_balance));
+      if (pos.unbookedStatement.lines.length)
+        throw fail(
+          'UNBOOKED_BANK_ITEMS',
+          409,
+          `${pos.unbookedStatement.lines.length} line(s) on the statement are not in the books yet (bank charges, interest, direct credits). Book or match them first`,
+        );
+      if (!pos.balanced)
+        throw fail(
+          'NOT_BALANCED',
+          409,
+          `The books and the statement still differ by ${formatNaira(pos.difference)}. Match or book the remaining lines first`,
+        );
+      await tx.query(
+        `UPDATE bank_reconciliations SET status='submitted', submitted_at=$2, submitted_by=$3, updated_at=$2 WHERE id=$1`,
+        [id, this.clock.now().toISOString(), a.userId],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'reconciliation_submitted',
+        category: 'financial',
+        entityType: 'bank_reconciliation',
+        entityId: id,
+        summary: `Reconciliation of ${b.name} to ${r.as_of_d} submitted for approval`,
+        changes: { statementBalance: { from: null, to: String(r.statement_balance) } },
+      });
+      return this.reconView(tx, id);
     });
   }
 
@@ -1377,8 +1423,19 @@ export class BankingService {
         )
       ).rows[0];
       if (!r) throw fail('RECONCILIATION_NOT_FOUND', 404, 'Reconciliation not found');
-      if (r.status !== 'draft')
+      if (r.status !== 'draft' && r.status !== 'submitted')
         throw fail('NOT_A_DRAFT', 409, 'This reconciliation is already finished');
+      const preparer = (r.submitted_by as string | null) ?? (r.created_by as string | null);
+      if (preparer && preparer === a.userId) {
+        const approvers = await membersWithPermission(tx, 'accounting:bank_reconciliation:approve');
+        if (approvers.some((m) => m.userId !== a.userId)) {
+          throw fail(
+            'SAME_PERSON',
+            403,
+            'Someone else must review and approve a reconciliation you prepared',
+          );
+        }
+      }
       const b = await this.load(tx, r.bank_account_id, true);
       const pos = await this.position(tx, b, r.as_of_d, BigInt(r.statement_balance));
       if (pos.unbookedStatement.lines.length)
@@ -1437,14 +1494,14 @@ export class BankingService {
       if (
         (
           await tx.query(
-            `SELECT 1 FROM bank_reconciliations WHERE bank_account_id=$1 AND status='draft'`,
+            `SELECT 1 FROM bank_reconciliations WHERE bank_account_id=$1 AND status IN ('draft','submitted')`,
             [r.bank_account_id],
           )
         ).rowCount
       )
         throw fail('DRAFT_EXISTS', 409, 'Another reconciliation is in progress for this account');
       await tx.query(
-        `UPDATE bank_reconciliations SET status='draft', finished_at=NULL, finished_by=NULL, reopened_count=reopened_count+1, updated_at=$2 WHERE id=$1`,
+        `UPDATE bank_reconciliations SET status='draft', submitted_at=NULL, submitted_by=NULL, finished_at=NULL, finished_by=NULL, reopened_count=reopened_count+1, updated_at=$2 WHERE id=$1`,
         [id, this.clock.now().toISOString()],
       );
       await this.audit.record(tx, {

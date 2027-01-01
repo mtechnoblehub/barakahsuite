@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import type { refundSchema, RefundSource } from '@barakah/contracts';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
@@ -8,6 +8,7 @@ import type { PostingLine } from '../core/ledger/domain/posting.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { CREDIT_SOURCES, creditUsed, takeHeld } from './credits.js';
+import { PostingRequestsService } from './posting-requests.service.js';
 import { holding, type Method } from './sales.logic.js';
 import { bankCodeFor, ensureMapped, fail, lagosDate, lockContact, nextNumber } from './shared.js';
 import { formatNaira } from '../notifications/format.js';
@@ -19,13 +20,20 @@ interface Actor {
 
 /** Credit handed back as money: paid out to a customer, or paid back to us by a supplier. */
 @Injectable()
-export class RefundsService {
+export class RefundsService implements OnModuleInit {
   constructor(
     @Inject(DbService) private readonly db: DbService,
     @Inject(PostingEngine) private readonly posting: PostingEngine,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
+    @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
   ) {}
+
+  onModuleInit() {
+    this.requests.handle<z.infer<typeof refundSchema>>('customer_refund', (tx, a, i) =>
+      this.createIn(tx, a, i),
+    );
+  }
 
   private async view(tx: Tx, where: string, params: unknown[]) {
     const r = await tx.query(
@@ -59,6 +67,12 @@ export class RefundsService {
   }
 
   create(a: Actor, i: z.infer<typeof refundSchema>) {
+    if (CREDIT_SOURCES[i.sourceType].side === 'customer') {
+      return this.requests.submit(a, 'customer_refund', i, {
+        title: `Customer refund (${i.sourceType})`,
+        amount: BigInt(i.amount),
+      });
+    }
     return this.db.forTenant(a.tenantId, (tx) => this.createIn(tx, a, i));
   }
 

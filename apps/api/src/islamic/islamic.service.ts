@@ -13,6 +13,7 @@ import {
   type updateWaqfAssetSchema,
   type createZakahAssessmentSchema,
   type decideDisbursementSchema,
+  type decidePurificationSchema,
   type recordDonationSchema,
   type recordPurificationEntrySchema,
   type recordQardHasanRepaymentSchema,
@@ -25,13 +26,14 @@ import {
   type JournalType,
 } from '@barakah/contracts';
 import PDFDocument from 'pdfkit';
-import { ensureMapped, ensureQardStaffReceivable } from '../accounting/shared.js';
+import { accountNumbered, ensureMapped, ensureQardStaffReceivable } from '../accounting/shared.js';
 import { AuditService } from '../audit/audit.service.js';
 import { safeEqual } from '../auth/crypto.js';
 import { DomainError } from '../common/domain-error.js';
 import { type Env, ENV } from '../config/env.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
+import { membersWithPermission } from '../notifications/recipients.js';
 import { spendableFor } from './foundation-logic.js';
 import {
   changeFund,
@@ -460,20 +462,96 @@ export class IslamicService {
 
   // ---------------------------------------------------------------- Purification
 
+  private async postPurificationEntry(
+    tx: Tx,
+    tenantId: string,
+    userId: string,
+    id: string,
+    direction: 'inflow' | 'designation' | 'disbursement',
+    amount: bigint,
+    entryDate: string,
+    sourceOrRecipient: string,
+    method: string,
+  ): Promise<string> {
+    const bankKey = this.cashOrBankKey(method);
+    let lines: Array<{
+      accountKey?: string;
+      accountCode?: string;
+      debit?: bigint;
+      credit?: bigint;
+    }>;
+
+    if (direction === 'inflow') {
+      // TX158: Segregate identified non-compliant income
+      lines = [
+        { accountKey: bankKey, debit: amount },
+        { accountKey: 'NON_COMPLIANT_INCOME', credit: amount },
+      ];
+    } else if (direction === 'designation') {
+      // TX159: Shariah-approved designation -> DR 7402 / CR 2408
+      const expAcc = await accountNumbered(tx, '7402');
+      const payAcc = await accountNumbered(tx, '2408');
+      lines = [
+        { accountCode: expAcc.code, debit: amount },
+        { accountCode: payAcc.code, credit: amount },
+      ];
+    } else {
+      // TX160: Charity/purification remittance
+      // Prefer designated 2408 balance when present; fall back to NON_COMPLIANT_INCOME for direct inflows
+      const payAcc = await accountNumbered(tx, '2408').catch(() => null);
+      let use2408 = false;
+      if (payAcc) {
+        const bal2408 = await tx.query<{ bal: string }>(
+          `SELECT COALESCE(SUM(l.credit - l.debit), 0)::text AS bal
+             FROM journal_lines l
+            WHERE l.account_id = $1`,
+          [payAcc.id],
+        );
+        if (BigInt(bal2408.rows[0]?.bal ?? '0') >= amount) use2408 = true;
+      }
+      lines =
+        use2408 && payAcc
+          ? [
+              { accountCode: payAcc.code, debit: amount },
+              { accountKey: bankKey, credit: amount },
+            ]
+          : [
+              { accountKey: 'NON_COMPLIANT_INCOME', debit: amount },
+              { accountKey: bankKey, credit: amount },
+            ];
+    }
+
+    return this.postEntry(tx, tenantId, {
+      entryDate,
+      sourceType: `purification_${direction}`,
+      sourceId: id,
+      currency: 'NGN',
+      memo: `Purification ${direction}: ${sourceOrRecipient}`,
+      postedBy: userId,
+      journalType: 'J50',
+      lines,
+    });
+  }
+
   async recordPurification(
     tenantId: string,
     userId: string,
     input: z.infer<typeof recordPurificationEntrySchema>,
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
+      const amount = BigInt(input.amountKobo);
       if (input.direction === 'disbursement') {
-        const balQ = await tx.query<{ inflows: string; outflows: string }>(
-          `SELECT COALESCE(SUM(amount_kobo) FILTER (WHERE direction = 'inflow'), 0)::text AS inflows,
-                  COALESCE(SUM(amount_kobo) FILTER (WHERE direction = 'disbursement'), 0)::text AS outflows
+        const balQ = await tx.query<{ inflows: string; designations: string; outflows: string }>(
+          `SELECT COALESCE(SUM(amount_kobo) FILTER (WHERE direction = 'inflow' AND status = 'posted'), 0)::text AS inflows,
+                  COALESCE(SUM(amount_kobo) FILTER (WHERE direction = 'designation' AND status = 'posted'), 0)::text AS designations,
+                  COALESCE(SUM(amount_kobo) FILTER (WHERE direction = 'disbursement' AND status = 'posted'), 0)::text AS outflows
              FROM purification_entries`,
         );
-        const avail = BigInt(balQ.rows[0]?.inflows ?? '0') - BigInt(balQ.rows[0]?.outflows ?? '0');
-        if (BigInt(input.amountKobo) > avail) {
+        const avail =
+          BigInt(balQ.rows[0]?.inflows ?? '0') +
+          BigInt(balQ.rows[0]?.designations ?? '0') -
+          BigInt(balQ.rows[0]?.outflows ?? '0');
+        if (amount > avail) {
           throw fail(
             'INSUFFICIENT_PURIFICATION_BALANCE',
             409,
@@ -483,32 +561,61 @@ export class IslamicService {
       }
 
       const id = randomUUID();
-      const amount = BigInt(input.amountKobo);
-      const bankKey = this.cashOrBankKey(input.method);
+      const needsShariahApproval =
+        input.direction !== 'inflow' &&
+        (await membersWithPermission(tx, 'islamic:disbursement:approve')).some(
+          (m) => m.userId !== userId,
+        );
 
-      const entryId = await this.postEntry(tx, tenantId, {
-        entryDate: input.entryDate,
-        sourceType: `purification_${input.direction}`,
-        sourceId: id,
-        currency: 'NGN',
-        memo: `Purification ${input.direction}: ${input.sourceOrRecipient}`,
-        postedBy: userId,
-        lines:
-          input.direction === 'inflow'
-            ? [
-                { accountKey: bankKey, debit: amount },
-                { accountKey: 'NON_COMPLIANT_INCOME', credit: amount },
-              ]
-            : [
-                { accountKey: 'NON_COMPLIANT_INCOME', debit: amount },
-                { accountKey: bankKey, credit: amount },
-              ],
-      });
+      if (needsShariahApproval) {
+        await tx.query(
+          `INSERT INTO purification_entries (
+             id, tenant_id, direction, amount_kobo, entry_date, source_or_recipient, notes, method,
+             status, shariah_reference, created_by
+           ) VALUES ($1, $2, $3, $4::bigint, $5::date, $6, $7, $8, 'pending_shariah', $9, $10)`,
+          [
+            id,
+            tenantId,
+            input.direction,
+            input.amountKobo,
+            input.entryDate,
+            input.sourceOrRecipient,
+            input.notes,
+            input.method,
+            input.shariahReference ?? null,
+            userId,
+          ],
+        );
+
+        await this.audit.record(tx, {
+          module: 'islamic',
+          action: `purification.${input.direction}.requested`,
+          category: 'financial',
+          entityType: 'purification_entry',
+          entityId: id,
+          changes: { amountKobo: { to: input.amountKobo }, status: { to: 'pending_shariah' } },
+        });
+
+        return { id, status: 'pending_shariah' as const, entryId: null };
+      }
+
+      const entryId = await this.postPurificationEntry(
+        tx,
+        tenantId,
+        userId,
+        id,
+        input.direction,
+        amount,
+        input.entryDate,
+        input.sourceOrRecipient,
+        input.method,
+      );
 
       await tx.query(
         `INSERT INTO purification_entries (
-           id, tenant_id, direction, amount_kobo, entry_date, source_or_recipient, notes, method, journal_entry_id, created_by
-         ) VALUES ($1, $2, $3, $4::bigint, $5::date, $6, $7, $8, $9, $10)`,
+           id, tenant_id, direction, amount_kobo, entry_date, source_or_recipient, notes, method,
+           status, shariah_approved_by, shariah_approved_at, shariah_reference, journal_entry_id, created_by
+         ) VALUES ($1, $2, $3, $4::bigint, $5::date, $6, $7, $8, 'posted', $9, now(), $10, $11, $12)`,
         [
           id,
           tenantId,
@@ -518,6 +625,8 @@ export class IslamicService {
           input.sourceOrRecipient,
           input.notes,
           input.method,
+          input.direction === 'inflow' ? null : userId,
+          input.shariahReference ?? null,
           entryId,
           userId,
         ],
@@ -532,7 +641,106 @@ export class IslamicService {
         changes: { amountKobo: { to: input.amountKobo } },
       });
 
-      return { id, entryId };
+      return { id, status: 'posted' as const, entryId };
+    });
+  }
+
+  async decidePurification(
+    tenantId: string,
+    userId: string,
+    id: string,
+    input: z.infer<typeof decidePurificationSchema>,
+  ) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const row = (
+        await tx.query<{
+          id: string;
+          direction: 'inflow' | 'designation' | 'disbursement';
+          amount_kobo: string;
+          entry_date: string;
+          source_or_recipient: string;
+          method: string;
+          status: string;
+          created_by: string | null;
+          shariah_reference: string | null;
+        }>(
+          `SELECT id, direction, amount_kobo::text, entry_date::text, source_or_recipient, method, status, created_by, shariah_reference
+             FROM purification_entries
+            WHERE id = $1
+            FOR UPDATE`,
+          [id],
+        )
+      ).rows[0];
+      if (!row) throw fail('PURIFICATION_NOT_FOUND', 404, 'Purification entry not found.');
+      if (row.status !== 'pending_shariah') {
+        throw fail(
+          'ALREADY_DECIDED',
+          409,
+          'This purification entry is not awaiting Shariah approval.',
+        );
+      }
+      if (input.decision === 'reject') {
+        await tx.query(
+          `UPDATE purification_entries
+              SET status = 'rejected', shariah_approved_by = $2, shariah_approved_at = now(), rejection_reason = $3
+            WHERE id = $1`,
+          [id, userId, input.reason ?? 'Rejected by Shariah reviewer'],
+        );
+        await this.audit.record(tx, {
+          module: 'islamic',
+          action: 'purification.rejected',
+          category: 'financial',
+          entityType: 'purification_entry',
+          entityId: id,
+          changes: { status: { from: 'pending_shariah', to: 'rejected' } },
+        });
+        return { id, status: 'rejected' as const, entryId: null };
+      }
+
+      if (row.created_by === userId) {
+        const approvers = await membersWithPermission(tx, 'islamic:disbursement:approve');
+        if (approvers.some((m) => m.userId !== userId)) {
+          throw fail(
+            'SAME_PERSON',
+            403,
+            'A second authorised reviewer must approve this purification entry.',
+          );
+        }
+      }
+
+      const entryId = await this.postPurificationEntry(
+        tx,
+        tenantId,
+        userId,
+        id,
+        row.direction,
+        BigInt(row.amount_kobo),
+        row.entry_date,
+        row.source_or_recipient,
+        row.method,
+      );
+
+      await tx.query(
+        `UPDATE purification_entries
+            SET status = 'posted',
+                shariah_approved_by = $2,
+                shariah_approved_at = now(),
+                shariah_reference = COALESCE($3, shariah_reference),
+                journal_entry_id = $4
+          WHERE id = $1`,
+        [id, userId, input.shariahReference ?? null, entryId],
+      );
+
+      await this.audit.record(tx, {
+        module: 'islamic',
+        action: `purification.${row.direction}.approved`,
+        category: 'financial',
+        entityType: 'purification_entry',
+        entityId: id,
+        changes: { status: { from: 'pending_shariah', to: 'posted' } },
+      });
+
+      return { id, status: 'posted' as const, entryId };
     });
   }
 

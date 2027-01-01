@@ -22,6 +22,7 @@ import {
   createWaqfAssetSchema,
   createZakahAssessmentSchema,
   decideDisbursementSchema,
+  decidePurificationSchema,
   recordDonationSchema,
   recordPurificationEntrySchema,
   recordQardHasanRepaymentSchema,
@@ -124,6 +125,18 @@ export class IslamicController {
     );
     const who = actor();
     return this.islamic.recordPurification(who.tenantId, who.userId, data);
+  }
+
+  @Post('purification/:id/decide')
+  @HttpCode(200)
+  @RequirePermission('islamic:disbursement:approve')
+  decidePurification(@Param('id', uuid) id: string, @Body() body: unknown) {
+    const data = check(
+      decidePurificationSchema.safeParse(body ?? {}),
+      'Invalid purification decision.',
+    );
+    const who = actor();
+    return this.islamic.decidePurification(who.tenantId, who.userId, id, data);
   }
 
   // ---------------------------------------------------------------- Zakah

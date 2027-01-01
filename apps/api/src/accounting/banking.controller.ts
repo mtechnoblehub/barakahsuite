@@ -258,6 +258,12 @@ export class BankingController {
   ) {
     return this.banking.updateReconciliation(actor(), rid, b);
   }
+  @Post('reconciliations/:rid/submit')
+  @HttpCode(200)
+  @RequirePermission('accounting:bank_reconciliation:edit')
+  submitReconciliation(@Param('rid', uuid) rid: string) {
+    return this.banking.submitReconciliation(actor(), rid);
+  }
   @Post('reconciliations/:rid/finish')
   @HttpCode(200)
   @RequirePermission('accounting:bank_reconciliation:approve')

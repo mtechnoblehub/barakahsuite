@@ -175,7 +175,7 @@ export default function ProcurementPage() {
   // GRN modal
   const [grnTarget, setGrnTarget] = useState<PoRow | null>(null);
   const [grnWarehouseId, setGrnWarehouseId] = useState('');
-  const [grnQty, setGrnQty] = useState('1');
+  const [grnQtys, setGrnQtys] = useState<Record<number, string>>({});
 
   // Contract modal
   const [contractOpen, setContractOpen] = useState(false);
@@ -355,7 +355,16 @@ export default function ProcurementPage() {
   async function submitGrn(e: FormEvent) {
     e.preventDefault();
     if (!grnTarget) return;
-    const qty = Number(grnQty) || 0;
+    const items = grnTarget.items
+      .map((_, idx) => {
+        const qty = Number(grnQtys[idx] ?? 0) || 0;
+        return { lineIdx: idx, receivedQty: qty, acceptedQty: qty, rejectedQty: 0 };
+      })
+      .filter((x) => x.receivedQty > 0);
+    if (!items.length) {
+      toast('Enter a received quantity for at least one line', 'danger');
+      return;
+    }
     setBusy(true);
     try {
       await api('/procurement/goods-receipts', {
@@ -364,7 +373,7 @@ export default function ProcurementPage() {
           poId: grnTarget.id,
           warehouseId: grnWarehouseId,
           receivedDate: today(),
-          items: [{ lineIdx: 0, receivedQty: qty, acceptedQty: qty, rejectedQty: 0 }],
+          items,
         },
       });
       toast('Goods receipt posted', 'success');
@@ -695,9 +704,15 @@ export default function ProcurementPage() {
                             variant="secondary"
                             onClick={() => {
                               setGrnTarget(p);
-                              const rem =
-                                (p.items[0]?.orderedQty ?? 1) - (p.items[0]?.receivedQty ?? 0);
-                              setGrnQty(String(Math.max(1, rem)));
+                              const next: Record<number, string> = {};
+                              p.items.forEach((it, idx) => {
+                                const rem = Math.max(
+                                  0,
+                                  (it.orderedQty ?? 0) - (it.receivedQty ?? 0),
+                                );
+                                next[idx] = String(rem);
+                              });
+                              setGrnQtys(next);
                             }}
                           >
                             Receive Goods
@@ -1141,14 +1156,20 @@ export default function ProcurementPage() {
               </option>
             ))}
           </SelectField>
-          <TextField
-            label={`Quantity received for "${grnTarget?.items[0]?.description ?? ''}"`}
-            type="number"
-            min="1"
-            required
-            value={grnQty}
-            onChange={(e) => setGrnQty(e.target.value)}
-          />
+          {(grnTarget?.items ?? []).map((it, idx) => {
+            const rem = Math.max(0, (it.orderedQty ?? 0) - (it.receivedQty ?? 0));
+            return (
+              <TextField
+                key={idx}
+                label={`Qty received · ${it.description} (remaining: ${rem})`}
+                type="number"
+                min="0"
+                max={String(rem)}
+                value={grnQtys[idx] ?? '0'}
+                onChange={(e) => setGrnQtys((prev) => ({ ...prev, [idx]: e.target.value }))}
+              />
+            );
+          })}
           <div className="actions" style={{ justifyContent: 'flex-end' }}>
             <Button type="button" variant="secondary" onClick={() => setGrnTarget(null)}>
               Cancel

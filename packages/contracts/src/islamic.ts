@@ -487,12 +487,21 @@ export const recordQardHasanRepaymentSchema = z
 
 export const recordPurificationEntrySchema = z
   .object({
-    direction: z.enum(['inflow', 'disbursement']),
+    direction: z.enum(['inflow', 'designation', 'disbursement']),
     amountKobo: kobo.refine((v) => BigInt(v) > 0n, 'Amount must be positive'),
     entryDate: isoDate,
     sourceOrRecipient: z.string().trim().min(2).max(200),
     notes: z.string().trim().min(3).max(500),
     method: z.enum(ISLAMIC_PAYMENT_METHODS).default('bank_transfer'),
+    shariahReference: z.string().trim().max(120).optional(),
+  })
+  .strict();
+
+export const decidePurificationSchema = z
+  .object({
+    decision: z.enum(['approve', 'reject']),
+    shariahReference: z.string().trim().max(120).optional(),
+    reason: z.string().trim().max(500).optional(),
   })
   .strict();
 

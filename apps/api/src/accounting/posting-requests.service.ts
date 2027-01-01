@@ -33,6 +33,8 @@ export const REQUEST_LABELS = {
   posting_rule: 'Change of posting account',
   going_concern: 'Going concern assessment',
   discontinued_operation: 'Part of the business being given up',
+  ar_ap_offset: 'Customer/supplier set-off',
+  customer_refund: 'Customer refund',
 } as const;
 export type RequestKind = keyof typeof REQUEST_LABELS;
 
@@ -57,6 +59,8 @@ const PERMISSION: Record<RequestKind, string> = {
   posting_rule: 'accounting:account:edit',
   going_concern: 'accounting:period:approve',
   discontinued_operation: 'accounting:period:approve',
+  ar_ap_offset: 'accounting:payment:approve',
+  customer_refund: 'accounting:payment:approve',
 };
 
 type Run = (tx: Tx, a: Actor, payload: never) => Promise<object>;

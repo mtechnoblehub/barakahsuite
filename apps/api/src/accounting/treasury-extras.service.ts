@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import type {
   createArApOffsetSchema,
   createTransitTransferSchema,
@@ -10,6 +10,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
+import { PostingRequestsService } from './posting-requests.service.js';
 import { accountNumbered, fail, lagosDate, nextNumber, onFramework } from './shared.js';
 import { formatNaira } from '../notifications/format.js';
 
@@ -20,13 +21,20 @@ interface Actor {
 
 /** Cash-in-transit transfer clearing (TX041-TX042) and legally-permitted AR/AP offset (TX028). */
 @Injectable()
-export class TreasuryExtrasService {
+export class TreasuryExtrasService implements OnModuleInit {
   constructor(
     @Inject(DbService) private readonly db: DbService,
     @Inject(PostingEngine) private readonly posting: PostingEngine,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
+    @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
   ) {}
+
+  onModuleInit() {
+    this.requests.handle<z.infer<typeof createArApOffsetSchema>>('ar_ap_offset', (tx, a, input) =>
+      this.createArApOffsetIn(tx, a, input),
+    );
+  }
 
   private async cashInTransitCode(tx: Tx): Promise<string> {
     const mapped = await tx.query(
@@ -267,107 +275,266 @@ export class TreasuryExtrasService {
   // ------------------------------------------------------------------ Legally-permitted AR/AP Offset (TX028)
 
   createArApOffset(a: Actor, input: z.infer<typeof createArApOffsetSchema>) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
-        `ar-ap-offset:${a.tenantId}:${input.contactId}`,
-      ]);
-      const c = (
-        await tx.query(
-          `SELECT id, name, is_customer, is_supplier FROM contacts WHERE id = $1 FOR UPDATE`,
-          [input.contactId],
-        )
-      ).rows[0];
-      if (!c) throw fail('CONTACT_NOT_FOUND', 404, 'Contact not found');
-      if (!c.is_customer || !c.is_supplier) {
-        throw fail(
-          'NOT_DUAL_PARTY',
-          422,
-          `${c.name} must be both a customer and a supplier before a set-off can be recorded`,
-        );
-      }
-
-      // Compute contact's open AR balance (net debit on AR_CONTROL) and open AP balance (net credit on AP_CONTROL)
-      const bals = (
-        await tx.query(
-          `SELECT m.key, COALESCE(SUM(l.debit - l.credit), 0) AS net
-             FROM account_mappings m
-             LEFT JOIN journal_lines l
-               ON l.account_id = m.account_id
-              AND l.tenant_id = m.tenant_id
-              AND l.contact_id = $1
-            WHERE m.key IN ('AR_CONTROL', 'AP_CONTROL')
-            GROUP BY m.key`,
-          [input.contactId],
-        )
-      ).rows;
-      const byKey = new Map(bals.map((r) => [r.key as string, BigInt(r.net)]));
-      const openAr = byKey.get('AR_CONTROL') ?? 0n;
-      const openAp = -(byKey.get('AP_CONTROL') ?? 0n);
-      const amount = BigInt(input.amountKobo);
-
-      if (openAr <= 0n || openAp <= 0n) {
-        throw fail(
-          'NO_MUTUAL_BALANCE',
-          409,
-          `${c.name} must owe you and be owed by you. They owe you ${formatNaira(openAr)} and you owe them ${formatNaira(openAp)}`,
-        );
-      }
-      const maxOffset = openAr < openAp ? openAr : openAp;
-      if (amount > maxOffset) {
-        throw fail(
-          'EXCEEDS_MUTUAL_BALANCE',
-          409,
-          `You can set off at most ${formatNaira(maxOffset)}, not ${formatNaira(amount)}`,
-        );
-      }
-
-      const id = randomUUID();
-      const number = await nextNumber(tx, a.tenantId, 'ar_ap_offset', 'OFF-');
-
-      // TX028: Dr 2101 Trade accounts payable / Cr 1201 Trade receivables (both tagged with contactId; zero cash!)
-      const entry = await this.posting.post(tx, a.tenantId, {
-        entryDate: input.date,
-        sourceType: 'ar_ap_offset',
-        sourceId: id,
-        currency: 'NGN',
-        memo: `Set-off ${number} for ${c.name} (Ref: ${input.agreementRef})`,
-        postedBy: a.userId,
-        journalType: 'J21',
-        lines: [
-          { accountKey: 'AP_CONTROL', debit: amount, contactId: input.contactId },
-          { accountKey: 'AR_CONTROL', credit: amount, contactId: input.contactId },
-        ],
-      });
-
-      await tx.query(
-        `INSERT INTO ar_ap_offsets
-           (id, tenant_id, number, contact_id, offset_date, amount_kobo, agreement_ref, notes, entry_id, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [
-          id,
-          a.tenantId,
-          number,
-          input.contactId,
-          input.date,
-          amount.toString(),
-          input.agreementRef,
-          input.notes ?? null,
-          entry.id,
-          a.userId,
-        ],
-      );
-
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: 'ar_ap_offset_posted',
-        category: 'financial',
-        entityType: 'ar_ap_offset',
-        entityId: id,
-        summary: `Set-off ${number} for ${c.name} (${formatNaira(amount)}, agreement ${input.agreementRef})`,
-      });
-
-      return { id, number, amountKobo: amount.toString(), entryId: entry.id };
+    return this.requests.submit(a, 'ar_ap_offset', input, {
+      title: `Set-off (${input.agreementRef})`,
+      amount: BigInt(input.amountKobo),
     });
+  }
+
+  private async createArApOffsetIn(
+    tx: Tx,
+    a: Actor,
+    input: z.infer<typeof createArApOffsetSchema>,
+  ) {
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `ar-ap-offset:${a.tenantId}:${input.contactId}`,
+    ]);
+    const c = (
+      await tx.query(
+        `SELECT id, name, is_customer, is_supplier FROM contacts WHERE id = $1 FOR UPDATE`,
+        [input.contactId],
+      )
+    ).rows[0];
+    if (!c) throw fail('CONTACT_NOT_FOUND', 404, 'Contact not found');
+    if (!c.is_customer || !c.is_supplier) {
+      throw fail(
+        'NOT_DUAL_PARTY',
+        422,
+        `${c.name} must be both a customer and a supplier before a set-off can be recorded`,
+      );
+    }
+
+    // Compute contact's open AR balance (net debit on AR_CONTROL) and open AP balance (net credit on AP_CONTROL)
+    const bals = (
+      await tx.query(
+        `SELECT m.key, COALESCE(SUM(l.debit - l.credit), 0) AS net
+           FROM account_mappings m
+           LEFT JOIN journal_lines l
+             ON l.account_id = m.account_id
+            AND l.tenant_id = m.tenant_id
+            AND l.contact_id = $1
+          WHERE m.key IN ('AR_CONTROL', 'AP_CONTROL')
+          GROUP BY m.key`,
+        [input.contactId],
+      )
+    ).rows;
+    const byKey = new Map(bals.map((r) => [r.key as string, BigInt(r.net)]));
+    const openAr = byKey.get('AR_CONTROL') ?? 0n;
+    const openAp = -(byKey.get('AP_CONTROL') ?? 0n);
+    const amount = BigInt(input.amountKobo);
+
+    if (openAr <= 0n || openAp <= 0n) {
+      throw fail(
+        'NO_MUTUAL_BALANCE',
+        409,
+        `${c.name} must owe you and be owed by you. They owe you ${formatNaira(openAr)} and you owe them ${formatNaira(openAp)}`,
+      );
+    }
+    const maxOffset = openAr < openAp ? openAr : openAp;
+    if (amount > maxOffset) {
+      throw fail(
+        'EXCEEDS_MUTUAL_BALANCE',
+        409,
+        `You can set off at most ${formatNaira(maxOffset)}, not ${formatNaira(amount)}`,
+      );
+    }
+
+    const id = randomUUID();
+    const number = await nextNumber(tx, a.tenantId, 'ar_ap_offset', 'OFF-');
+
+    // TX028: Dr 2101 Trade accounts payable / Cr 1201 Trade receivables (both tagged with contactId; zero cash!)
+    const entry = await this.posting.post(tx, a.tenantId, {
+      entryDate: input.date,
+      sourceType: 'ar_ap_offset',
+      sourceId: id,
+      currency: 'NGN',
+      memo: `Set-off ${number} for ${c.name} (Ref: ${input.agreementRef})`,
+      postedBy: a.userId,
+      journalType: 'J21',
+      lines: [
+        { accountKey: 'AP_CONTROL', debit: amount, contactId: input.contactId },
+        { accountKey: 'AR_CONTROL', credit: amount, contactId: input.contactId },
+      ],
+    });
+
+    await tx.query(
+      `INSERT INTO ar_ap_offsets
+         (id, tenant_id, number, contact_id, offset_date, amount_kobo, agreement_ref, notes, entry_id, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [
+        id,
+        a.tenantId,
+        number,
+        input.contactId,
+        input.date,
+        amount.toString(),
+        input.agreementRef,
+        input.notes ?? null,
+        entry.id,
+        a.userId,
+      ],
+    );
+
+    // Allocate against open sales invoices (explicit or FIFO oldest-first) so open balances & ageing stay accurate
+    const openInvoices = (
+      await tx.query<{ id: string; outstanding: string }>(
+        `SELECT i.id,
+                (i.total - COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.tenant_id = i.tenant_id AND a.invoice_id = i.id), 0))::text AS outstanding
+           FROM sales_invoices i
+          WHERE i.contact_id = $1 AND i.status NOT IN ('draft', 'cancelled')
+          ORDER BY i.due_date ASC, i.issued_at ASC, i.id ASC
+          FOR UPDATE`,
+        [input.contactId],
+      )
+    ).rows
+      .map((r) => ({ id: r.id, outstanding: BigInt(r.outstanding) }))
+      .filter((r) => r.outstanding > 0n);
+
+    if (input.invoiceAllocations?.length) {
+      const byInv = new Map(openInvoices.map((x) => [x.id, x.outstanding]));
+      let sum = 0n;
+      for (const alloc of input.invoiceAllocations) {
+        const amt = BigInt(alloc.amountKobo);
+        const avail = byInv.get(alloc.invoiceId) ?? 0n;
+        if (amt > avail) {
+          throw fail(
+            'INVOICE_OVERALLOCATION',
+            409,
+            'Set-off allocation exceeds the open invoice balance',
+          );
+        }
+        sum += amt;
+        byInv.set(alloc.invoiceId, avail - amt);
+        await tx.query(
+          `INSERT INTO allocations (id, tenant_id, invoice_id, contact_id, source_type, source_id, amount, created_by, entry_id)
+           VALUES ($1,$2,$3,$4,'ar_ap_offset',$5,$6,$7,$8)`,
+          [
+            randomUUID(),
+            a.tenantId,
+            alloc.invoiceId,
+            input.contactId,
+            id,
+            amt.toString(),
+            a.userId,
+            entry.id,
+          ],
+        );
+      }
+      if (sum > amount) {
+        throw fail(
+          'ALLOCATION_EXCEEDS_OFFSET',
+          422,
+          'Invoice allocations cannot exceed the set-off amount',
+        );
+      }
+    } else {
+      let rem = amount;
+      for (const inv of openInvoices) {
+        if (rem <= 0n) break;
+        const take = rem < inv.outstanding ? rem : inv.outstanding;
+        rem -= take;
+        await tx.query(
+          `INSERT INTO allocations (id, tenant_id, invoice_id, contact_id, source_type, source_id, amount, created_by, entry_id)
+           VALUES ($1,$2,$3,$4,'ar_ap_offset',$5,$6,$7,$8)`,
+          [
+            randomUUID(),
+            a.tenantId,
+            inv.id,
+            input.contactId,
+            id,
+            take.toString(),
+            a.userId,
+            entry.id,
+          ],
+        );
+      }
+    }
+
+    // Allocate against open supplier bills (explicit or FIFO oldest-first) so open balances & ageing stay accurate
+    const openBills = (
+      await tx.query<{ id: string; outstanding: string }>(
+        `SELECT b.id,
+                (b.total - COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.tenant_id = b.tenant_id AND a.bill_id = b.id), 0))::text AS outstanding
+           FROM bills b
+          WHERE b.contact_id = $1 AND b.status NOT IN ('draft', 'cancelled')
+          ORDER BY b.due_date ASC, b.created_at ASC, b.id ASC
+          FOR UPDATE`,
+        [input.contactId],
+      )
+    ).rows
+      .map((r) => ({ id: r.id, outstanding: BigInt(r.outstanding) }))
+      .filter((r) => r.outstanding > 0n);
+
+    if (input.billAllocations?.length) {
+      const byBill = new Map(openBills.map((x) => [x.id, x.outstanding]));
+      let sum = 0n;
+      for (const alloc of input.billAllocations) {
+        const amt = BigInt(alloc.amountKobo);
+        const avail = byBill.get(alloc.billId) ?? 0n;
+        if (amt > avail) {
+          throw fail(
+            'BILL_OVERALLOCATION',
+            409,
+            'Set-off allocation exceeds the open bill balance',
+          );
+        }
+        sum += amt;
+        byBill.set(alloc.billId, avail - amt);
+        await tx.query(
+          `INSERT INTO payables_allocations (id, tenant_id, bill_id, contact_id, source_type, source_id, amount, created_by, entry_id)
+           VALUES ($1,$2,$3,$4,'ar_ap_offset',$5,$6,$7,$8)`,
+          [
+            randomUUID(),
+            a.tenantId,
+            alloc.billId,
+            input.contactId,
+            id,
+            amt.toString(),
+            a.userId,
+            entry.id,
+          ],
+        );
+      }
+      if (sum > amount) {
+        throw fail(
+          'ALLOCATION_EXCEEDS_OFFSET',
+          422,
+          'Bill allocations cannot exceed the set-off amount',
+        );
+      }
+    } else {
+      let rem = amount;
+      for (const bill of openBills) {
+        if (rem <= 0n) break;
+        const take = rem < bill.outstanding ? rem : bill.outstanding;
+        rem -= take;
+        await tx.query(
+          `INSERT INTO payables_allocations (id, tenant_id, bill_id, contact_id, source_type, source_id, amount, created_by, entry_id)
+           VALUES ($1,$2,$3,$4,'ar_ap_offset',$5,$6,$7,$8)`,
+          [
+            randomUUID(),
+            a.tenantId,
+            bill.id,
+            input.contactId,
+            id,
+            take.toString(),
+            a.userId,
+            entry.id,
+          ],
+        );
+      }
+    }
+
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'ar_ap_offset_posted',
+      category: 'financial',
+      entityType: 'ar_ap_offset',
+      entityId: id,
+      summary: `Set-off ${number} for ${c.name} (${formatNaira(amount)}, agreement ${input.agreementRef})`,
+    });
+
+    return { id, number, amountKobo: amount.toString(), entryId: entry.id };
   }
 
   reverseArApOffset(a: Actor, id: string, reason: string) {
@@ -384,6 +551,15 @@ export class TreasuryExtrasService {
         memo: `Reversal of Set-off ${o.number}: ${reason}`,
         postedBy: a.userId,
       });
+
+      await tx.query(
+        `DELETE FROM allocations WHERE source_type = 'ar_ap_offset' AND source_id = $1`,
+        [id],
+      );
+      await tx.query(
+        `DELETE FROM payables_allocations WHERE source_type = 'ar_ap_offset' AND source_id = $1`,
+        [id],
+      );
 
       await tx.query(
         `UPDATE ar_ap_offsets

@@ -132,8 +132,19 @@ export class ControlChecksService {
           href,
         });
       };
-      const arApOffsetTotal = await one(
-        `SELECT COALESCE(SUM(amount_kobo), 0) AS v FROM ar_ap_offsets WHERE status = 'posted'`,
+      const unallocatedArOffset = await one(
+        `SELECT COALESCE(SUM(
+                  o.amount_kobo - COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type = 'ar_ap_offset' AND a.source_id = o.id), 0)
+                ), 0) AS v
+           FROM ar_ap_offsets o
+          WHERE o.status = 'posted'`,
+      );
+      const unallocatedApOffset = await one(
+        `SELECT COALESCE(SUM(
+                  o.amount_kobo - COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.source_type = 'ar_ap_offset' AND a.source_id = o.id), 0)
+                ), 0) AS v
+           FROM ar_ap_offsets o
+          WHERE o.status = 'posted'`,
       );
       // settled by a guarantee, a pledge or a transfer of debt, with no money from the customer or to the supplier
       const settledBy = (who: 'customer_id' | 'supplier_id') =>
@@ -144,7 +155,7 @@ export class ControlChecksService {
         'receivables',
         'What customers owe, less credit held',
         await this.books(tx, CUSTOMER_KEYS),
-        BigInt(receivables.totals.net) - arApOffsetTotal - (await settledBy('customer_id')),
+        BigInt(receivables.totals.net) - unallocatedArOffset - (await settledBy('customer_id')),
         'Receivables ageing',
         '/accounting/reports?r=receivables-ageing',
       );
@@ -162,7 +173,7 @@ export class ControlChecksService {
         'payables',
         'What is owed to suppliers, less credit held',
         -(await this.books(tx, SUPPLIER_KEYS)),
-        BigInt(payables.totals.net) - arApOffsetTotal - (await settledBy('supplier_id')),
+        BigInt(payables.totals.net) - unallocatedApOffset - (await settledBy('supplier_id')),
         'Payables ageing',
         '/accounting/reports?r=payables-ageing',
       );
@@ -542,9 +553,13 @@ export class ControlChecksService {
       add(
         'purification',
         'Income held to be purified',
-        -(await this.books(tx, ['NON_COMPLIANT_INCOME'])),
+        -(await this.books(
+          tx,
+          ['NON_COMPLIANT_INCOME'],
+          `id FROM accounts WHERE (CASE WHEN EXISTS (SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1') THEN code ELSE framework_code END) = '2408'`,
+        )),
         await one(
-          `SELECT SUM(CASE WHEN direction = 'inflow' THEN amount_kobo ELSE -amount_kobo END) AS v FROM purification_entries WHERE journal_entry_id IS NOT NULL`,
+          `SELECT SUM(CASE WHEN direction IN ('inflow', 'designation') THEN amount_kobo ELSE -amount_kobo END) AS v FROM purification_entries WHERE journal_entry_id IS NOT NULL AND status = 'posted'`,
         ),
         'Purification entries',
         '/halal-finance/overview',
