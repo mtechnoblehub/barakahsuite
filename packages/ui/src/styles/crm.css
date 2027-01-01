@@ -60,7 +60,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-2);
-  align-items: end;
+  align-items: flex-end;
 }
 .tag-list {
   display: flex;

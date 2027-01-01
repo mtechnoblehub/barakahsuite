@@ -54,7 +54,8 @@ export default function VouchersWorkspacePage() {
       status: string;
       total: string;
     }>;
-  }>('/accounting/journals?status=draft', undefined, { enabled: allowed });
+  }>('/accounting/journals', undefined, { enabled: allowed });
+  const drafts = (draftsQ.data?.journals ?? []).filter((j) => j.status === 'draft');
   const ociQ = useApi<OciResponse>('/accounting/reports/oci', undefined, { enabled: canReports });
 
   if (!allowed) {
@@ -95,7 +96,7 @@ export default function VouchersWorkspacePage() {
               </Link>
             )}
             {can('accounting:payment:create') && (
-              <Link href="/banking/transfers">
+              <Link href="/banking/accounts">
                 <Button small variant="secondary">
                   Contra voucher
                 </Button>
@@ -105,12 +106,10 @@ export default function VouchersWorkspacePage() {
         }
       />
 
-      {(draftsQ.data?.journals?.length ?? 0) > 0 && (
-        <Card
-          title={`Draft vouchers awaiting submission / approval (${draftsQ.data!.journals.length})`}
-        >
+      {drafts.length > 0 && (
+        <Card title={`Draft vouchers awaiting submission / approval (${drafts.length})`}>
           <ul className="list">
-            {draftsQ.data!.journals.slice(0, 10).map((j) => (
+            {drafts.slice(0, 10).map((j) => (
               <li key={j.id}>
                 <span>
                   <Link href={`/accounting/journals/${j.id}`}>

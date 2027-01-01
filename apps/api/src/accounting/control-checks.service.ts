@@ -341,10 +341,11 @@ export class ControlChecksService {
         await one(
           `SELECT COALESCE((SELECT SUM(amount) FROM virtual_account_payments WHERE entry_id IS NOT NULL AND reversal_entry_id IS NULL AND receipt_id IS NULL), 0)
                 + COALESCE((SELECT SUM(surplus_held) FROM till_sessions), 0)
-                + COALESCE((SELECT SUM(surplus_held) FROM petty_cash_counts), 0) AS v`,
+                + COALESCE((SELECT SUM(surplus_held) FROM petty_cash_counts), 0)
+                + COALESCE((SELECT SUM(amount_kobo) FROM unidentified_receipts WHERE status = 'open'), 0) AS v`,
         ),
-        'Virtual account payments not matched, and extra cash in tills and petty cash',
-        '/banking',
+        'Open unidentified receipts in suspense, unmatched virtual-account payments, and extra cash in tills/petty cash',
+        '/accounting/unidentified-receipts',
       );
       const ADJ = (plus: string, minus: string) =>
         `SELECT SUM(CASE WHEN kind = ANY('{${plus}}') THEN amount WHEN kind = ANY('{${minus}}') THEN -amount ELSE 0 END) AS v

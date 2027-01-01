@@ -320,7 +320,7 @@ button:where(.link):hover {
   display: flex;
   gap: var(--s-3);
   flex-wrap: wrap;
-  align-items: end;
+  align-items: flex-end;
 }
 .toolbar .field {
   min-inline-size: 160px;
