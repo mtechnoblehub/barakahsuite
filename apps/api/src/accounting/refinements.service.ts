@@ -5,7 +5,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService } from '../db/db.service.js';
 import { QuickSaleService } from './quick-sale.service.js';
-import { bankCodeFor, fail, nextNumber } from './shared.js';
+import { accountNumbered, bankCodeFor, fail, nextNumber, onFramework } from './shared.js';
 
 const kobo = z
   .string()
@@ -156,15 +156,17 @@ export class RefinementsService {
         throw fail('INVOICE_NOT_FOUND', 404, 'Attach this external commission to a valid invoice');
       }
 
-      const expAcc = (
-        await tx.query(
-          `SELECT code FROM accounts
+      const expAcc = !(await onFramework(tx))
+        ? await accountNumbered(tx, '6401')
+        : (
+            await tx.query(
+              `SELECT code FROM accounts
             WHERE is_active AND type = 'expense'
               AND NOT COALESCE((flags->>'header')::boolean, false)
             ORDER BY CASE WHEN code IN ('6401', '6400', '6200', '6703') THEN 0 ELSE 1 END, code ASC
             LIMIT 1`,
-        )
-      ).rows[0];
+            )
+          ).rows[0];
       if (!expAcc) throw fail('ACCOUNT_MISSING', 422, 'No active expense account found');
 
       const creditCode =
@@ -173,7 +175,7 @@ export class RefinementsService {
               await tx.query(
                 `SELECT a.code FROM account_mappings m
                    JOIN accounts a ON a.id = m.account_id AND a.tenant_id = m.tenant_id
-                  WHERE m.key = 'CASH_DEFAULT'`,
+                  WHERE m.key = 'CASH'`,
               )
             ).rows[0]?.code ?? '1101')
           : ((await bankCodeFor(tx, input.method, input.bankAccountId)) ??

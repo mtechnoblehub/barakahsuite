@@ -283,7 +283,8 @@ export class V2ExtrasService {
              FROM journal_lines jl
              JOIN journal_entries je ON je.id = jl.entry_id AND je.tenant_id = jl.tenant_id
              JOIN accounts a ON a.id = jl.account_id AND a.tenant_id = jl.tenant_id
-            WHERE a.code IN ('3110', '3111', '3113', '3114')
+            WHERE (CASE WHEN EXISTS (SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1') THEN a.code ELSE a.framework_code END)
+                  IN ('3110', '3111', '3113', '3114')
               AND je.entry_date >= $1::date AND je.entry_date <= $2::date
               -- a reserve kept as profit once its asset is gone is no loss
               AND je.source_type <> 'revaluation_release'

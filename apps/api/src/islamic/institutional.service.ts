@@ -11,7 +11,14 @@ import type {
   recordAumFeeSchema,
 } from '@barakah/contracts';
 import type { z } from 'zod';
-import { bankCodeFor, fail, naira, nextNumber } from '../accounting/shared.js';
+import {
+  accountNumbered,
+  bankCodeFor,
+  fail,
+  naira,
+  nextNumber,
+  onFramework,
+} from '../accounting/shared.js';
 import { AuditService } from '../audit/audit.service.js';
 import {
   addRegisterEvent,
@@ -158,6 +165,7 @@ export class IslamicInstitutionalService {
   }
 
   private async ensureAaoifiAccount(tx: Tx, code: '3601' | '3602' | '3603'): Promise<string> {
+    if (!(await onFramework(tx))) return (await accountNumbered(tx, code)).code;
     const acc = (await tx.query(`SELECT id, code, is_active FROM accounts WHERE code = $1`, [code]))
       .rows[0];
     if (!acc)
@@ -701,7 +709,7 @@ export class IslamicInstitutionalService {
       const feeId = randomUUID();
       const debitCode = input.receivedInCash
         ? await this.resolveBankCode(tx, input.bankAccountId)
-        : '1206'; // Commission/fee receivable
+        : (await accountNumbered(tx, '1206')).code; // Commission/fee receivable
 
       // TX193 / TX203: Only earned operator Wakala/management fee enters the operator's GL!
       const entry = await this.posting.post(tx, a.tenantId, {

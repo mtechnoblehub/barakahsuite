@@ -226,6 +226,10 @@ Limits:
 - Goods pledged to us or by us are a record with a value, and are not linked to stock or the asset register.
 - A new business now starts with the current year open. An existing business still opens each new year itself.
 
+### Businesses still on the old chart of accounts (Phase 31)
+
+Leases, valuations, capital projects, production, development costs, tax accruals, deferred tax, petty cash, cash in transit and investors' accounts used to stop with "account is not active" for these businesses. The app now uses the account that already stands for the same thing, or adds it the first time it is needed (migration `0191_old_chart_accounts.sql`). An account of the business's own that has the same number is left alone. Moving to the new chart afterwards keeps every balance and gives these accounts their new numbers. Tested in `accounting-framework-phase31.test.ts`.
+
 Run all v2.0 suites together once the test database is running:
 
 ```bash

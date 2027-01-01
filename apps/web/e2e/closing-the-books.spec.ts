@@ -53,6 +53,10 @@ test('recurring journals, statements, reconciliation, and closing a month', asyn
   // every statement, with its choices
   await page.goto('/accounting/reports');
   await expect(page.getByTestId('net-profit')).toBeVisible();
+  // from last year, so there are several quarters and a total even in the first months of a year
+  const lastYear =
+    Number(new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Lagos' }).slice(0, 4)) - 1;
+  await page.getByLabel('From', { exact: true }).fill(`${lastYear}-01-01`);
   await page.getByLabel('Split by').selectOption('quarter');
   await expect(page.getByRole('columnheader', { name: 'Total' })).toBeVisible();
   await expect(page.getByLabel('Compare with')).toBeDisabled();

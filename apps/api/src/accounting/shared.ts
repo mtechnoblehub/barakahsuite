@@ -4,6 +4,7 @@ import { DomainError } from '../common/domain-error.js';
 import { currentContext } from '../common/request-context.js';
 import type { Tx } from '../db/db.service.js';
 import { isControl } from '../platform/provisioning/chart-setup.js';
+import { CLASSIC_TO_FRAMEWORK } from '../platform/provisioning/classic-chart.js';
 import { DEFAULT_CHART, DEFAULT_MAPPINGS } from '../platform/provisioning/default-chart.js';
 
 export const fail = (code: string, status: number, msg: string) =>
@@ -413,35 +414,142 @@ const CLASSIC_FUNDS: Partial<Record<LaterMapping, string>> = {
   FUND_QARD: '3330',
 };
 
+const TYPE_HEADER = {
+  asset: '1000',
+  liability: '2000',
+  equity: '3000',
+  income: '4000',
+  expense: '6000',
+} as const;
+
+interface Numbered {
+  id: string;
+  code: string;
+  name: string;
+  type: string;
+}
+
+/**
+ * An account of the framework in a business still on its old chart: the one already standing for it, or a new one, made
+ * the first time something needs it. The old chart uses some of the same numbers for other things, so the number alone
+ * never decides; `framework_code` does, and moving to the new chart puts the account where it belongs.
+ */
+async function onOldChart(tx: Tx, code: string): Promise<Numbered> {
+  const def = DEFAULT_CHART.find((a) => a.code === code && !a.header);
+  if (!def) throw fail('ACCOUNT_MISSING', 422, `There is no account ${code} in the chart`);
+  const read = async (where: string, params: unknown[]) =>
+    (
+      await tx.query(
+        `SELECT a.id, a.code, a.name, a.type FROM accounts a
+          WHERE ${where} AND NOT COALESCE((a.flags->>'header')::boolean, false) LIMIT 1`,
+        params,
+      )
+    ).rows[0] as Numbered | undefined;
+  const known = await read(`a.framework_code = $1 AND a.is_active`, [code]);
+  if (known) return known;
+  const tenantId = (await tx.query(`SELECT tenant_id FROM tenant_settings`)).rows[0]
+    .tenant_id as string;
+  await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`later-mappings:${tenantId}`]);
+  const keep = async (a: Numbered) => {
+    await tx.query(
+      `UPDATE accounts SET framework_code = $2, is_active = true, is_system = true, updated_at = now() WHERE id = $1`,
+      [a.id, code],
+    );
+    // other parts of the app ask for the same account by its posting name
+    const names = (Object.keys(DEFAULT_MAPPINGS) as AccountMappingKey[]).filter(
+      (k) => DEFAULT_MAPPINGS[k] === code,
+    );
+    await tx.query(
+      `INSERT INTO account_mappings (tenant_id, key, account_id) SELECT $1, k, $3 FROM unnest($2::text[]) AS k ON CONFLICT DO NOTHING`,
+      [tenantId, names, a.id],
+    );
+    await tx.query(
+      `UPDATE accounts SET is_control = true WHERE id = $1 AND EXISTS
+         (SELECT 1 FROM account_mappings WHERE account_id = $1 AND key = ANY($2::text[]))`,
+      [a.id, names.filter(isControl)],
+    );
+    return a;
+  };
+  const found =
+    (await read(`a.framework_code = $1`, [code])) ??
+    // added by hand, as the message used to ask
+    (await read(`a.code = $1 AND a.type = $2 AND lower(btrim(a.name)) = lower($3)`, [
+      code,
+      def.type,
+      def.name,
+    ])) ??
+    // the old chart's own account for the same thing
+    (await read(`a.code = ANY($1::text[]) AND a.type = $2 AND a.framework_code IS NULL`, [
+      Object.keys(CLASSIC_TO_FRAMEWORK).filter((k) => CLASSIC_TO_FRAMEWORK[k] === code),
+      def.type,
+    ]));
+  if (found) return keep(found);
+  const named = (Object.keys(LATER_MAPPINGS) as LaterMapping[]).find(
+    (k) => DEFAULT_MAPPINGS[k] === code,
+  );
+  if (named) {
+    await ensureMapped(tx, tenantId, [named]);
+    const a = await read(
+      `a.id = (SELECT account_id FROM account_mappings WHERE key = $1) AND a.framework_code IS NULL`,
+      [named],
+    );
+    if (a) return keep(a);
+  }
+  const used = new Set(
+    (
+      await tx.query(`SELECT code FROM accounts WHERE code = $1 OR code LIKE $1 || '.%'`, [code])
+    ).rows.map((r) => r.code as string),
+  );
+  let free = code;
+  for (let n = 1; used.has(free); n++) free = `${code}.${String(n).padStart(2, '0')}`;
+  const id = randomUUID();
+  await tx.query(
+    `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, is_system, is_contra)
+     VALUES ($1,$2,$3,$4,$5,$6,(SELECT id FROM accounts WHERE code=$7 AND type=$5 AND subtype='header'),true,$8)`,
+    [
+      id,
+      tenantId,
+      free,
+      def.name,
+      def.type,
+      def.subtype,
+      TYPE_HEADER[def.type as 'asset'],
+      def.contra ?? false,
+    ],
+  );
+  return keep({ id, code: free, name: def.name, type: def.type });
+}
+
+/** Whether the business has the framework's chart, or is still on its old one. */
+export const onFramework = async (tx: Tx): Promise<boolean> =>
+  Boolean(
+    (await tx.query(`SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1'`)).rowCount,
+  );
+
+/** The account a posting always uses, by its number in the framework chart. */
+export async function accountNumbered(tx: Tx, code: string): Promise<Numbered> {
+  if (!(await onFramework(tx))) return onOldChart(tx, code);
+  const r = (
+    await tx.query(
+      `SELECT a.id, a.code, a.name, a.type FROM accounts a
+        WHERE a.code = $1 AND a.is_active AND NOT COALESCE((a.flags->>'header')::boolean, false)`,
+      [code],
+    )
+  ).rows[0] as Numbered | undefined;
+  const def = DEFAULT_CHART.find((a) => a.code === code);
+  if (!r)
+    throw fail(
+      'ACCOUNT_MISSING',
+      422,
+      `This needs the account ${code}${def ? ` (${def.name})` : ''}, which is not in use in your chart of accounts. Activate it, then try again`,
+    );
+  return r;
+}
+
 /**
  * Makes sure these postings have an account, for a business set up before they existed: the framework's own account
  * where the business has it, otherwise a new one under the classic numbering.
  */
-/**
- * The account a posting always uses, by its number in the framework chart. The older chart uses some of the same numbers
- * for other things, so there the name has to match as well.
- */
-export async function accountNumbered(tx: Tx, code: string) {
-  const r = (
-    await tx.query(
-      `SELECT a.id, a.code, a.name, a.type,
-              EXISTS (SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1') AS framework
-         FROM accounts a
-        WHERE a.code = $1 AND a.is_active AND NOT COALESCE((a.flags->>'header')::boolean, false)`,
-      [code],
-    )
-  ).rows[0];
-  const def = DEFAULT_CHART.find((a) => a.code === code);
-  const same = (x: string) => x.trim().toLowerCase();
-  if (!r || (def && !r.framework && same(r.name) !== same(def.name)))
-    throw fail(
-      'ACCOUNT_MISSING',
-      422,
-      `This needs the account ${code}${def ? ` (${def.name})` : ''}, which your chart of accounts does not have in use. Add or activate it, or move to the new chart, then try again`,
-    );
-  return r as { id: string; code: string; name: string; type: string };
-}
-
 export async function ensureMapped(tx: Tx, tenantId: string, keys: LaterMapping[]): Promise<void> {
   const missing = async () => {
     const have = new Set(
@@ -485,13 +593,7 @@ export async function ensureMapped(tx: Tx, tenantId: string, keys: LaterMapping[
       );
       let code = start;
       while (used.has(String(code))) code++;
-      const parent = {
-        asset: '1000',
-        liability: '2000',
-        equity: '3000',
-        income: '4000',
-        expense: '6000',
-      }[def.type as 'asset'];
+      const parent = TYPE_HEADER[def.type as 'asset'];
       id = randomUUID();
       await tx.query(
         `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, is_system, is_contra)

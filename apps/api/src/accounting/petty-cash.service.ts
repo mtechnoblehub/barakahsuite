@@ -13,7 +13,15 @@ import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { PostingRequestsService } from './posting-requests.service.js';
-import { bankCodeFor, ensureMapped, fail, lagosDate, nextNumber } from './shared.js';
+import {
+  accountNumbered,
+  bankCodeFor,
+  ensureMapped,
+  fail,
+  lagosDate,
+  nextNumber,
+  onFramework,
+} from './shared.js';
 import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
@@ -54,6 +62,7 @@ export class PettyCashService {
       `SELECT account_id FROM account_mappings WHERE key = 'PETTY_CASH'`,
     );
     if (mapped.rows[0]) return mapped.rows[0].account_id as string;
+    if (!(await onFramework(tx))) return (await accountNumbered(tx, '1102')).id;
     const byCode = await tx.query(
       `SELECT id FROM accounts WHERE code = '1102' AND is_active AND NOT COALESCE((flags->>'header')::boolean, false)`,
     );

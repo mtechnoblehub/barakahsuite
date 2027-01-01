@@ -207,7 +207,7 @@ export class ControlChecksService {
         'Value written off assets',
         -(await one(
           `SELECT SUM(l.debit - l.credit) AS v FROM journal_lines l JOIN accounts a ON a.id = l.account_id
-            WHERE a.code = '1513' AND EXISTS (SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1')`,
+            WHERE (CASE WHEN EXISTS (SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1') THEN a.code ELSE a.framework_code END) = '1513'`,
         )),
         await one(
           `SELECT COALESCE((SELECT SUM(impairment_kobo) FROM fixed_assets WHERE status IN ('active','under_maintenance')), 0)

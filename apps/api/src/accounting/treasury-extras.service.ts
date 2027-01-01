@@ -10,7 +10,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
-import { fail, lagosDate, nextNumber } from './shared.js';
+import { accountNumbered, fail, lagosDate, nextNumber, onFramework } from './shared.js';
 import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
@@ -35,6 +35,7 @@ export class TreasuryExtrasService {
         WHERE m.key = 'CASH_IN_TRANSIT'`,
     );
     if (mapped.rows[0]) return mapped.rows[0].code as string;
+    if (!(await onFramework(tx))) return (await accountNumbered(tx, '1107')).code;
     const byCode = await tx.query(
       `SELECT code FROM accounts WHERE code = '1107' AND is_active AND NOT COALESCE((flags->>'header')::boolean, false)`,
     );

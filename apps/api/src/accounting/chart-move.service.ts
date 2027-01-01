@@ -13,6 +13,7 @@ interface Account {
   type: string;
   subtype: string;
   is_bank: boolean;
+  framework_code: string | null;
   later: LaterMapping | null;
 }
 export interface MoveRow {
@@ -58,10 +59,10 @@ export class ChartMoveService {
   private async plan(tx: Tx): Promise<MoveRow[]> {
     const accounts = (
       await tx.query(
-        `SELECT a.id, a.code, a.name, a.type, a.subtype,
+        `SELECT a.id, a.code, a.name, a.type, a.subtype, a.framework_code,
                 EXISTS (SELECT 1 FROM bank_accounts b WHERE b.ledger_account_id = a.id) AS is_bank,
                 (SELECT m.key FROM account_mappings m WHERE m.account_id = a.id AND a.is_system AND m.key = ANY($1::text[]) ORDER BY m.key LIMIT 1) AS later
-           FROM accounts a ORDER BY a.code FOR UPDATE OF a`,
+           FROM accounts a ORDER BY (a.framework_code IS NULL), a.code FOR UPDATE OF a`,
         [Object.keys(LATER_MAPPINGS)],
       )
     ).rows as Account[];
@@ -71,18 +72,19 @@ export class ChartMoveService {
     for (const a of accounts) {
       const old = CLASSIC.get(a.code);
       const target =
-        old && old.type === a.type
+        a.framework_code ??
+        (old && old.type === a.type
           ? CLASSIC_TO_FRAMEWORK[a.code]
           : a.later
             ? DEFAULT_MAPPINGS[a.later]
-            : BY_CLASS[a.subtype];
+            : BY_CLASS[a.subtype]);
       if (!target || taken.has(target)) {
         rest.push(a);
         continue;
       }
       taken.add(target);
       // a name the business changed is its own; so is one with no counterpart in the framework
-      const renamed = old && a.name !== old.name;
+      const renamed = old && old.type === a.type && a.name !== old.name;
       rows.push({
         id: a.id,
         from: a.code,
@@ -151,7 +153,7 @@ export class ChartMoveService {
       await this.assertClassic(tx);
       const rows = await this.plan(tx);
       // aside first, so no number is held by two accounts on the way
-      await tx.query(`UPDATE accounts SET code = '~' || code`);
+      await tx.query(`UPDATE accounts SET code = '~' || code, framework_code = NULL`);
       for (const r of rows) {
         const f = FRAMEWORK.get(r.to);
         const standard = r.kind === 'standard' && f;

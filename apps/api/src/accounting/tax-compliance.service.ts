@@ -22,7 +22,7 @@ import { EntryUndoRegistry, freshSource, type UndoEntry } from '../core/ledger/e
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { PostingRequestsService } from './posting-requests.service.js';
-import { fail, lagosDate, nextNumber } from './shared.js';
+import { accountNumbered, fail, lagosDate, nextNumber, onFramework } from './shared.js';
 import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
@@ -57,6 +57,7 @@ export class TaxComplianceService {
     code: string,
     fallbackKey?: string,
   ): Promise<string> {
+    if (!(await onFramework(tx))) return (await accountNumbered(tx, code)).code;
     const byCode = await tx.query(
       `SELECT code FROM accounts WHERE code = $1 AND is_active AND NOT COALESCE((flags->>'header')::boolean, false)`,
       [code],
