@@ -296,3 +296,38 @@ export const FORECAST_PRESETS: Record<string, { name: string } & ForecastAssumpt
     costsBp: 1000,
   },
 };
+
+export const RELATED_PARTY_TYPES = [
+  'director',
+  'shareholder',
+  'key_management',
+  'subsidiary',
+  'associate',
+  'family_member',
+  'affiliate',
+  'other',
+] as const;
+export type RelatedPartyType = (typeof RELATED_PARTY_TYPES)[number];
+
+const signedKoboStr = z.string().regex(/^-?\d{1,15}$/, 'Amount in kobo, digits only');
+
+export const createRelatedPartySchema = z
+  .object({
+    partyName: z.string().trim().min(2).max(160),
+    relationshipType: z.enum(RELATED_PARTY_TYPES),
+    effectiveDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    transactionType: z.string().trim().min(2).max(120),
+    description: z.string().trim().min(3).max(600),
+    amountKobo: signedKoboStr.default('0'),
+    outstandingBalanceKobo: signedKoboStr.default('0'),
+    disclosureNotes: z.string().trim().max(1000).optional(),
+  })
+  .strict();
+
+export const updateRelatedPartySchema = z
+  .object({
+    outstandingBalanceKobo: signedKoboStr.optional(),
+    disclosureNotes: z.string().trim().max(1000).optional(),
+    status: z.enum(['active', 'closed']).optional(),
+  })
+  .strict();

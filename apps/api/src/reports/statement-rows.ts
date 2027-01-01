@@ -292,6 +292,26 @@ export function profitRows(
       const abs = tenths < 0n ? -tenths : tenths;
       return `${tenths < 0n ? '-' : ''}${abs / 10n}.${abs % 10n}`;
     });
+  const totalCosts = add(costTotal, operatingExpenses);
+  const financingCostTotal = sum(
+    pl
+      .filter((a) => a.type === 'expense' && a.subtype === 'financing_cost')
+      .map((a) => line(a, a.net)),
+  );
+  const socialTotal = sum(
+    pl
+      .filter((a) => a.type === 'expense' && (a.subtype === 'charitable' || a.subtype === 'zakah'))
+      .map((a) => line(a, a.net)),
+  );
+  const revenueGrowth = netRevenue.map((cur, i) => {
+    if (i === 0) return null;
+    const prev = netRevenue[i - 1]!;
+    if (prev <= 0n) return null;
+    const diff = cur - prev;
+    const tenths = (diff * 2000n + (diff < 0n ? -prev : prev)) / (2n * prev);
+    const abs = tenths < 0n ? -tenths : tenths;
+    return `${tenths < 0n ? '-' : ''}${abs / 10n}.${abs % 10n}`;
+  });
   return {
     rows,
     netProfit,
@@ -303,6 +323,10 @@ export function profitRows(
       grossMargin: margin(grossProfit),
       operatingMargin: margin(operatingProfit),
       netMargin: margin(netProfit),
+      costsPctOfRevenue: margin(totalCosts),
+      financingExpensePct: margin(financingCostTotal),
+      socialContributionsPct: margin(socialTotal),
+      revenueGrowth,
       ebitda,
     },
   };
@@ -335,7 +359,7 @@ export function balanceRows(
   thisYear: bigint[],
   n: number,
   branch = false,
-  o: { layout?: Layout; special?: Special } = {},
+  o: { layout?: Layout; special?: Special; nonprofit?: boolean } = {},
 ) {
   const quasiIds = o.layout === 'aaoifi' ? (o.special ?? NONE).quasiEquity : NONE.quasiEquity;
   const live = byCode(accounts.filter((a) => some(a.net)));
@@ -411,8 +435,44 @@ export function balanceRows(
           },
         ] as Row[])
       : []),
-    { kind: 'heading', label: quasi.length ? 'Owners’ equity and funds' : 'Equity and funds' },
-    ...equity,
+    ...(o.nonprofit
+      ? (() => {
+          const RESTRICTED_CODES = new Set([
+            '3401',
+            '3402',
+            '3404',
+            '3405',
+            '3406',
+            '3407',
+            '3408',
+            '3409',
+            '3501',
+          ]);
+          const restrictedEq = equity.filter((r) => r.code && RESTRICTED_CODES.has(r.code));
+          const unrestrictedEq = equity.filter((r) => !r.code || !RESTRICTED_CODES.has(r.code));
+          return [
+            { kind: 'heading', label: 'Net assets and fund balances' },
+            ...block(
+              'Restricted funds and Waqf corpus',
+              restrictedEq,
+              'restrictedFunds',
+              'Total restricted funds',
+            ),
+            ...block(
+              'Unrestricted net assets',
+              unrestrictedEq,
+              'unrestrictedNetAssets',
+              'Total unrestricted net assets',
+            ),
+          ] as Row[];
+        })()
+      : [
+          {
+            kind: 'heading',
+            label: quasi.length ? 'Owners’ equity and funds' : 'Equity and funds',
+          } as Row,
+          ...equity,
+        ]),
     ...(some(earlier)
       ? ([
           {

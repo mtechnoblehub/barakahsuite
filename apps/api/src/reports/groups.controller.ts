@@ -37,7 +37,7 @@ const query = z
     from: day.optional(),
     to: day.optional(),
     statement: z.enum(['profit-and-loss', 'balance-sheet', 'cash-flow']).default('profit-and-loss'),
-    format: z.enum(['json', 'xlsx', 'pdf']).optional(),
+    format: z.enum(['json', 'xlsx', 'pdf', 'csv']).optional(),
     /** another currency to show them in; the rates are the naira for one unit, from the saved ones when left out */
     currency: z
       .string()

@@ -209,7 +209,7 @@ function Reports() {
 
   if (!can('reports:report:read'))
     return <Alert tone="warning">You do not have permission to see reports. Ask the owner.</Alert>;
-  const download = (format: 'xlsx' | 'pdf') =>
+  const download = (format: 'xlsx' | 'pdf' | 'csv') =>
     void exp.run(async () => {
       const f = await apiFile(path, { query: { ...query, format } });
       saveFile(f.blob, f.fileName);
@@ -312,7 +312,9 @@ function Reports() {
             'view',
             'View',
             [
+              ['opening', 'Opening balances only'],
               ['unadjusted', 'Before adjustments'],
+              ['closing', 'Closing trial balance'],
               ['post_closing', 'After year-end closing'],
             ],
             'After adjustments',
@@ -397,6 +399,14 @@ function Reports() {
                 onClick={() => download('xlsx')}
               >
                 Export Excel
+              </Button>
+              <Button
+                allowReadOnly
+                variant="secondary"
+                loading={exp.pending}
+                onClick={() => download('csv')}
+              >
+                Export CSV
               </Button>
               <Button
                 allowReadOnly

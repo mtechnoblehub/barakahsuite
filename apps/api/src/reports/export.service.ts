@@ -108,16 +108,22 @@ export class ExportService {
     }
   }
 
-  async xlsx(d: TableDoc): Promise<Buffer> {
+  async xlsx(d: TableDoc, generatedAt: Date = new Date()): Promise<Buffer> {
     const wb = new ExcelJS.Workbook();
     wb.creator = 'Barakah Suite';
-    wb.created = new Date();
+    wb.created = generatedAt;
     const ws = wb.addWorksheet(d.slug.slice(0, 31).replace(/[\\/?*[\]:]/g, '-') || 'Report', {
-      views: [{ state: 'frozen', ySplit: 4 }],
+      views: [{ state: 'frozen', ySplit: 5 }],
     });
     ws.addRow([d.company]).font = { bold: true, size: 12 };
     ws.addRow([d.title]).font = { bold: true, size: 14 };
     ws.addRow([d.subtitle ?? '']).font = { color: { argb: 'FF6B6B6B' } };
+    ws.addRow([`Generated ${generatedAt.toISOString().replace('T', ' ').slice(0, 19)} UTC`]).font =
+      {
+        italic: true,
+        color: { argb: 'FF6B6B6B' },
+        size: 9,
+      };
     const head = ws.addRow(d.columns.map((c) => c.label));
     head.font = { bold: true, color: { argb: 'FFFFFFFF' } };
     head.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0B5D3B' } };
@@ -156,6 +162,41 @@ export class ExportService {
       for (const n of d.notes) ws.addRow([n]).font = { italic: true, color: { argb: 'FF6B6B6B' } };
     }
     return Buffer.from(await wb.xlsx.writeBuffer());
+  }
+
+  csv(d: TableDoc, generatedAt: Date = new Date()): Buffer {
+    const esc = (v: unknown) => {
+      const s = v === null || v === undefined ? '' : String(v);
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines: string[] = [
+      esc(d.company),
+      esc(d.title),
+      esc(d.subtitle ?? ''),
+      esc(`Generated ${generatedAt.toISOString().replace('T', ' ').slice(0, 19)} UTC`),
+      '',
+      d.columns.map((c) => esc(c.label)).join(','),
+    ];
+    for (const r of d.rows) {
+      lines.push(
+        d.columns
+          .map((c) => {
+            const v = r.cells[c.key];
+            if (v === null || v === undefined || v === '') return '';
+            if (c.kind === 'money') {
+              const kobo = typeof v === 'bigint' ? v : BigInt(v);
+              return esc((Number(kobo) / 100).toFixed(2));
+            }
+            return esc(cellText(c, v));
+          })
+          .join(','),
+      );
+    }
+    if (d.notes?.length) {
+      lines.push('');
+      for (const n of d.notes) lines.push(esc(n));
+    }
+    return Buffer.from(`\uFEFF${lines.join('\r\n')}\r\n`, 'utf8');
   }
 
   async pdf(d: TableDoc, generatedAt: Date): Promise<Buffer> {

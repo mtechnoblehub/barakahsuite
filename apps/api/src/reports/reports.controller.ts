@@ -5,13 +5,21 @@ import {
   Inject,
   Param,
   ParseUUIDPipe,
+  Post,
   Put,
   Query,
   Res,
+  StreamableFile,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { JOURNAL_CURRENCIES, STATEMENT_NOTE_KEYS, statementNoteSchema } from '@barakah/contracts';
+import {
+  createRelatedPartySchema,
+  JOURNAL_CURRENCIES,
+  STATEMENT_NOTE_KEYS,
+  statementNoteSchema,
+  updateRelatedPartySchema,
+} from '@barakah/contracts';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
@@ -20,7 +28,7 @@ import { ReportOutput, ReportsService } from './reports.service.js';
 import { StatementsService } from './statements.service.js';
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const format = z.enum(['json', 'xlsx', 'pdf']).optional();
+const format = z.enum(['json', 'xlsx', 'pdf', 'csv']).optional();
 const id = z.string().uuid().optional();
 const narrow = {
   branchId: id,
@@ -38,7 +46,7 @@ const trialQuery = z
   .object({
     asOf: date.optional(),
     from: date.optional(),
-    view: z.enum(['adjusted', 'unadjusted', 'post_closing']).optional(),
+    view: z.enum(['opening', 'unadjusted', 'adjusted', 'closing', 'post_closing']).optional(),
     category: z.enum(['asset', 'liability', 'equity', 'income', 'expense']).optional(),
     compare,
     ...narrow,
@@ -223,6 +231,57 @@ export class ReportsController {
   @RequirePermission('accounting:journal:read')
   accountingDashboard(@Query('from') from?: string, @Query('to') to?: string) {
     return this.reports.accountingDashboard(actor().tenantId, from, to);
+  }
+
+  @Get('tie-out')
+  @RequirePermission('reports:report:read')
+  tieOut(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.statements.tieOut(actor().tenantId, { from, to });
+  }
+
+  @Get('related-parties')
+  @RequirePermission('reports:report:read')
+  listRelatedParties() {
+    return this.reports.listRelatedParties(actor().tenantId);
+  }
+
+  @Post('related-parties')
+  @RequirePermission('accounting:period:approve')
+  createRelatedParty(
+    @Body(new ZodValidationPipe(createRelatedPartySchema))
+    b: z.infer<typeof createRelatedPartySchema>,
+  ) {
+    return this.reports.createRelatedParty(actor(), b);
+  }
+
+  @Put('related-parties/:id')
+  @RequirePermission('accounting:period:approve')
+  updateRelatedParty(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(updateRelatedPartySchema))
+    b: z.infer<typeof updateRelatedPartySchema>,
+  ) {
+    return this.reports.updateRelatedParty(actor(), id, b);
+  }
+
+  @Get('financial-readiness')
+  @RequirePermission('reports:report:read')
+  financialReadiness(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.reports.financialReadiness(actor().tenantId, from, to);
+  }
+
+  @Get('evidence-package')
+  @RequirePermission('reports:report:export')
+  @RateLimit(EXPORT_LIMIT)
+  async evidencePackage(
+    @Query('from') from: string | undefined,
+    @Query('to') to: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const out = await this.reports.evidencePackagePdf(actor().tenantId, from, to);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    return new StreamableFile(out.buffer);
   }
 
   @Get('general-ledger')

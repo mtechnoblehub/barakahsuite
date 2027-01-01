@@ -704,6 +704,8 @@
     "postingExceptions": "Posting exceptions",
     "unidentifiedReceipts": "Unidentified receipts",
     "grniMatch": "GRNI & 3-way match",
+    "financialReadiness": "Financial readiness",
+    "relatedParties": "Related parties",
     "sales": "Sales",
     "purchases": "Purchases",
     "ledgerAndReports": "Ledger and reports",

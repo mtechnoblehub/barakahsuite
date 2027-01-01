@@ -206,6 +206,18 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         permission: 'accounting:journal:read',
       },
       {
+        key: 'financialReadiness',
+        href: '/accounting/readiness',
+        label: 'Financial readiness',
+        permission: 'reports:report:read',
+      },
+      {
+        key: 'relatedParties',
+        href: '/accounting/related-parties',
+        label: 'Related parties',
+        permission: 'reports:report:read',
+      },
+      {
         key: 'journalEntries',
         href: '/accounting/journal-entries',
         label: 'Journal entries',

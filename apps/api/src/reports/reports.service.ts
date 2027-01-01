@@ -1,5 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, StreamableFile } from '@nestjs/common';
+import type { createRelatedPartySchema, updateRelatedPartySchema } from '@barakah/contracts';
 import type { Response } from 'express';
+import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { DomainError } from '../common/domain-error.js';
@@ -17,7 +20,7 @@ import {
 import { filterNames, type Filters, NARROW, narrowed } from './narrow.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
-export type Format = 'json' | 'xlsx' | 'pdf';
+export type Format = 'json' | 'xlsx' | 'pdf' | 'csv';
 const s = (v: bigint) => v.toString();
 const money = (v: bigint) => v;
 
@@ -30,6 +33,7 @@ const milli = (m: string) => {
 const MIME: Record<Exclude<Format, 'json'>, string> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   pdf: 'application/pdf',
+  csv: 'text/csv; charset=utf-8',
 };
 
 /** The project, fund, department and branch of a line, in one column. */
@@ -56,8 +60,13 @@ export class ReportOutput {
     if (!a.permissions.has(exportPermission))
       throw fail('FORBIDDEN', 403, 'You do not have permission to export this');
     const d = await doc();
+    const now = this.clock.now();
     const buf =
-      format === 'xlsx' ? await this.exp.xlsx(d) : await this.exp.pdf(d, this.clock.now());
+      format === 'xlsx'
+        ? await this.exp.xlsx(d, now)
+        : format === 'csv'
+          ? this.exp.csv(d, now)
+          : await this.exp.pdf(d, now);
     await this.audit.recordStandalone({
       module: 'reports',
       action: 'report_exported',
@@ -81,6 +90,7 @@ export class ReportsService {
   constructor(
     @Inject(DbService) private readonly db: DbService,
     @Inject(Clock) private readonly clock: Clock,
+    @Inject(ExportService) private readonly exp: ExportService,
   ) {}
   private today = () => lagosDate(this.clock.now());
 
@@ -1231,5 +1241,384 @@ export class ReportsService {
         },
       };
     });
+  }
+
+  // ------------------------------------------------------------------ Related Parties Register (IAS 24)
+
+  listRelatedParties(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const rows = (
+        await tx.query(
+          `SELECT r.*, r.effective_date::text AS ed, u.name AS approved_by_name
+             FROM related_parties r
+             LEFT JOIN users u ON u.id = r.approved_by
+            ORDER BY (r.status = 'active') DESC, r.effective_date DESC, r.created_at DESC
+            LIMIT 200`,
+        )
+      ).rows;
+      return {
+        relatedParties: rows.map((r) => ({
+          id: r.id as string,
+          partyName: r.party_name as string,
+          relationshipType: r.relationship_type as string,
+          effectiveDate: r.ed as string,
+          transactionType: r.transaction_type as string,
+          description: r.description as string,
+          amountKobo: String(r.amount_kobo),
+          outstandingBalanceKobo: String(r.outstanding_balance_kobo),
+          approvedBy: (r.approved_by_name as string | null) ?? null,
+          disclosureNotes: (r.disclosure_notes as string | null) ?? null,
+          status: r.status as 'active' | 'closed',
+        })),
+      };
+    });
+  }
+
+  createRelatedParty(
+    a: { tenantId: string; userId: string },
+    input: z.infer<typeof createRelatedPartySchema>,
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO related_parties
+           (id, tenant_id, party_name, relationship_type, effective_date, transaction_type, description,
+            amount_kobo, outstanding_balance_kobo, disclosure_notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [
+          id,
+          a.tenantId,
+          input.partyName,
+          input.relationshipType,
+          input.effectiveDate,
+          input.transactionType,
+          input.description,
+          input.amountKobo,
+          input.outstandingBalanceKobo,
+          input.disclosureNotes ?? null,
+          a.userId,
+        ],
+      );
+      return { id, partyName: input.partyName };
+    });
+  }
+
+  updateRelatedParty(
+    a: { tenantId: string; userId: string },
+    id: string,
+    input: z.infer<typeof updateRelatedPartySchema>,
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const r = (await tx.query(`SELECT id FROM related_parties WHERE id = $1 FOR UPDATE`, [id]))
+        .rows[0];
+      if (!r) throw fail('NOT_FOUND', 404, 'Related party record not found');
+      await tx.query(
+        `UPDATE related_parties
+            SET outstanding_balance_kobo = COALESCE($2, outstanding_balance_kobo),
+                disclosure_notes = COALESCE($3, disclosure_notes),
+                status = COALESCE($4, status)
+          WHERE id = $1`,
+        [
+          id,
+          input.outstandingBalanceKobo ?? null,
+          input.disclosureNotes ?? null,
+          input.status ?? null,
+        ],
+      );
+      return { id };
+    });
+  }
+
+  // ------------------------------------------------------------------ Financial Readiness Indicators (§23)
+
+  async financialReadiness(tenantId: string, from?: string, to?: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const today = lagosDate(this.clock.now());
+      const start = from ?? `${today.slice(0, 4)}-01-01`;
+      const end = to ?? today;
+
+      const [entityRow, plRow, bsRow, restrictedCashRow, arConcentrationRow, qualityRow] =
+        await Promise.all([
+          tx.query(
+            `SELECT t.name, ts.entity_profile, ts.accounting_framework
+             FROM tenants t LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
+            WHERE t.id = $1`,
+            [tenantId],
+          ),
+          tx.query<{ revenue: string; cogs: string; opex: string; financing_exp: string }>(
+            `SELECT COALESCE(SUM(CASE WHEN a.type = 'income' THEN l.credit - l.debit ELSE 0 END), 0)::text AS revenue,
+                  COALESCE(SUM(CASE WHEN a.type = 'expense' AND a.subtype = 'cogs' THEN l.debit - l.credit ELSE 0 END), 0)::text AS cogs,
+                  COALESCE(SUM(CASE WHEN a.type = 'expense' AND a.subtype NOT IN ('cogs', 'financing_cost') THEN l.debit - l.credit ELSE 0 END), 0)::text AS opex,
+                  COALESCE(SUM(CASE WHEN a.type = 'expense' AND a.subtype = 'financing_cost' THEN l.debit - l.credit ELSE 0 END), 0)::text AS financing_exp
+             FROM journal_lines l
+             JOIN journal_entries e ON e.id = l.entry_id AND e.tenant_id = l.tenant_id
+             JOIN accounts a ON a.id = l.account_id AND a.tenant_id = l.tenant_id
+            WHERE e.entry_date BETWEEN $1::date AND $2::date`,
+            [start, end],
+          ),
+          tx.query<{
+            total_cash: string;
+            ar: string;
+            inventory: string;
+            current_assets: string;
+            ap: string;
+            current_liabilities: string;
+            financing_liabilities: string;
+            equity: string;
+          }>(
+            `SELECT COALESCE(SUM(CASE WHEN a.subtype IN ('cash', 'bank') THEN l.debit - l.credit ELSE 0 END), 0)::text AS total_cash,
+                  COALESCE(SUM(CASE WHEN a.code = '1201' OR a.framework_code = '1201' THEN l.debit - l.credit ELSE 0 END), 0)::text AS ar,
+                  COALESCE(SUM(CASE WHEN a.subtype = 'inventory' THEN l.debit - l.credit ELSE 0 END), 0)::text AS inventory,
+                  COALESCE(SUM(CASE WHEN a.type = 'asset' AND COALESCE(a.term, 'current') = 'current' AND a.subtype NOT IN ('fixed_asset','intangible_asset','accum_depreciation','waqf_asset') THEN l.debit - l.credit ELSE 0 END), 0)::text AS current_assets,
+                  COALESCE(SUM(CASE WHEN a.code = '2101' OR a.framework_code = '2101' THEN l.credit - l.debit ELSE 0 END), 0)::text AS ap,
+                  COALESCE(SUM(CASE WHEN a.type = 'liability' AND COALESCE(a.term, 'current') = 'current' AND a.subtype NOT IN ('long_term') THEN l.credit - l.debit ELSE 0 END), 0)::text AS current_liabilities,
+                  COALESCE(SUM(CASE WHEN a.code LIKE '23%' OR a.framework_code LIKE '23%' THEN l.credit - l.debit ELSE 0 END), 0)::text AS financing_liabilities,
+                  COALESCE(SUM(CASE WHEN a.type = 'equity' THEN l.credit - l.debit ELSE 0 END), 0)::text AS equity
+             FROM journal_lines l
+             JOIN journal_entries e ON e.id = l.entry_id AND e.tenant_id = l.tenant_id
+             JOIN accounts a ON a.id = l.account_id AND a.tenant_id = l.tenant_id
+            WHERE e.entry_date <= $1::date`,
+            [end],
+          ),
+          tx.query<{ restricted: string }>(
+            `SELECT COALESCE(SUM(current_balance_kobo), 0)::text AS restricted
+             FROM islamic_funds WHERE restricted = true`,
+          ),
+          tx.query<{ top_customer: string; total_ar: string }>(
+            `WITH per_c AS (
+             SELECT i.contact_id,
+                    SUM(i.total - COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.invoice_id = i.id), 0)) AS bal
+               FROM sales_invoices i
+              WHERE i.status NOT IN ('draft', 'cancelled')
+              GROUP BY i.contact_id
+           )
+           SELECT COALESCE(MAX(bal), 0)::text AS top_customer,
+                  COALESCE(SUM(GREATEST(bal, 0)), 0)::text AS total_ar
+             FROM per_c`,
+          ),
+          tx.query<{ open_exceptions: number; pending_approvals: number; overdue_recon: number }>(
+            `SELECT (SELECT COUNT(*)::int FROM posting_exceptions WHERE status = 'open') AS open_exceptions,
+                  (SELECT COUNT(*)::int FROM posting_requests WHERE status = 'requested') AS pending_approvals,
+                  (SELECT COUNT(*)::int FROM bank_accounts ba WHERE ba.is_active AND NOT EXISTS (
+                    SELECT 1 FROM bank_reconciliations br WHERE br.bank_account_id = ba.id AND br.status = 'finished'
+                      AND br.as_of >= ($1::date - INTERVAL '35 days')
+                  )) AS overdue_recon`,
+            [end],
+          ),
+        ]);
+
+      const rev = BigInt(plRow.rows[0]?.revenue ?? '0');
+      const cogs = BigInt(plRow.rows[0]?.cogs ?? '0');
+      const opex = BigInt(plRow.rows[0]?.opex ?? '0');
+      const finExp = BigInt(plRow.rows[0]?.financing_exp ?? '0');
+      const grossProfit = rev - cogs;
+      const operatingProfit = grossProfit - opex;
+      const netProfit = operatingProfit - finExp;
+
+      const totalCash = BigInt(bsRow.rows[0]?.total_cash ?? '0');
+      const restrictedCash = BigInt(restrictedCashRow.rows[0]?.restricted ?? '0');
+      const availableCash = totalCash > restrictedCash ? totalCash - restrictedCash : 0n;
+      const currentAssets = BigInt(bsRow.rows[0]?.current_assets ?? '0');
+      const inventory = BigInt(bsRow.rows[0]?.inventory ?? '0');
+      const currentLiabilities = BigInt(bsRow.rows[0]?.current_liabilities ?? '0');
+      const ar = BigInt(bsRow.rows[0]?.ar ?? '0');
+      const ap = BigInt(bsRow.rows[0]?.ap ?? '0');
+      const financingExposure = BigInt(bsRow.rows[0]?.financing_liabilities ?? '0');
+      const workingCapital = currentAssets - restrictedCash - currentLiabilities;
+
+      const pct = (num: bigint, den: bigint) =>
+        den > 0n ? Number((num * 1000n) / den) / 10 : null;
+      const ratio = (num: bigint, den: bigint) =>
+        den > 0n ? Number((num * 100n) / den) / 100 : null;
+
+      return {
+        generatedAt: this.clock.now().toISOString(),
+        entity: {
+          name: (entityRow.rows[0]?.name as string) ?? '',
+          profile: (entityRow.rows[0]?.entity_profile as string) ?? 'limited_company',
+          framework: (entityRow.rows[0]?.accounting_framework as string) ?? 'ifrs_sme_2027',
+        },
+        period: { from: start, to: end },
+        profitability: {
+          netRevenueKobo: rev.toString(),
+          grossProfitKobo: grossProfit.toString(),
+          grossMarginPct: pct(grossProfit, rev),
+          operatingProfitKobo: operatingProfit.toString(),
+          operatingMarginPct: pct(operatingProfit, rev),
+          netProfitKobo: netProfit.toString(),
+          netMarginPct: pct(netProfit, rev),
+        },
+        liquidity: {
+          totalCashKobo: totalCash.toString(),
+          restrictedCashExcludedKobo: restrictedCash.toString(),
+          availableUnrestrictedCashKobo: availableCash.toString(),
+          workingCapitalKobo: workingCapital.toString(),
+          currentRatio: ratio(currentAssets - restrictedCash, currentLiabilities),
+          quickRatio: ratio(currentAssets - restrictedCash - inventory, currentLiabilities),
+        },
+        workingCapitalActivity: {
+          receivablesKobo: ar.toString(),
+          payablesKobo: ap.toString(),
+          inventoryKobo: inventory.toString(),
+          arTurnover: ratio(rev, ar),
+          inventoryTurnover: ratio(cogs, inventory),
+          topCustomerConcentrationPct: pct(
+            BigInt(arConcentrationRow.rows[0]?.top_customer ?? '0'),
+            BigInt(arConcentrationRow.rows[0]?.total_ar ?? '0'),
+          ),
+        },
+        financingExposure: {
+          outstandingPrincipalKobo: financingExposure.toString(),
+          financingCostKobo: finExp.toString(),
+          note: 'Financing principal is tracked separately from commercial turnover.',
+        },
+        accountingQuality: {
+          openPostingExceptions: qualityRow.rows[0]?.open_exceptions ?? 0,
+          pendingApprovals: qualityRow.rows[0]?.pending_approvals ?? 0,
+          overdueBankReconciliations: qualityRow.rows[0]?.overdue_recon ?? 0,
+        },
+      };
+    });
+  }
+
+  /** Time-stamped Financial Readiness Evidence Package PDF (PRD v2 §23). */
+  async evidencePackagePdf(
+    tenantId: string,
+    from?: string,
+    to?: string,
+  ): Promise<{ filename: string; buffer: Buffer }> {
+    const r = await this.financialReadiness(tenantId, from, to);
+    const now = this.clock.now();
+    const doc: TableDoc = {
+      slug: `evidence-package-${r.period.from}-to-${r.period.to}`,
+      company: r.entity.name,
+      title: 'Financial Readiness Evidence Package',
+      subtitle: `Period ${r.period.from} to ${r.period.to} · Framework: ${r.entity.framework} · Profile: ${r.entity.profile}`,
+      columns: [
+        { key: 'section', label: 'Section', weight: 2 },
+        { key: 'indicator', label: 'Indicator', weight: 4 },
+        { key: 'value', label: 'Verified posted value', weight: 3 },
+      ],
+      rows: [
+        { style: 'heading', cells: { section: 'Profitability', indicator: '', value: '' } },
+        {
+          cells: {
+            section: 'Profitability',
+            indicator: 'Net Revenue',
+            value: `NGN ${(Number(r.profitability.netRevenueKobo) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+          },
+        },
+        {
+          cells: {
+            section: 'Profitability',
+            indicator: 'Gross Profit / Margin',
+            value: `NGN ${(Number(r.profitability.grossProfitKobo) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })} (${r.profitability.grossMarginPct ?? 'N/A'}%)`,
+          },
+        },
+        {
+          cells: {
+            section: 'Profitability',
+            indicator: 'Operating Profit',
+            value: `NGN ${(Number(r.profitability.operatingProfitKobo) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })} (${r.profitability.operatingMarginPct ?? 'N/A'}%)`,
+          },
+        },
+        {
+          cells: {
+            section: 'Profitability',
+            indicator: 'Net Profit / Margin',
+            value: `NGN ${(Number(r.profitability.netProfitKobo) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })} (${r.profitability.netMarginPct ?? 'N/A'}%)`,
+          },
+        },
+        {
+          style: 'heading',
+          cells: { section: 'Liquidity (Excl. Restricted Cash)', indicator: '', value: '' },
+        },
+        {
+          cells: {
+            section: 'Liquidity',
+            indicator: 'Available Unrestricted Cash',
+            value: `NGN ${(Number(r.liquidity.availableUnrestrictedCashKobo) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+          },
+        },
+        {
+          cells: {
+            section: 'Liquidity',
+            indicator: 'Restricted / 3rd-Party Cash Excluded',
+            value: `NGN ${(Number(r.liquidity.restrictedCashExcludedKobo) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+          },
+        },
+        {
+          cells: {
+            section: 'Liquidity',
+            indicator: 'Working Capital',
+            value: `NGN ${(Number(r.liquidity.workingCapitalKobo) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+          },
+        },
+        {
+          cells: {
+            section: 'Liquidity',
+            indicator: 'Current Ratio / Quick Ratio',
+            value: `${r.liquidity.currentRatio ?? 'N/A'}x / ${r.liquidity.quickRatio ?? 'N/A'}x`,
+          },
+        },
+        {
+          style: 'heading',
+          cells: { section: 'Working Capital & Financing', indicator: '', value: '' },
+        },
+        {
+          cells: {
+            section: 'AR / AP',
+            indicator: 'Receivables / Payables',
+            value: `NGN ${(Number(r.workingCapitalActivity.receivablesKobo) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })} / NGN ${(Number(r.workingCapitalActivity.payablesKobo) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+          },
+        },
+        {
+          cells: {
+            section: 'AR Concentration',
+            indicator: 'Top Customer Concentration',
+            value: `${r.workingCapitalActivity.topCustomerConcentrationPct ?? 'N/A'}%`,
+          },
+        },
+        {
+          cells: {
+            section: 'Financing Exposure',
+            indicator: 'Outstanding Principal (excl. turnover)',
+            value: `NGN ${(Number(r.financingExposure.outstandingPrincipalKobo) / 100).toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+          },
+        },
+        {
+          style: 'heading',
+          cells: { section: 'Accounting Quality Controls', indicator: '', value: '' },
+        },
+        {
+          cells: {
+            section: 'Quality',
+            indicator: 'Open Posting Exceptions',
+            value: String(r.accountingQuality.openPostingExceptions),
+          },
+        },
+        {
+          cells: {
+            section: 'Quality',
+            indicator: 'Pending Maker-Checker Approvals',
+            value: String(r.accountingQuality.pendingApprovals),
+          },
+        },
+        {
+          cells: {
+            section: 'Quality',
+            indicator: 'Overdue Bank Reconciliations',
+            value: String(r.accountingQuality.overdueBankReconciliations),
+          },
+        },
+      ],
+      notes: [
+        'All figures are derived directly from posted general ledger journals as of the stated cut-off date.',
+        'Owner capital, Qard/financing principal, deposits, and restricted charity funds are excluded from commercial revenue and unrestricted liquidity.',
+        'Strong readiness indicators do not guarantee grant or financing approval; decisions remain with the relevant provider.',
+      ],
+    };
+    const buffer = await this.exp.pdf(doc, now);
+    return { filename: `${doc.slug}.pdf`, buffer };
   }
 }

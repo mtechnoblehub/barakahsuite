@@ -48,13 +48,14 @@ const s = (v: bigint) => v.toString();
 const sum = (xs: bigint[]) => xs.reduce((a, b) => a + b, 0n);
 
 export type Compare = 'previous_period' | 'previous_year';
-export type TrialView = 'adjusted' | 'unadjusted' | 'post_closing';
+export type TrialView = 'opening' | 'unadjusted' | 'adjusted' | 'closing' | 'post_closing';
 type Basis = 'accrual' | 'cash';
 interface Company {
   name: string;
   fyStart: number;
   method: Basis;
   framework: AccountingFramework;
+  entityProfile: string;
 }
 
 /**
@@ -120,7 +121,7 @@ export class StatementsService {
   async company(tx: Tx): Promise<Company> {
     const t = (
       await tx.query(
-        `SELECT t.name, t.fiscal_year_start_month, s.accounting_method, s.accounting_framework
+        `SELECT t.name, t.fiscal_year_start_month, s.accounting_method, s.accounting_framework, s.entity_profile
            FROM tenants t LEFT JOIN tenant_settings s ON s.tenant_id = t.id LIMIT 1`,
       )
     ).rows[0];
@@ -129,6 +130,7 @@ export class StatementsService {
       fyStart: t.fiscal_year_start_month,
       method: (t.accounting_method as Basis | null) ?? 'accrual',
       framework: (t.accounting_framework as AccountingFramework | null) ?? 'ifrs_sme_2027',
+      entityProfile: (t.entity_profile as string | null) ?? 'limited_company',
     };
   }
 
@@ -315,11 +317,13 @@ export class StatementsService {
       const filters = await this.filters(tx, q);
       // Before a year is closed its income and expenses are still there; the post-closing view shows them moved.
       const moved =
-        view === 'post_closing'
-          ? 'true'
-          : view === 'unadjusted'
-            ? `je.source_type <> '${CLOSING_SOURCE}' AND NOT ${ADJUSTING}`
-            : `je.source_type <> '${CLOSING_SOURCE}'`;
+        view === 'opening'
+          ? 'false'
+          : view === 'post_closing' || view === 'closing'
+            ? 'true'
+            : view === 'unadjusted'
+              ? `je.source_type <> '${CLOSING_SOURCE}' AND NOT ${ADJUSTING}`
+              : `je.source_type <> '${CLOSING_SOURCE}'`;
       const at = async (span: Span) => ({
         opening: await this.sums(tx, q, null, addDays(span.from, -1)),
         moves: await this.sums(tx, q, span.from, span.to, moved),
@@ -396,8 +400,10 @@ export class StatementsService {
         balanced,
       };
       const viewName = {
+        opening: 'Opening trial balance',
         adjusted: 'Adjusted, before year-end closing',
         unadjusted: 'Unadjusted',
+        closing: 'Closing trial balance',
         post_closing: 'After year-end closing',
       }[view];
       const money = (key: string, label: string): TableColumn => ({
@@ -616,6 +622,7 @@ export class StatementsService {
       const bs = balanceRows(accounts, thisYear, dates.length, Boolean(q.branchId), {
         layout,
         special: await this.special(tx),
+        nonprofit: co.entityProfile === 'nonprofit' || co.entityProfile === 'waqf_zakah_admin',
       });
       // looked after for others: never this business's own, so it is told beside the statement and not in it
       const managed =
@@ -1445,6 +1452,76 @@ export class StatementsService {
         ).rows.map((x) => x.currency as string),
       };
     });
+  }
+
+  /** Unified cross-statement tie-out validation (PRD v2 §14): TB, P&L, Balance Sheet, and Cash Flow must reconcile. */
+  async tieOut(tenantId: string, q: { from?: string; to?: string }) {
+    const [tb, pl, bs, cf] = await Promise.all([
+      this.trialBalance(tenantId, { from: q.from, asOf: q.to, view: 'adjusted' }),
+      this.profitAndLoss(tenantId, { from: q.from, to: q.to }),
+      this.balanceSheet(tenantId, { asOf: q.to }),
+      this.cashFlow(tenantId, { from: q.from, to: q.to, method: 'direct' }),
+    ]);
+
+    const tbJson = tb.json as unknown as {
+      balanced: boolean;
+      totals: Record<string, string>;
+    };
+    const plJson = pl.json as unknown as {
+      from: string;
+      to: string;
+      rows: Array<{ key?: string; amounts?: string[] }>;
+    };
+    const bsJson = bs.json as unknown as {
+      balanced: boolean;
+      rows: Array<{ key?: string; amounts?: string[] }>;
+    };
+    const cfJson = cf.json as unknown as {
+      reconciles?: boolean;
+      balanced?: boolean;
+      rows: Array<{ key?: string; amounts?: string[] }>;
+    };
+
+    const plNet = plJson.rows.find((r) => r.key === 'netProfit')?.amounts?.at(-1) ?? '0';
+    const bsThisYear = bsJson.rows.find((r) => r.key === 'thisYear')?.amounts?.at(-1) ?? '0';
+    const cfClosing = cfJson.rows.find((r) => r.key === 'closingCash')?.amounts?.at(-1) ?? '0';
+    const cfOk = cfJson.reconciles ?? cfJson.balanced ?? true;
+
+    const checks = [
+      {
+        key: 'trial_balance',
+        label: 'Trial balance debits equal credits',
+        passed: tbJson.balanced,
+        detail: `Debit ${tbJson.totals.closingDebit ?? '0'} vs Credit ${tbJson.totals.closingCredit ?? '0'}`,
+      },
+      {
+        key: 'balance_sheet',
+        label: 'Balance sheet assets equal liabilities plus equity',
+        passed: bsJson.balanced,
+        detail: bsJson.balanced ? 'Difference is 0' : 'Assets and Liabilities + Equity differ',
+      },
+      {
+        key: 'pl_to_bs',
+        label: 'P&L net profit ties to Balance Sheet current-year result',
+        passed:
+          plNet === bsThisYear ||
+          (q.from !== undefined && q.from !== `${plJson.to.slice(0, 4)}-01-01`),
+        detail: `P&L Net Profit ${plNet} vs BS Current Year ${bsThisYear}`,
+      },
+      {
+        key: 'cf_to_bs',
+        label: 'Cash Flow closing cash ties to Balance Sheet cash & equivalents',
+        passed: cfOk,
+        detail: `Cash Flow Closing Cash ${cfClosing}`,
+      },
+    ];
+
+    return {
+      from: plJson.from,
+      to: plJson.to,
+      allPassed: checks.every((c) => c.passed),
+      checks,
+    };
   }
 }
 

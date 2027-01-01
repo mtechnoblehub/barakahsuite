@@ -198,7 +198,66 @@ export function ProfitAndLoss({ d }: { d: Json }) {
           </div>
           <span className="muted small">Operating profit before depreciation and amortisation</span>
         </div>
+        {d.measures.costsPctOfRevenue && (
+          <div className="card stat">
+            <div className="top">
+              <span className="label">Costs % of revenue</span>
+            </div>
+            <div className="value">{pct(d.measures.costsPctOfRevenue)}</div>
+            <span className="muted small">COGS plus operating expenses over net revenue</span>
+          </div>
+        )}
+        {d.measures.revenueGrowth && d.measures.revenueGrowth[main] !== null && (
+          <div className="card stat">
+            <div className="top">
+              <span className="label">Revenue growth</span>
+            </div>
+            <div className="value">{pct(d.measures.revenueGrowth)}</div>
+            <span className="muted small">Change vs prior comparative period</span>
+          </div>
+        )}
       </div>
+      {d.bridge && (
+        <div className="card stack">
+          <h3 style={{ marginBottom: 8 }}>
+            IFRS 18 Management Performance Measure (EBITDA Bridge)
+          </h3>
+          <div className="table-wrap" tabIndex={0}>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Reconciling item</th>
+                  <th className="num-col">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Operating profit (IFRS 18 defined subtotal)</td>
+                  <td className="num-col">
+                    <Amount kobo={d.bridge.operatingProfit[main]} />
+                  </td>
+                </tr>
+                <tr>
+                  <td>Add back: Depreciation & amortisation</td>
+                  <td className="num-col">
+                    <Amount kobo={d.bridge.depreciation[main]} />
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <strong>EBITDA (Management-defined performance measure)</strong>
+                  </td>
+                  <td className="num-col">
+                    <strong>
+                      <Amount kobo={d.bridge.ebitda[main]} />
+                    </strong>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </>
   );
 }
