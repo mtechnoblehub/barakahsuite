@@ -1,3 +1,4 @@
+import PDFDocument from 'pdfkit';
 import { type AgeingOptions, ageingReport } from './ageing.js';
 import { EntitlementsService } from '../access/entitlements.service.js';
 import {
@@ -1588,5 +1589,228 @@ export class PurchasesService implements OnModuleInit {
 
   balance(tenantId: string, contactId: string) {
     return this.db.forTenant(tenantId, (tx) => payableBalance(tx, contactId));
+  }
+
+  // ------------------------------------------------------------------ Bill Disputes (§5)
+
+  setBillDispute(a: Actor, id: string, input: { disputed: boolean; reason?: string }) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const b = (
+        await tx.query(`SELECT id, number, status FROM bills WHERE id = $1 FOR UPDATE`, [id])
+      ).rows[0];
+      if (!b) throw fail('BILL_NOT_FOUND', 404, 'Supplier bill not found');
+      if (b.status === 'cancelled')
+        throw fail('BILL_CANCELLED', 409, 'Cancelled bills cannot be disputed');
+      await tx.query(
+        `UPDATE bills
+            SET disputed = $2,
+                dispute_reason = CASE WHEN $2 THEN $3 ELSE NULL END,
+                disputed_at = CASE WHEN $2 THEN now() ELSE NULL END
+          WHERE id = $1`,
+        [id, input.disputed, input.reason ?? null],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: input.disputed ? 'bill_disputed' : 'bill_dispute_resolved',
+        category: 'financial',
+        entityType: 'bill',
+        entityId: id,
+        summary: `${b.number ?? id} ${input.disputed ? 'marked disputed' : 'dispute cleared'}`,
+      });
+      return {
+        id,
+        disputed: input.disputed,
+        reason: input.disputed ? (input.reason ?? null) : null,
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ AP Clear & Reallocate (§5)
+
+  movePaymentAllocation(
+    a: Actor,
+    paymentId: string,
+    input: { fromBillId: string; toBillId: string; amount: string },
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const p = (
+        await tx.query(`SELECT * FROM supplier_payments WHERE id = $1 FOR UPDATE`, [paymentId])
+      ).rows[0];
+      if (!p) throw fail('PAYMENT_NOT_FOUND', 404, 'Supplier payment not found');
+      if (p.status !== 'posted')
+        throw fail('NOT_POSTED', 409, 'Only a posted supplier payment can be reallocated');
+      if (p.currency && p.currency !== 'NGN')
+        throw fail(
+          'FOREIGN_REALLOCATION',
+          422,
+          'Foreign-currency payment reallocation is not supported',
+        );
+
+      const amt = BigInt(input.amount);
+      const fromAlloc = BigInt(
+        (
+          await tx.query<{ s: string }>(
+            `SELECT COALESCE(SUM(amount), 0)::text AS s FROM payables_allocations
+              WHERE source_type = 'payment' AND source_id = $1 AND bill_id = $2`,
+            [paymentId, input.fromBillId],
+          )
+        ).rows[0]?.s ?? '0',
+      );
+      if (amt > fromAlloc) {
+        throw fail(
+          'EXCEEDS_ALLOCATED',
+          409,
+          `Only ${formatNaira(fromAlloc)} of this payment is allocated to the source bill`,
+        );
+      }
+
+      const toBill = (
+        await tx.query<{
+          id: string;
+          contact_id: string;
+          status: string;
+          disputed: boolean;
+          outstanding: string;
+        }>(
+          `SELECT b.id, b.contact_id, b.status, b.disputed,
+                  (${OUTSTANDING})::text AS outstanding
+             FROM bills b WHERE b.id = $1 FOR UPDATE`,
+          [input.toBillId],
+        )
+      ).rows[0];
+      if (!toBill || toBill.contact_id !== p.contact_id)
+        throw fail('BILL_NOT_FOUND', 404, 'Destination bill not found for this supplier');
+      if (toBill.status === 'draft' || toBill.status === 'cancelled')
+        throw fail('BILL_NOT_OPEN', 409, 'Destination bill is not open');
+      if (toBill.disputed)
+        throw fail('BILL_DISPUTED', 409, 'Cannot allocate payment to a disputed supplier bill');
+      if (amt > BigInt(toBill.outstanding))
+        throw fail(
+          'EXCEEDS_OUTSTANDING',
+          409,
+          `Destination bill only has ${formatNaira(BigInt(toBill.outstanding))} outstanding`,
+        );
+
+      // Subledger reallocation ONLY — zero new cash/bank GL entry!
+      const rem = fromAlloc - amt;
+      await tx.query(
+        `DELETE FROM payables_allocations WHERE source_type = 'payment' AND source_id = $1 AND bill_id = $2`,
+        [paymentId, input.fromBillId],
+      );
+      if (rem > 0n) {
+        await tx.query(
+          `INSERT INTO payables_allocations (id, tenant_id, bill_id, contact_id, source_type, source_id, amount, created_by)
+           VALUES ($1,$2,$3,$4,'payment',$5,$6,$7)`,
+          [
+            randomUUID(),
+            a.tenantId,
+            input.fromBillId,
+            p.contact_id,
+            paymentId,
+            rem.toString(),
+            a.userId,
+          ],
+        );
+      }
+      await tx.query(
+        `INSERT INTO payables_allocations (id, tenant_id, bill_id, contact_id, source_type, source_id, amount, created_by)
+         VALUES ($1,$2,$3,$4,'payment',$5,$6,$7)`,
+        [
+          randomUUID(),
+          a.tenantId,
+          input.toBillId,
+          p.contact_id,
+          paymentId,
+          amt.toString(),
+          a.userId,
+        ],
+      );
+
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'supplier_payment_reallocated',
+        category: 'financial',
+        entityType: 'supplier_payment',
+        entityId: paymentId,
+        summary: `Reallocated ${formatNaira(amt)} on ${p.number} from bill ${input.fromBillId} to ${input.toBillId}`,
+      });
+
+      return {
+        paymentId,
+        fromBillId: input.fromBillId,
+        toBillId: input.toBillId,
+        amount: amt.toString(),
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ Supplier Remittance Advice PDF (§5)
+
+  async remittanceAdvicePdf(
+    tenantId: string,
+    paymentId: string,
+  ): Promise<{ filename: string; buffer: Buffer }> {
+    const data = await this.db.forTenant(tenantId, async (tx) => {
+      const tenant = (await tx.query(`SELECT name FROM tenants WHERE id = $1`, [tenantId])).rows[0];
+      const p = (
+        await tx.query(
+          `SELECT p.*, p.payment_date::text AS pd, c.name AS supplier_name, c.email AS supplier_email
+             FROM supplier_payments p
+             JOIN contacts c ON c.id = p.contact_id AND c.tenant_id = p.tenant_id
+            WHERE p.id = $1`,
+          [paymentId],
+        )
+      ).rows[0];
+      if (!p) throw fail('PAYMENT_NOT_FOUND', 404, 'Supplier payment not found');
+      const allocs = (
+        await tx.query(
+          `SELECT b.number, b.supplier_ref, b.bill_date::text AS bd, SUM(a.amount)::text AS amount
+             FROM payables_allocations a
+             JOIN bills b ON b.id = a.bill_id AND b.tenant_id = a.tenant_id
+            WHERE a.source_type = 'payment' AND a.source_id = $1
+            GROUP BY b.id
+            ORDER BY b.bill_date ASC`,
+          [paymentId],
+        )
+      ).rows;
+      return { companyName: (tenant?.name as string) ?? 'Barakah Suite', p, allocs };
+    });
+
+    const buf = await new Promise<Buffer>((resolve, reject) => {
+      const doc = new PDFDocument({ size: 'A4', margin: 48 });
+      const chunks: Buffer[] = [];
+      doc.on('data', (c: Buffer) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      doc.fontSize(16).text(data.companyName);
+      doc.fontSize(12).text(`Supplier Remittance Advice · ${data.p.number ?? paymentId}`);
+      doc.moveDown(0.5);
+      doc.fontSize(10).text(`Supplier: ${data.p.supplier_name}`);
+      if (data.p.supplier_email) doc.text(`Email: ${data.p.supplier_email}`);
+      doc.text(`Payment Date: ${data.p.pd}   |   Method: ${data.p.method}`);
+      if (data.p.reference) doc.text(`Reference: ${data.p.reference}`);
+      doc.text(`Amount Paid: ${formatNaira(BigInt(data.p.amount))}`);
+      if (BigInt(data.p.wht_total ?? 0) > 0n) {
+        doc.text(`Withholding Tax Deducted: ${formatNaira(BigInt(data.p.wht_total))}`);
+      }
+      doc.moveDown(1);
+      doc.fontSize(11).text('Allocated Bills:');
+      doc.moveDown(0.3);
+      if (data.allocs.length === 0) {
+        doc.fontSize(10).text('Held as supplier advance / unallocated payment.');
+      } else {
+        for (const a of data.allocs) {
+          doc
+            .fontSize(10)
+            .text(
+              `• ${a.number ?? a.supplier_ref ?? 'Bill'} (${a.bd}) — ${formatNaira(BigInt(a.amount))}`,
+            );
+        }
+      }
+      doc.end();
+    });
+
+    return { filename: `remittance-${data.p.number ?? paymentId}.pdf`, buffer: buf };
   }
 }

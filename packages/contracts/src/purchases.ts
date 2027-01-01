@@ -108,3 +108,14 @@ export const payRequisitionSchema = z
     bankAccountId: z.string().uuid().optional(),
   })
   .strict();
+
+export const moveSupplierAllocationSchema = z
+  .object({
+    fromBillId: z.string().uuid(),
+    toBillId: z.string().uuid(),
+    amount: kobo,
+  })
+  .strict()
+  .refine((v) => v.fromBillId !== v.toBillId, {
+    message: 'Choose two different supplier bills',
+  });

@@ -38,6 +38,12 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         permission: 'accounting:invoice:read',
       },
       {
+        key: 'quotes',
+        href: '/accounting/quotes',
+        label: 'Quotes & proforma',
+        permission: 'accounting:invoice:read',
+      },
+      {
         key: 'recurringInvoices',
         href: '/accounting/recurring-invoices',
         label: 'Recurring invoices',

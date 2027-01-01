@@ -912,4 +912,23 @@ export class JournalsService {
     });
     return this.docView(tx, id);
   }
+
+  /** Batch post multiple approved/draft manual journals atomically per journal (PRD v2 §4). */
+  async batchPost(a: Actor, journalIds: string[]) {
+    const posted: Array<{ id: string; number: string; entryId: string | null }> = [];
+    const failed: Array<{ id: string; error: string }> = [];
+    for (const id of journalIds) {
+      try {
+        const res = await this.post(a, id);
+        posted.push({
+          id,
+          number: res.number as string,
+          entryId: (res.entryId as string | null) ?? null,
+        });
+      } catch (err) {
+        failed.push({ id, error: (err as Error).message });
+      }
+    }
+    return { posted, failed };
+  }
 }

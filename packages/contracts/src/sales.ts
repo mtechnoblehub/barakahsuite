@@ -285,3 +285,40 @@ export const paymentMethodSchema = z
   })
   .strict();
 export const updatePaymentMethodSchema = paymentMethodSchema.partial().strict();
+
+export const disputeDocumentSchema = z
+  .object({
+    disputed: z.boolean(),
+    reason: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const createQuoteSchema = z
+  .object({
+    kind: z.enum(['quote', 'proforma']).default('quote'),
+    contactId: z.string().uuid(),
+    issueDate: date,
+    validUntil: date,
+    currency: z.string().trim().length(3).default('NGN'),
+    notes: z.string().trim().max(1000).optional(),
+    lines: z
+      .array(
+        z
+          .object({
+            itemId: z.string().uuid().optional(),
+            description: z.string().trim().min(1).max(300),
+            quantity: z.string().regex(/^\d+(\.\d{1,3})?$/),
+            unitPrice: z.string().regex(/^\d{1,15}$/),
+            taxRateBp: z.number().int().min(0).max(10_000).default(0),
+          })
+          .strict(),
+      )
+      .min(1),
+  })
+  .strict();
+
+export const updateQuoteStatusSchema = z
+  .object({
+    status: z.enum(['sent', 'accepted', 'cancelled']),
+  })
+  .strict();

@@ -248,6 +248,103 @@ export class BankingController {
   reconciliation(@Param('rid', uuid) rid: string) {
     return this.banking.getReconciliation(actor(), rid);
   }
+
+  @Get('reconciliations/:rid/export')
+  @RequirePermission('accounting:bank_reconciliation:read')
+  async exportReconciliation(
+    @Param('rid', uuid) rid: string,
+    @Query('format') format: 'pdf' | 'xlsx' | 'csv' = 'pdf',
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const a = actor();
+    const r = await this.banking.getReconciliation(a, rid);
+    const fmt = format === 'xlsx' || format === 'csv' ? format : 'pdf';
+    return this.out.respond(
+      res,
+      a,
+      fmt,
+      r,
+      async () => ({
+        slug: `bank-reconciliation-${r.asOf}`,
+        company: await this.reports.companyName(a.tenantId),
+        title: `Bank Reconciliation · ${r.bankAccount.name}`,
+        subtitle: `As of ${r.asOf} · Status: ${r.status} · Balanced: ${r.balanced ? 'Yes' : 'No'}`,
+        columns: [
+          { key: 'section', label: 'Section', weight: 2.5 },
+          { key: 'item', label: 'Item / Description', weight: 4.5 },
+          { key: 'amount', label: 'Amount', kind: 'money', weight: 2 },
+        ],
+        rows: [
+          { style: 'heading', cells: { section: 'Summary', item: '', amount: null } },
+          {
+            cells: {
+              section: 'Summary',
+              item: 'Bank statement balance',
+              amount: BigInt(r.statementBalance),
+            },
+          },
+          {
+            cells: {
+              section: 'Summary',
+              item: 'Book (GL) balance',
+              amount: BigInt(r.ledgerBalance),
+            },
+          },
+          {
+            cells: {
+              section: 'Summary',
+              item: 'Outstanding ledger items (net)',
+              amount: BigInt(r.outstandingLedger.total),
+            },
+          },
+          {
+            cells: {
+              section: 'Summary',
+              item: 'Unbooked statement items (net)',
+              amount: BigInt(r.unbookedStatement.total),
+            },
+          },
+          {
+            style: 'subtotal',
+            cells: {
+              section: 'Summary',
+              item: 'Adjusted bank balance',
+              amount: BigInt(r.adjustedBankBalance),
+            },
+          },
+          {
+            style: 'subtotal',
+            cells: {
+              section: 'Summary',
+              item: 'Adjusted book balance',
+              amount: BigInt(r.adjustedBookBalance),
+            },
+          },
+          {
+            style: 'total',
+            cells: { section: 'Summary', item: 'Difference', amount: BigInt(r.difference) },
+          },
+          ...r.outstandingLedger.lines.map((l: { date: string; memo: string; amount: string }) => ({
+            cells: {
+              section: 'Outstanding in books',
+              item: `${l.date} · ${l.memo}`,
+              amount: BigInt(l.amount),
+            },
+          })),
+          ...r.unbookedStatement.lines.map(
+            (l: { date: string; description: string; amount: string }) => ({
+              cells: {
+                section: 'Unbooked on statement',
+                item: `${l.date} · ${l.description}`,
+                amount: BigInt(l.amount),
+              },
+            }),
+          ),
+        ],
+      }),
+      'accounting:bank_reconciliation:read',
+    );
+  }
   @Patch('reconciliations/:rid')
   @HttpCode(200)
   @RequirePermission('accounting:bank_reconciliation:edit')

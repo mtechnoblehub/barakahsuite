@@ -744,4 +744,63 @@ export class PeriodsService {
       return { id: y.id as string, yearEnd: i.yearEnd, status: 'reopened' };
     });
   }
+
+  /** Opening balance migration & subledger tie-out verification (PRD v2 §2, §22). */
+  migrationCheck(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [openingRow, bankRow, arRow, apRow, invRow] = await Promise.all([
+        tx.query<{ dr: string; cr: string; entries: number }>(
+          `SELECT COALESCE(SUM(l.debit), 0)::text AS dr,
+                  COALESCE(SUM(l.credit), 0)::text AS cr,
+                  COUNT(DISTINCT e.id)::int AS entries
+             FROM journal_entries e
+             JOIN journal_lines l ON l.entry_id = e.id AND l.tenant_id = e.tenant_id
+            WHERE COALESCE(e.journal_type, default_journal_type(e.source_type, false)) IN ('J02', 'J48')`,
+        ),
+        tx.query<{ gl: string }>(
+          `SELECT COALESCE(SUM(l.debit - l.credit), 0)::text AS gl
+             FROM journal_lines l
+             JOIN accounts a ON a.id = l.account_id AND a.tenant_id = l.tenant_id
+            WHERE a.subtype IN ('cash', 'bank')`,
+        ),
+        tx.query<{ gl: string }>(
+          `SELECT COALESCE(SUM(l.debit - l.credit), 0)::text AS gl
+             FROM journal_lines l
+             JOIN account_mappings m ON m.account_id = l.account_id AND m.tenant_id = l.tenant_id
+            WHERE m.key = 'AR_CONTROL'`,
+        ),
+        tx.query<{ gl: string }>(
+          `SELECT COALESCE(SUM(l.credit - l.debit), 0)::text AS gl
+             FROM journal_lines l
+             JOIN account_mappings m ON m.account_id = l.account_id AND m.tenant_id = l.tenant_id
+            WHERE m.key = 'AP_CONTROL'`,
+        ),
+        tx.query<{ gl: string; sub: string }>(
+          `SELECT COALESCE((SELECT SUM(l.debit - l.credit) FROM journal_lines l JOIN account_mappings m ON m.account_id = l.account_id AND m.tenant_id = l.tenant_id WHERE m.key = 'INVENTORY'), 0)::text AS gl,
+                  COALESCE((SELECT SUM(value) FROM stock_balances), 0)::text AS sub`,
+        ),
+      ]);
+
+      const dr = BigInt(openingRow.rows[0]?.dr ?? '0');
+      const cr = BigInt(openingRow.rows[0]?.cr ?? '0');
+      const invGl = BigInt(invRow.rows[0]?.gl ?? '0');
+      const invSub = BigInt(invRow.rows[0]?.sub ?? '0');
+
+      return {
+        openingEntriesCount: openingRow.rows[0]?.entries ?? 0,
+        openingDebitKobo: dr.toString(),
+        openingCreditKobo: cr.toString(),
+        openingDifferenceKobo: (dr - cr).toString(),
+        openingBalanced: dr === cr,
+        controls: {
+          cashAndBankGlKobo: bankRow.rows[0]?.gl ?? '0',
+          arControlGlKobo: arRow.rows[0]?.gl ?? '0',
+          apControlGlKobo: apRow.rows[0]?.gl ?? '0',
+          inventoryGlKobo: invGl.toString(),
+          inventorySubledgerKobo: invSub.toString(),
+          inventoryAgrees: invGl === invSub,
+        },
+      };
+    });
+  }
 }

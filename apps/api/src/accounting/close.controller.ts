@@ -206,4 +206,10 @@ export class CloseController {
   ) {
     return this.templates.use(actor(), id, b.date);
   }
+
+  @Get('periods/migration-check')
+  @RequirePermission('accounting:period:read')
+  migrationCheck() {
+    return this.periods.migrationCheck(actor().tenantId);
+  }
 }

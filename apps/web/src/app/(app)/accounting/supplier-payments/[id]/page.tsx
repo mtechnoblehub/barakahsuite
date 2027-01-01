@@ -24,7 +24,7 @@ import { Attachments } from '@/components/attachments';
 import { CreditRefund } from '@/components/credit-refund';
 import { UseCredit } from '@/components/use-credit';
 import { ApprovalBanner } from '@/components/approval-banner';
-import { api } from '@/lib/api';
+import { api, apiFile, saveFile } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -83,6 +83,21 @@ export default function PaymentPage({ params }: { params: Promise<{ id: string }
                 }
               >
                 Make payment
+              </Button>
+            )}
+            {posted && (
+              <Button
+                allowReadOnly
+                variant="secondary"
+                loading={act.pending}
+                onClick={() =>
+                  void act.run(async () => {
+                    const f = await apiFile(`/accounting/supplier-payments/${p.id}/remittance.pdf`);
+                    saveFile(f.blob, f.fileName);
+                  })
+                }
+              >
+                Remittance PDF
               </Button>
             )}
             {posted && can('accounting:payment:approve') && (

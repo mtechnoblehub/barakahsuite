@@ -16,6 +16,9 @@ import {
 import type { Response } from 'express';
 import { z } from 'zod';
 import {
+  batchPostJournalsSchema,
+  createQuoteSchema,
+  disputeDocumentSchema,
   journalSchema,
   stockAdjustmentSchema,
   applyCreditSchema,
@@ -29,6 +32,7 @@ import {
   itemSchema,
   updateContactSchema,
   updateItemSchema,
+  updateQuoteStatusSchema,
   JOURNAL_TYPE_CODES,
   ageingBandsParam,
   moveAllocationSchema,
@@ -575,5 +579,58 @@ export class AccountingController {
         j,
       ),
     );
+  }
+
+  @Post('journals/batch-post')
+  @HttpCode(200)
+  @RequirePermission('accounting:journal:approve')
+  batchPostJournals(
+    @Body(new ZodValidationPipe(batchPostJournalsSchema))
+    b: z.infer<typeof batchPostJournalsSchema>,
+  ) {
+    return this.journals.batchPost(actor(), b.journalIds);
+  }
+
+  @Post('invoices/:id/dispute')
+  @HttpCode(200)
+  @RequirePermission('accounting:invoice:edit')
+  disputeInvoice(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(disputeDocumentSchema)) b: z.infer<typeof disputeDocumentSchema>,
+  ) {
+    return this.sales.setInvoiceDispute(actor(), id, b);
+  }
+
+  // ---- non-posting sales quotes & proforma invoices (§20 / TX206)
+  @Get('quotes')
+  @RequirePermission('accounting:invoice:read')
+  listQuotes() {
+    return this.sales.listQuotes(actor().tenantId);
+  }
+
+  @Post('quotes')
+  @RequirePermission('accounting:invoice:create')
+  createQuote(
+    @Body(new ZodValidationPipe(createQuoteSchema)) b: z.infer<typeof createQuoteSchema>,
+  ) {
+    return this.sales.createQuote(actor(), b);
+  }
+
+  @Patch('quotes/:id/status')
+  @HttpCode(200)
+  @RequirePermission('accounting:invoice:edit')
+  updateQuoteStatus(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(updateQuoteStatusSchema))
+    b: z.infer<typeof updateQuoteStatusSchema>,
+  ) {
+    return this.sales.updateQuoteStatus(actor(), id, b.status);
+  }
+
+  @Post('quotes/:id/convert')
+  @HttpCode(200)
+  @RequirePermission('accounting:invoice:create')
+  convertQuote(@Param('id', uuid) id: string) {
+    return this.sales.convertQuoteToInvoice(actor(), id);
   }
 }

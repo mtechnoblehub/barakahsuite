@@ -699,6 +699,7 @@
   "subnav": {
     "accountingDashboard": "نظرة عامة",
     "receivablesDashboard": "الذمم المدينة",
+    "quotes": "عروض الأسعار والفواتير الأولية",
     "payablesDashboard": "الذمم الدائنة",
     "generalLedger": "دفتر الأستاذ العام",
     "postingExceptions": "استثناءات الترحيل",

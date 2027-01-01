@@ -699,6 +699,7 @@
   "subnav": {
     "accountingDashboard": "Overview",
     "receivablesDashboard": "AR dashboard",
+    "quotes": "Quotes & proforma",
     "payablesDashboard": "AP dashboard",
     "generalLedger": "General ledger",
     "postingExceptions": "Posting exceptions",

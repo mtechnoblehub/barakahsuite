@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { ACCOUNT_TYPES } from './chart.js';
 
 type AccountType = (typeof ACCOUNT_TYPES)[number];
@@ -347,3 +348,9 @@ export const MANUAL_JOURNAL_TYPES = JOURNAL_TYPE_CODES.filter((t) => !SYSTEM_ONL
   JournalType,
   ...JournalType[],
 ];
+
+export const batchPostJournalsSchema = z
+  .object({
+    journalIds: z.array(z.string().uuid()).min(1).max(100),
+  })
+  .strict();

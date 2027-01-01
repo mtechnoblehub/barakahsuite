@@ -11,6 +11,7 @@ import {
   Post,
   Query,
   Res,
+  StreamableFile,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -18,6 +19,8 @@ import {
   applySupplierCreditSchema,
   billSchema,
   cancelSchema,
+  disputeDocumentSchema,
+  moveSupplierAllocationSchema,
   payRequisitionSchema,
   requisitionSchema,
   supplierCreditNoteSchema,
@@ -292,5 +295,35 @@ export class PurchasesController {
     @Body(new ZodValidationPipe(payRequisitionSchema)) b: z.infer<typeof payRequisitionSchema>,
   ) {
     return this.requisitions.pay(actor(), id, b);
+  }
+
+  @Post('bills/:id/dispute')
+  @HttpCode(200)
+  @RequirePermission('accounting:bill:edit')
+  disputeBill(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(disputeDocumentSchema)) b: z.infer<typeof disputeDocumentSchema>,
+  ) {
+    return this.purchases.setBillDispute(actor(), id, b);
+  }
+
+  @Post('supplier-payments/:id/move-allocation')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:approve')
+  moveSupplierAllocation(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(moveSupplierAllocationSchema))
+    b: z.infer<typeof moveSupplierAllocationSchema>,
+  ) {
+    return this.purchases.movePaymentAllocation(actor(), id, b);
+  }
+
+  @Get('supplier-payments/:id/remittance.pdf')
+  @RequirePermission('accounting:payment:read')
+  async remittancePdf(@Param('id', uuid) id: string, @Res({ passthrough: true }) res: Response) {
+    const out = await this.purchases.remittanceAdvicePdf(actor().tenantId, id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    return new StreamableFile(out.buffer);
   }
 }

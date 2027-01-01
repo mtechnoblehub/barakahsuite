@@ -32,7 +32,7 @@ import { EditBankAccount } from '@/components/bank-account-edit';
 import { BankOpeningBalance } from '@/components/bank-opening-balance';
 import { MatchSeveral } from '@/components/match-several';
 import { SignedTextField } from '@/components/signed-input';
-import { api } from '@/lib/api';
+import { api, apiFile, saveFile } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -764,13 +764,48 @@ function ReconView({ id, onClose }: { id: string; onClose: () => void }) {
       await qc.invalidateQueries();
       toast(msg);
     });
+  const exp = useSubmit();
+  const download = (format: 'pdf' | 'xlsx' | 'csv') =>
+    void exp.run(async () => {
+      const f = await apiFile(`/accounting/reconciliations/${id}/export`, { query: { format } });
+      saveFile(f.blob, f.fileName);
+    });
   return (
     <Card>
       <div className="card-head">
         <h2>Reconciliation to {showDate(r.asOf)}</h2>
-        <Badge tone={finished ? 'success' : 'warning'}>
-          {finished ? 'Finished' : 'In progress'}
-        </Badge>
+        <div className="actions">
+          <Button
+            allowReadOnly
+            small
+            variant="ghost"
+            loading={exp.pending}
+            onClick={() => download('pdf')}
+          >
+            PDF
+          </Button>
+          <Button
+            allowReadOnly
+            small
+            variant="ghost"
+            loading={exp.pending}
+            onClick={() => download('xlsx')}
+          >
+            Excel
+          </Button>
+          <Button
+            allowReadOnly
+            small
+            variant="ghost"
+            loading={exp.pending}
+            onClick={() => download('csv')}
+          >
+            CSV
+          </Button>
+          <Badge tone={finished ? 'success' : 'warning'}>
+            {finished ? 'Finished' : r.status === 'submitted' ? 'Submitted' : 'In progress'}
+          </Badge>
+        </div>
       </div>
       <div className="recon-cols">
         <section className="recon-side" aria-label="Bank side">

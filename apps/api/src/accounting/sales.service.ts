@@ -1935,4 +1935,214 @@ export class SalesService implements OnModuleInit {
       );
     });
   }
+
+  // ------------------------------------------------------------------ Invoice Disputes (§5)
+
+  setInvoiceDispute(a: Actor, id: string, input: { disputed: boolean; reason?: string }) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const inv = (
+        await tx.query(`SELECT id, number, status FROM sales_invoices WHERE id = $1 FOR UPDATE`, [
+          id,
+        ])
+      ).rows[0];
+      if (!inv) throw fail('INVOICE_NOT_FOUND', 404, 'Invoice not found');
+      if (inv.status === 'cancelled')
+        throw fail('INVOICE_CANCELLED', 409, 'Cancelled invoices cannot be disputed');
+      await tx.query(
+        `UPDATE sales_invoices
+            SET disputed = $2,
+                dispute_reason = CASE WHEN $2 THEN $3 ELSE NULL END,
+                disputed_at = CASE WHEN $2 THEN now() ELSE NULL END
+          WHERE id = $1`,
+        [id, input.disputed, input.reason ?? null],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: input.disputed ? 'invoice_disputed' : 'invoice_dispute_resolved',
+        category: 'financial',
+        entityType: 'sales_invoice',
+        entityId: id,
+        summary: `${inv.number} ${input.disputed ? 'marked disputed' : 'dispute cleared'}`,
+      });
+      return {
+        id,
+        disputed: input.disputed,
+        reason: input.disputed ? (input.reason ?? null) : null,
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ Non-Posting Sales Quotes & Proforma Invoices (§20 / TX206)
+
+  listQuotes(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const rows = (
+        await tx.query(
+          `SELECT q.*, q.issue_date::text AS idate, q.valid_until::text AS vdate, c.name AS contact_name
+             FROM sales_quotes q
+             JOIN contacts c ON c.id = q.contact_id AND c.tenant_id = q.tenant_id
+            ORDER BY q.issue_date DESC, q.created_at DESC
+            LIMIT 200`,
+        )
+      ).rows;
+      return {
+        quotes: rows.map((q) => ({
+          id: q.id as string,
+          number: q.number as string,
+          kind: q.kind as 'quote' | 'proforma',
+          contactId: q.contact_id as string,
+          contactName: q.contact_name as string,
+          issueDate: q.idate as string,
+          validUntil: q.vdate as string,
+          currency: q.currency as string,
+          lines: q.lines,
+          subtotalKobo: String(q.subtotal_kobo),
+          taxKobo: String(q.tax_kobo),
+          totalKobo: String(q.total_kobo),
+          notes: (q.notes as string | null) ?? null,
+          status: q.status as string,
+          convertedInvoiceId: (q.converted_invoice_id as string | null) ?? null,
+        })),
+      };
+    });
+  }
+
+  createQuote(
+    a: Actor,
+    input: {
+      kind: 'quote' | 'proforma';
+      contactId: string;
+      issueDate: string;
+      validUntil: string;
+      currency: string;
+      notes?: string;
+      lines: Array<{
+        itemId?: string;
+        description: string;
+        quantity: string;
+        unitPrice: string;
+        taxRateBp: number;
+      }>;
+    },
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const c = (
+        await tx.query(`SELECT id, name FROM contacts WHERE id = $1 AND is_customer`, [
+          input.contactId,
+        ])
+      ).rows[0];
+      if (!c) throw fail('CUSTOMER_NOT_FOUND', 404, 'Customer not found');
+
+      let subtotal = 0n;
+      let tax = 0n;
+      for (const l of input.lines) {
+        const qtyMilli = BigInt(Math.round(Number(l.quantity) * 1000));
+        const net = (BigInt(l.unitPrice) * qtyMilli + 500n) / 1000n;
+        const vat = (net * BigInt(l.taxRateBp) + 5000n) / 10_000n;
+        subtotal += net;
+        tax += vat;
+      }
+      const total = subtotal + tax;
+      const id = randomUUID();
+      const prefix = input.kind === 'proforma' ? 'PRF-' : 'QTE-';
+      const number = await this.nextNumber(tx, a.tenantId, `sales_${input.kind}`, prefix);
+
+      // TX206: Non-posting operational record — ZERO journal entries created!
+      await tx.query(
+        `INSERT INTO sales_quotes
+           (id, tenant_id, number, kind, contact_id, issue_date, valid_until, currency, lines,
+            subtotal_kobo, tax_kobo, total_kobo, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13,$14)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          input.kind,
+          input.contactId,
+          input.issueDate,
+          input.validUntil,
+          input.currency,
+          JSON.stringify(input.lines),
+          subtotal.toString(),
+          tax.toString(),
+          total.toString(),
+          input.notes ?? null,
+          a.userId,
+        ],
+      );
+
+      return {
+        id,
+        number,
+        kind: input.kind,
+        totalKobo: total.toString(),
+        status: 'draft' as const,
+      };
+    });
+  }
+
+  updateQuoteStatus(a: Actor, id: string, status: 'sent' | 'accepted' | 'cancelled') {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const q = (
+        await tx.query(`SELECT id, status FROM sales_quotes WHERE id = $1 FOR UPDATE`, [id])
+      ).rows[0];
+      if (!q) throw fail('QUOTE_NOT_FOUND', 404, 'Quote not found');
+      if (q.status === 'converted')
+        throw fail('ALREADY_CONVERTED', 409, 'Converted quotes cannot be changed');
+      await tx.query(`UPDATE sales_quotes SET status = $2, updated_at = now() WHERE id = $1`, [
+        id,
+        status,
+      ]);
+      return { id, status };
+    });
+  }
+
+  async convertQuoteToInvoice(a: Actor, id: string) {
+    const q = await this.db.forTenant(a.tenantId, async (tx) => {
+      const row = (await tx.query(`SELECT * FROM sales_quotes WHERE id = $1`, [id])).rows[0];
+      if (!row) throw fail('QUOTE_NOT_FOUND', 404, 'Quote not found');
+      if (row.status === 'converted')
+        throw fail('ALREADY_CONVERTED', 409, 'This quote has already been converted to an invoice');
+      if (row.status === 'cancelled')
+        throw fail('QUOTE_CANCELLED', 409, 'Cancelled quotes cannot be converted');
+      return row;
+    });
+
+    const lines = (
+      q.lines as Array<{
+        itemId?: string;
+        description: string;
+        quantity: string;
+        unitPrice: string;
+        taxRateBp: number;
+      }>
+    ).map((l) => ({
+      itemId: l.itemId,
+      description: l.description,
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      discountBp: 0,
+      taxRateBp: l.taxRateBp,
+    }));
+
+    const inv = await this.createDraft(a, {
+      contactId: q.contact_id as string,
+      issueDate: lagosDate(this.clock.now()),
+      dueDate: lagosDate(this.clock.now()),
+      notes: q.notes ? `${q.number}: ${q.notes}` : `Converted from ${q.number}`,
+      lines: lines.map((l) => ({
+        ...l,
+        whtRateBp: 0,
+      })),
+    });
+
+    await this.db.forTenant(a.tenantId, async (tx) => {
+      await tx.query(
+        `UPDATE sales_quotes SET status = 'converted', converted_invoice_id = $2, updated_at = now() WHERE id = $1`,
+        [id, inv.id],
+      );
+    });
+
+    return { quoteId: id, invoiceId: inv.id, status: 'converted' as const };
+  }
 }
