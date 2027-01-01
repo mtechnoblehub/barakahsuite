@@ -697,6 +697,13 @@
     "shariah_reviewer": "Shariah Reviewer"
   },
   "subnav": {
+    "accountingDashboard": "Overview",
+    "receivablesDashboard": "AR dashboard",
+    "payablesDashboard": "AP dashboard",
+    "generalLedger": "General ledger",
+    "postingExceptions": "Posting exceptions",
+    "unidentifiedReceipts": "Unidentified receipts",
+    "grniMatch": "GRNI & 3-way match",
     "sales": "Sales",
     "purchases": "Purchases",
     "ledgerAndReports": "Ledger and reports",

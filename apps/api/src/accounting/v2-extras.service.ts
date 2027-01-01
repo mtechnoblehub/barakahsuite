@@ -52,14 +52,17 @@ const VOUCHER_TYPES_BY_CATEGORY: Record<VoucherCategory, JournalType[]> = {
   contra: ['J11'],
   journal: ['J01', 'J19', 'J20', 'J21', 'J44', 'J47', 'J49', 'J51', 'J52'],
   credit_debit: ['J04', 'J06'],
+  petty_cash: ['J08'],
   revaluation: ['J24', 'J46'],
   write_off: ['J40'],
   period_close: ['J23'],
   opening: ['J02', 'J48'],
 };
 
-function categoryForJournalType(jt: string): VoucherCategory {
+function categoryForJournalType(jt: string, sourceType?: string | null): VoucherCategory {
+  if (sourceType && sourceType.startsWith('petty_cash')) return 'petty_cash';
   for (const [cat, codes] of Object.entries(VOUCHER_TYPES_BY_CATEGORY)) {
+    if (cat === 'petty_cash') continue;
     if (codes.includes(jt as JournalType)) return cat as VoucherCategory;
   }
   return 'journal';
@@ -129,7 +132,9 @@ export class V2ExtrasService {
 
   listVouchers(tenantId: string, category?: VoucherCategory) {
     return this.db.forTenant(tenantId, async (tx) => {
-      const types = category ? VOUCHER_TYPES_BY_CATEGORY[category] : null;
+      const types =
+        category && category !== 'petty_cash' ? VOUCHER_TYPES_BY_CATEGORY[category] : null;
+      const pettyOnly = category === 'petty_cash';
       const rows = (
         await tx.query(
           `SELECT je.id, je.entry_no, je.entry_date::text AS d, je.memo, je.source_type,
@@ -139,11 +144,12 @@ export class V2ExtrasService {
              FROM journal_entries je
              JOIN journal_lines jl ON jl.entry_id = je.id AND jl.tenant_id = je.tenant_id
              LEFT JOIN users u ON u.id = je.posted_by
-            WHERE ($1::text[] IS NULL OR COALESCE(je.journal_type, default_journal_type(je.source_type, je.reversal_of_id IS NOT NULL)) = ANY($1::text[]))
+            WHERE ($2::boolean = false OR je.source_type LIKE 'petty_cash%')
+              AND ($1::text[] IS NULL OR COALESCE(je.journal_type, default_journal_type(je.source_type, je.reversal_of_id IS NOT NULL)) = ANY($1::text[]))
             GROUP BY je.id, u.name
             ORDER BY je.entry_date DESC, je.entry_no DESC
             LIMIT 100`,
-          [types],
+          [types, pettyOnly],
         )
       ).rows;
 
@@ -151,7 +157,7 @@ export class V2ExtrasService {
         categories: VOUCHER_CATEGORIES,
         vouchers: rows.map((r) => {
           const jt = r.jt as JournalType;
-          const cat = categoryForJournalType(jt);
+          const cat = categoryForJournalType(jt, r.source_type as string | null);
           return {
             entryId: r.id as string,
             entryNo: Number(r.entry_no),

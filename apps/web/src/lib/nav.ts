@@ -21,10 +21,10 @@ export const NAV: NavEntry[] = [
   { label: 'Finance', group: true },
   {
     label: 'Accounting',
-    href: '/accounting/invoices',
+    href: '/accounting',
     icon: 'receipt',
     module: 'accounting',
-    permission: 'accounting:invoice:read',
+    permission: '',
     match: '/accounting',
   },
   {

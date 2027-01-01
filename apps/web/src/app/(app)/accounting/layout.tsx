@@ -26,6 +26,12 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
     label: 'Sales',
     tabs: [
       {
+        key: 'receivablesDashboard',
+        href: '/accounting/receivables',
+        label: 'AR dashboard',
+        permission: 'accounting:invoice:read',
+      },
+      {
         key: 'invoices',
         href: '/accounting/invoices',
         label: 'Invoices',
@@ -76,7 +82,13 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
       {
         key: 'receivable',
         href: '/accounting/retention',
-        label: 'Receivable',
+        label: 'Retention',
+        permission: 'accounting:payment:read',
+      },
+      {
+        key: 'unidentifiedReceipts',
+        href: '/accounting/unidentified-receipts',
+        label: 'Unidentified receipts',
         permission: 'accounting:payment:read',
       },
       {
@@ -97,6 +109,12 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
     key: 'purchases',
     label: 'Purchases',
     tabs: [
+      {
+        key: 'payablesDashboard',
+        href: '/accounting/payables',
+        label: 'AP dashboard',
+        permission: 'accounting:bill:read',
+      },
       {
         key: 'bills',
         href: '/accounting/bills',
@@ -154,8 +172,14 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
       {
         key: 'payable',
         href: '/accounting/retention-payable',
-        label: 'Payable',
+        label: 'Retention payable',
         permission: 'accounting:payment:read',
+      },
+      {
+        key: 'grniMatch',
+        href: '/accounting/grni',
+        label: 'GRNI & 3-way match',
+        permission: 'accounting:bill:read',
       },
     ],
   },
@@ -163,6 +187,24 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
     key: 'ledgerAndReports',
     label: 'Ledger and reports',
     tabs: [
+      {
+        key: 'accountingDashboard',
+        href: '/accounting',
+        label: 'Overview',
+        permission: 'accounting:journal:read',
+      },
+      {
+        key: 'generalLedger',
+        href: '/accounting/general-ledger',
+        label: 'General ledger',
+        permission: 'accounting:journal:read',
+      },
+      {
+        key: 'postingExceptions',
+        href: '/accounting/posting-exceptions',
+        label: 'Posting exceptions',
+        permission: 'accounting:journal:read',
+      },
       {
         key: 'journalEntries',
         href: '/accounting/journal-entries',

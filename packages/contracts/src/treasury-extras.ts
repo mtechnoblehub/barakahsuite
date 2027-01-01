@@ -47,3 +47,37 @@ export const createArApOffsetSchema = z
       .optional(),
   })
   .strict();
+
+export const createUnidentifiedReceiptSchema = z
+  .object({
+    date,
+    amountKobo: kobo,
+    bankAccountId: z.string().uuid().optional(),
+    reference: z.string().trim().max(120).optional(),
+    description: z.string().trim().min(3, 'Describe the unidentified receipt').max(500),
+    ownerId: z.string().uuid().optional(),
+  })
+  .strict();
+
+export const assignUnidentifiedReceiptSchema = z
+  .object({
+    ownerId: z.string().uuid().nullable(),
+  })
+  .strict();
+
+export const reclassifyUnidentifiedReceiptSchema = z
+  .object({
+    date,
+    targetType: z.enum(['customer_ar', 'account']),
+    contactId: z.string().uuid().optional(),
+    invoiceId: z.string().uuid().optional(),
+    accountId: z.string().uuid().optional(),
+    note: z.string().trim().min(3, 'Explain the reclassification evidence').max(500),
+  })
+  .strict()
+  .refine(
+    (v) =>
+      (v.targetType === 'customer_ar' && Boolean(v.contactId)) ||
+      (v.targetType === 'account' && Boolean(v.accountId)),
+    { message: 'Choose a customer (for AR) or a target GL account' },
+  );

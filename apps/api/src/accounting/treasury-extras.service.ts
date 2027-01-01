@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import type {
+  assignUnidentifiedReceiptSchema,
   createArApOffsetSchema,
   createTransitTransferSchema,
+  createUnidentifiedReceiptSchema,
   receiveTransitTransferSchema,
+  reclassifyUnidentifiedReceiptSchema,
 } from '@barakah/contracts';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
@@ -574,6 +577,265 @@ export class TreasuryExtrasService implements OnModuleInit {
         status: 'reversed' as const,
         reversalEntryId: rev.id,
       };
+    });
+  }
+
+  // ------------------------------------------------------------------ Unidentified Receipts Suspense (2604, TX013-TX014)
+
+  listUnidentifiedReceipts(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [rows, people, glBal] = await Promise.all([
+        tx.query(
+          `SELECT r.*, r.received_date::text AS rd,
+                  b.name AS bank_name, u.name AS owner_name, c.name AS contact_name,
+                  a.code AS account_code, a.name AS account_name
+             FROM unidentified_receipts r
+             LEFT JOIN bank_accounts b ON b.id = r.bank_account_id AND b.tenant_id = r.tenant_id
+             LEFT JOIN users u ON u.id = r.owner_id
+             LEFT JOIN contacts c ON c.id = r.reclassified_contact_id AND c.tenant_id = r.tenant_id
+             LEFT JOIN accounts a ON a.id = r.reclassified_account_id AND a.tenant_id = r.tenant_id
+            ORDER BY (r.status = 'open') DESC, r.received_date DESC, r.created_at DESC
+            LIMIT 200`,
+        ),
+        tx.query(
+          `SELECT u.id, u.name FROM tenant_users t JOIN users u ON u.id = t.user_id WHERE t.status = 'active' ORDER BY u.name LIMIT 200`,
+        ),
+        tx.query<{ net: string }>(
+          `SELECT COALESCE(SUM(l.credit - l.debit), 0)::text AS net
+             FROM journal_lines l
+             JOIN account_mappings m ON m.account_id = l.account_id AND m.tenant_id = l.tenant_id
+            WHERE m.key = 'UNIDENTIFIED_RECEIPTS'`,
+        ),
+      ]);
+      const now = this.clock.now().getTime();
+      const receipts = rows.rows.map((r) => {
+        const ageDays = Math.max(
+          0,
+          Math.floor((now - new Date(`${r.rd as string}T00:00:00Z`).getTime()) / 86_400_000),
+        );
+        return {
+          id: r.id as string,
+          number: r.number as string,
+          date: r.rd as string,
+          amountKobo: String(r.amount_kobo),
+          bankAccountId: (r.bank_account_id as string | null) ?? null,
+          bankName: (r.bank_name as string | null) ?? 'Default bank',
+          reference: (r.reference as string | null) ?? null,
+          description: r.description as string,
+          ownerId: (r.owner_id as string | null) ?? null,
+          ownerName: (r.owner_name as string | null) ?? null,
+          status: r.status as 'open' | 'reclassified',
+          ageDays,
+          entryId: r.entry_id as string,
+          reclassifiedEntryId: (r.reclassified_entry_id as string | null) ?? null,
+          reclassifiedContactName: (r.contact_name as string | null) ?? null,
+          reclassifiedAccountLabel: r.account_code ? `${r.account_code} ${r.account_name}` : null,
+          reclassificationNote: (r.reclassification_note as string | null) ?? null,
+        };
+      });
+      const openTotal = receipts
+        .filter((x) => x.status === 'open')
+        .reduce((s, x) => s + BigInt(x.amountKobo), 0n);
+      return {
+        receipts,
+        openTotalKobo: openTotal.toString(),
+        glSuspenseBalanceKobo: glBal.rows[0]?.net ?? '0',
+        people: people.rows.map((p) => ({ id: p.id as string, name: p.name as string })),
+      };
+    });
+  }
+
+  createUnidentifiedReceipt(a: Actor, input: z.infer<typeof createUnidentifiedReceiptSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const id = randomUUID();
+      const number = await nextNumber(tx, a.tenantId, 'unidentified_receipt', 'SUSP-');
+      const amount = BigInt(input.amountKobo);
+      const bankLine = input.bankAccountId
+        ? { accountCode: await this.bankLedgerCode(tx, input.bankAccountId, 'Bank') }
+        : { accountKey: 'BANK_DEFAULT' as const };
+
+      // TX013: DR Bank / CR 2604 Unidentified receipts suspense
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'unidentified_receipt',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `Unidentified receipt ${number}: ${input.description}`,
+        postedBy: a.userId,
+        journalType: 'J09',
+        lines: [
+          { ...bankLine, debit: amount },
+          { accountKey: 'UNIDENTIFIED_RECEIPTS', credit: amount },
+        ],
+      });
+
+      await tx.query(
+        `INSERT INTO unidentified_receipts
+           (id, tenant_id, number, received_date, amount_kobo, bank_account_id, reference, description, owner_id, entry_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [
+          id,
+          a.tenantId,
+          number,
+          input.date,
+          amount.toString(),
+          input.bankAccountId ?? null,
+          input.reference ?? null,
+          input.description,
+          input.ownerId ?? null,
+          entry.id,
+          a.userId,
+        ],
+      );
+
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'unidentified_receipt_recorded',
+        category: 'financial',
+        entityType: 'unidentified_receipt',
+        entityId: id,
+        summary: `Unidentified receipt ${number} (${formatNaira(amount)}) held in suspense`,
+      });
+
+      return { id, number, amountKobo: amount.toString(), entryId: entry.id };
+    });
+  }
+
+  assignUnidentifiedReceipt(
+    a: Actor,
+    id: string,
+    input: z.infer<typeof assignUnidentifiedReceiptSchema>,
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const r = (
+        await tx.query(`SELECT id, status FROM unidentified_receipts WHERE id = $1 FOR UPDATE`, [
+          id,
+        ])
+      ).rows[0];
+      if (!r) throw fail('NOT_FOUND', 404, 'Unidentified receipt not found');
+      if (r.status !== 'open')
+        throw fail('ALREADY_RECLASSIFIED', 409, 'This receipt has already been reclassified');
+      await tx.query(`UPDATE unidentified_receipts SET owner_id = $2 WHERE id = $1`, [
+        id,
+        input.ownerId,
+      ]);
+      return { id, ownerId: input.ownerId };
+    });
+  }
+
+  reclassifyUnidentifiedReceipt(
+    a: Actor,
+    id: string,
+    input: z.infer<typeof reclassifyUnidentifiedReceiptSchema>,
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const r = (
+        await tx.query(`SELECT * FROM unidentified_receipts WHERE id = $1 FOR UPDATE`, [id])
+      ).rows[0];
+      if (!r) throw fail('NOT_FOUND', 404, 'Unidentified receipt not found');
+      if (r.status !== 'open')
+        throw fail('ALREADY_RECLASSIFIED', 409, 'This receipt has already been reclassified');
+
+      const amount = BigInt(r.amount_kobo);
+      let creditLine: { accountKey?: 'AR_CONTROL'; accountCode?: string; contactId?: string };
+
+      if (input.targetType === 'customer_ar') {
+        const c = (
+          await tx.query(`SELECT id, name FROM contacts WHERE id = $1 AND is_customer`, [
+            input.contactId,
+          ])
+        ).rows[0];
+        if (!c) throw fail('CUSTOMER_NOT_FOUND', 404, 'Customer not found');
+        creditLine = { accountKey: 'AR_CONTROL', contactId: c.id as string };
+      } else {
+        const acc = (
+          await tx.query(
+            `SELECT id, code FROM accounts WHERE id = $1 AND is_active AND NOT COALESCE((flags->>'header')::boolean, false)`,
+            [input.accountId],
+          )
+        ).rows[0];
+        if (!acc) throw fail('ACCOUNT_NOT_FOUND', 404, 'Target account not found or inactive');
+        creditLine = { accountCode: acc.code as string };
+      }
+
+      // TX014: DR 2604 Unidentified receipts suspense / CR 1201 Trade receivables (or target GL account) — NO second bank entry!
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: 'unidentified_receipt_reclassification',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `Reclassify ${r.number}: ${input.note}`,
+        postedBy: a.userId,
+        journalType: 'J21',
+        lines: [
+          { accountKey: 'UNIDENTIFIED_RECEIPTS', debit: amount },
+          { ...creditLine, credit: amount },
+        ],
+      });
+
+      if (input.targetType === 'customer_ar' && input.invoiceId) {
+        const inv = (
+          await tx.query<{ id: string; outstanding: string }>(
+            `SELECT i.id,
+                    (i.total - COALESCE((SELECT SUM(al.amount) FROM allocations al WHERE al.tenant_id = i.tenant_id AND al.invoice_id = i.id), 0))::text AS outstanding
+               FROM sales_invoices i
+              WHERE i.id = $1 AND i.contact_id = $2 AND i.status NOT IN ('draft', 'cancelled')
+              FOR UPDATE`,
+            [input.invoiceId, input.contactId],
+          )
+        ).rows[0];
+        if (!inv) throw fail('INVOICE_NOT_FOUND', 404, 'Invoice not found for this customer');
+        const allocAmt = amount < BigInt(inv.outstanding) ? amount : BigInt(inv.outstanding);
+        if (allocAmt > 0n) {
+          await tx.query(
+            `INSERT INTO allocations (id, tenant_id, invoice_id, contact_id, source_type, source_id, amount, created_by, entry_id)
+             VALUES ($1,$2,$3,$4,'unidentified_receipt',$5,$6,$7,$8)`,
+            [
+              randomUUID(),
+              a.tenantId,
+              inv.id,
+              input.contactId,
+              id,
+              allocAmt.toString(),
+              a.userId,
+              entry.id,
+            ],
+          );
+        }
+      }
+
+      await tx.query(
+        `UPDATE unidentified_receipts
+            SET status = 'reclassified',
+                reclassified_entry_id = $2,
+                reclassified_contact_id = $3,
+                reclassified_invoice_id = $4,
+                reclassified_account_id = $5,
+                reclassified_at = now(),
+                reclassified_by = $6,
+                reclassification_note = $7
+          WHERE id = $1`,
+        [
+          id,
+          entry.id,
+          input.targetType === 'customer_ar' ? (input.contactId ?? null) : null,
+          input.targetType === 'customer_ar' ? (input.invoiceId ?? null) : null,
+          input.targetType === 'account' ? (input.accountId ?? null) : null,
+          a.userId,
+          input.note,
+        ],
+      );
+
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'unidentified_receipt_reclassified',
+        category: 'financial',
+        entityType: 'unidentified_receipt',
+        entityId: id,
+        summary: `Reclassified ${r.number} (${formatNaira(amount)}): ${input.note}`,
+      });
+
+      return { id, status: 'reclassified' as const, entryId: entry.id };
     });
   }
 }

@@ -18,6 +18,7 @@ export interface Failure {
   title: string;
   reason: string;
   amount?: bigint;
+  severity?: 'low' | 'medium' | 'high';
 }
 
 /**
@@ -39,10 +40,13 @@ export class PostingExceptionsService {
   }
 
   async report(tx: Tx, tenantId: string, f: Failure) {
+    const severity = f.severity ?? (f.amount && f.amount >= 5_000_000n ? 'high' : 'medium');
     await tx.query(
-      `INSERT INTO posting_exceptions (id, tenant_id, source, source_id, title, reason, amount_kobo) VALUES ($1,$2,$3,$4,$5,$6,$7)
+      `INSERT INTO posting_exceptions (id, tenant_id, source, source_id, title, reason, amount_kobo, severity) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
        ON CONFLICT (tenant_id, source, source_id) WHERE status = 'open'
-       DO UPDATE SET reason = EXCLUDED.reason, title = EXCLUDED.title, tries = posting_exceptions.tries + 1, last_at = now()`,
+       DO UPDATE SET reason = EXCLUDED.reason, title = EXCLUDED.title, tries = posting_exceptions.tries + 1,
+                     severity = CASE WHEN posting_exceptions.tries + 1 >= 3 THEN 'high' ELSE posting_exceptions.severity END,
+                     last_at = now()`,
       [
         randomUUID(),
         tenantId,
@@ -51,6 +55,7 @@ export class PostingExceptionsService {
         f.title,
         f.reason,
         f.amount === undefined ? null : f.amount.toString(),
+        severity,
       ],
     );
   }
@@ -78,6 +83,13 @@ export class PostingExceptionsService {
         people: people.rows.map((p) => ({ id: p.id as string, name: p.name as string })),
         exceptions: r.rows.map((x) => {
           const s = EXCEPTION_SOURCES[x.source as ExceptionSource];
+          const ageDays = Math.max(
+            0,
+            Math.floor((now - new Date(x.first_at).getTime()) / 86_400_000),
+          );
+          const rawSeverity = (x.severity as 'low' | 'medium' | 'high' | undefined) ?? 'medium';
+          const severity =
+            x.status === 'open' && (ageDays >= 7 || Number(x.tries) >= 3) ? 'high' : rawSeverity;
           return {
             id: x.id as string,
             source: x.source as ExceptionSource,
@@ -85,6 +97,7 @@ export class PostingExceptionsService {
             href: s.href,
             title: x.title as string,
             reason: x.reason as string,
+            severity,
             amountKobo: x.amount_kobo === null ? null : String(x.amount_kobo),
             status: x.status as 'open' | 'resolved' | 'dismissed',
             ownerId: x.owner_id as string | null,
@@ -92,7 +105,7 @@ export class PostingExceptionsService {
             tries: Number(x.tries),
             firstAt: new Date(x.first_at).toISOString(),
             lastAt: new Date(x.last_at).toISOString(),
-            ageDays: Math.max(0, Math.floor((now - new Date(x.first_at).getTime()) / 86_400_000)),
+            ageDays,
             closedBy: x.closed_name as string | null,
             note: x.note as string | null,
             canRetry: this.runners.has(x.source as ExceptionSource),

@@ -9,10 +9,13 @@ import {
   Post,
 } from '@nestjs/common';
 import {
+  assignUnidentifiedReceiptSchema,
   cancelSchema,
   createArApOffsetSchema,
   createTransitTransferSchema,
+  createUnidentifiedReceiptSchema,
   receiveTransitTransferSchema,
+  reclassifyUnidentifiedReceiptSchema,
 } from '@barakah/contracts';
 import type { z } from 'zod';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
@@ -81,5 +84,42 @@ export class TreasuryExtrasController {
     @Body(new ZodValidationPipe(cancelSchema)) body: z.infer<typeof cancelSchema>,
   ) {
     return this.svc.reverseArApOffset(actor(), id, body.reason);
+  }
+
+  @Get('unidentified-receipts')
+  @RequirePermission('accounting:payment:read')
+  listUnidentifiedReceipts() {
+    return this.svc.listUnidentifiedReceipts(actor().tenantId);
+  }
+
+  @Post('unidentified-receipts')
+  @RequirePermission('accounting:payment:create')
+  createUnidentifiedReceipt(
+    @Body(new ZodValidationPipe(createUnidentifiedReceiptSchema))
+    body: z.infer<typeof createUnidentifiedReceiptSchema>,
+  ) {
+    return this.svc.createUnidentifiedReceipt(actor(), body);
+  }
+
+  @Post('unidentified-receipts/:id/assign')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:edit')
+  assignUnidentifiedReceipt(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(assignUnidentifiedReceiptSchema))
+    body: z.infer<typeof assignUnidentifiedReceiptSchema>,
+  ) {
+    return this.svc.assignUnidentifiedReceipt(actor(), id, body);
+  }
+
+  @Post('unidentified-receipts/:id/reclassify')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:approve')
+  reclassifyUnidentifiedReceipt(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(reclassifyUnidentifiedReceiptSchema))
+    body: z.infer<typeof reclassifyUnidentifiedReceiptSchema>,
+  ) {
+    return this.svc.reclassifyUnidentifiedReceipt(actor(), id, body);
   }
 }

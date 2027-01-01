@@ -697,6 +697,13 @@
     "shariah_reviewer": "Mai duba bin Shari’a"
   },
   "subnav": {
+    "accountingDashboard": "Overview",
+    "receivablesDashboard": "AR dashboard",
+    "payablesDashboard": "AP dashboard",
+    "generalLedger": "General ledger",
+    "postingExceptions": "Posting exceptions",
+    "unidentifiedReceipts": "Unidentified receipts",
+    "grniMatch": "GRNI & 3-way match",
     "sales": "Tallace-tallace",
     "purchases": "Siyayya",
     "ledgerAndReports": "Littafin kuɗi da rahotanni",

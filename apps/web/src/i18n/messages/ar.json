@@ -697,6 +697,13 @@
     "shariah_reviewer": "مراجع شرعي"
   },
   "subnav": {
+    "accountingDashboard": "نظرة عامة",
+    "receivablesDashboard": "الذمم المدينة",
+    "payablesDashboard": "الذمم الدائنة",
+    "generalLedger": "دفتر الأستاذ العام",
+    "postingExceptions": "استثناءات الترحيل",
+    "unidentifiedReceipts": "مقبوضات غير محددة",
+    "grniMatch": "بضائع مستلمة غير مفوترة",
     "sales": "المبيعات",
     "purchases": "المشتريات",
     "ledgerAndReports": "الدفتر والتقارير",

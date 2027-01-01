@@ -914,4 +914,322 @@ export class ReportsService {
   companyName(tenantId: string) {
     return this.db.forTenant(tenantId, async (tx) => (await this.company(tx)).name);
   }
+
+  /** GL Health review: abnormal balances, aged suspense/clearing accounts, and inactive accounts with non-zero balances. */
+  async glHealth(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const rows = (
+        await tx.query<{
+          id: string;
+          code: string;
+          framework_code: string | null;
+          name: string;
+          type: string;
+          is_contra: boolean;
+          is_active: boolean;
+          debit: string;
+          credit: string;
+          last_date: string | null;
+        }>(
+          `SELECT a.id, a.code, a.framework_code, a.name, a.type,
+                  COALESCE(a.is_contra, false) AS is_contra,
+                  a.is_active,
+                  COALESCE(SUM(l.debit), 0)::text AS debit,
+                  COALESCE(SUM(l.credit), 0)::text AS credit,
+                  MAX(e.entry_date)::text AS last_date
+             FROM accounts a
+             LEFT JOIN journal_lines l ON l.account_id = a.id AND l.tenant_id = a.tenant_id
+             LEFT JOIN journal_entries e ON e.id = l.entry_id AND e.tenant_id = l.tenant_id
+            WHERE a.subtype IS DISTINCT FROM 'header'
+              AND NOT COALESCE((a.flags->>'header')::boolean, false)
+            GROUP BY a.id
+            ORDER BY a.code`,
+        )
+      ).rows;
+
+      const abnormalBalances: Array<{
+        accountId: string;
+        code: string;
+        name: string;
+        type: string;
+        expectedSide: 'debit' | 'credit';
+        actualSide: 'debit' | 'credit';
+        balanceKobo: string;
+        lastDate: string | null;
+      }> = [];
+      const suspenseAccounts: Array<{
+        accountId: string;
+        code: string;
+        name: string;
+        balanceKobo: string;
+        lastDate: string | null;
+      }> = [];
+      const inactiveWithBalance: Array<{
+        accountId: string;
+        code: string;
+        name: string;
+        type: string;
+        balanceKobo: string;
+        lastDate: string | null;
+      }> = [];
+
+      const SUSPENSE_CODES = new Set(['2604', '2605', '2116', '1107', '1113', '1114']);
+
+      for (const r of rows) {
+        const dr = BigInt(r.debit);
+        const cr = BigInt(r.credit);
+        const netDr = dr - cr;
+        if (netDr === 0n) continue;
+
+        const baseDebitNormal = r.type === 'asset' || r.type === 'expense';
+        const expectedDebit = r.is_contra ? !baseDebitNormal : baseDebitNormal;
+        const actualDebit = netDr > 0n;
+        const absBal = (netDr < 0n ? -netDr : netDr).toString();
+
+        if (!r.is_active) {
+          inactiveWithBalance.push({
+            accountId: r.id,
+            code: r.code,
+            name: r.name,
+            type: r.type,
+            balanceKobo: absBal,
+            lastDate: r.last_date,
+          });
+        } else if (expectedDebit !== actualDebit) {
+          abnormalBalances.push({
+            accountId: r.id,
+            code: r.code,
+            name: r.name,
+            type: r.type,
+            expectedSide: expectedDebit ? 'debit' : 'credit',
+            actualSide: actualDebit ? 'debit' : 'credit',
+            balanceKobo: absBal,
+            lastDate: r.last_date,
+          });
+        }
+
+        const effectiveCode = r.framework_code ?? r.code;
+        if (SUSPENSE_CODES.has(r.code) || SUSPENSE_CODES.has(effectiveCode)) {
+          suspenseAccounts.push({
+            accountId: r.id,
+            code: r.code,
+            name: r.name,
+            balanceKobo: absBal,
+            lastDate: r.last_date,
+          });
+        }
+      }
+
+      return { abnormalBalances, suspenseAccounts, inactiveWithBalance };
+    });
+  }
+
+  /** GRNI & 3-Way Match schedule: open received-not-invoiced goods tied to GL 2110 GOODS_RECEIVED. */
+  async grniSchedule(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [rows, glRow] = await Promise.all([
+        tx.query<{
+          id: string;
+          grn_no: string;
+          po_no: string | null;
+          supplier_name: string;
+          item_name: string;
+          received_date: string;
+          quantity_milli: string;
+          billed_milli: string;
+          value: string;
+          billed_value: string;
+          status: string;
+        }>(
+          `SELECT g.id, r.grn_no, po.po_no, c.name AS supplier_name, it.name AS item_name,
+                  g.received_date::text, g.quantity_milli::text, g.billed_milli::text,
+                  g.value::text, g.billed_value::text, r.status
+             FROM goods_receipt_stock g
+             JOIN procurement_goods_receipts r ON r.id = g.receipt_id AND r.tenant_id = g.tenant_id
+             LEFT JOIN procurement_purchase_orders po ON po.id = r.po_id AND po.tenant_id = r.tenant_id
+             JOIN contacts c ON c.id = g.contact_id AND c.tenant_id = g.tenant_id
+             JOIN items it ON it.id = g.item_id AND it.tenant_id = g.tenant_id
+            WHERE r.status = 'posted'
+            ORDER BY (g.value - g.billed_value > 0) DESC, g.received_date DESC
+            LIMIT 250`,
+        ),
+        tx.query<{ net: string }>(
+          `SELECT COALESCE(SUM(l.credit - l.debit), 0)::text AS net
+             FROM journal_lines l
+             JOIN account_mappings m ON m.account_id = l.account_id AND m.tenant_id = l.tenant_id
+            WHERE m.key = 'GOODS_RECEIVED'`,
+        ),
+      ]);
+
+      const now = Date.now();
+      let openTotal = 0n;
+      const items = rows.rows.map((r) => {
+        const val = BigInt(r.value);
+        const billed = BigInt(r.billed_value);
+        const unbilled = val - billed;
+        if (unbilled > 0n) openTotal += unbilled;
+        const ageDays = Math.max(
+          0,
+          Math.floor((now - new Date(`${r.received_date}T00:00:00Z`).getTime()) / 86_400_000),
+        );
+        return {
+          id: r.id,
+          grnNo: r.grn_no,
+          poNo: r.po_no,
+          supplierName: r.supplier_name,
+          itemName: r.item_name,
+          receivedDate: r.received_date,
+          receivedQty: Number(r.quantity_milli) / 1000,
+          billedQty: Number(r.billed_milli) / 1000,
+          unbilledQty: (Number(r.quantity_milli) - Number(r.billed_milli)) / 1000,
+          receivedValueKobo: r.value,
+          billedValueKobo: r.billed_value,
+          unbilledValueKobo: unbilled.toString(),
+          ageDays,
+          matched: unbilled === 0n,
+        };
+      });
+
+      const glBalance = BigInt(glRow.rows[0]?.net ?? '0');
+      return {
+        items,
+        openCount: items.filter((x) => !x.matched).length,
+        openTotalKobo: openTotal.toString(),
+        glGrniBalanceKobo: glBalance.toString(),
+        differenceKobo: (glBalance - openTotal).toString(),
+        agrees: glBalance === openTotal,
+      };
+    });
+  }
+
+  /** Accounting Dashboard summary (PRD v2 §1): entity/period KPIs, restricted funds, exceptions & reconciliations. */
+  async accountingDashboard(tenantId: string, from?: string, to?: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const today = lagosDate(new Date());
+      const start = from ?? `${today.slice(0, 4)}-01-01`;
+      const end = to ?? today;
+
+      const [
+        tenantRow,
+        plRow,
+        cashRow,
+        arRow,
+        apRow,
+        fundsRow,
+        pendingReqRow,
+        exceptionsRow,
+        unidentifiedRow,
+        bankReconRow,
+      ] = await Promise.all([
+        tx.query(
+          `SELECT t.name, ts.entity_profile, ts.accounting_framework, ts.tax_retention_years, ts.legal_hold
+             FROM tenants t
+             LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
+            WHERE t.id = $1`,
+          [tenantId],
+        ),
+        tx.query<{ revenue: string; expenses: string }>(
+          `SELECT COALESCE(SUM(CASE WHEN a.type = 'income' THEN l.credit - l.debit ELSE 0 END), 0)::text AS revenue,
+                  COALESCE(SUM(CASE WHEN a.type = 'expense' THEN l.debit - l.credit ELSE 0 END), 0)::text AS expenses
+             FROM journal_lines l
+             JOIN journal_entries e ON e.id = l.entry_id AND e.tenant_id = l.tenant_id
+             JOIN accounts a ON a.id = l.account_id AND a.tenant_id = l.tenant_id
+            WHERE e.entry_date BETWEEN $1::date AND $2::date`,
+          [start, end],
+        ),
+        tx.query<{ cash: string }>(
+          `SELECT COALESCE(SUM(l.debit - l.credit), 0)::text AS cash
+             FROM journal_lines l
+             JOIN accounts a ON a.id = l.account_id AND a.tenant_id = l.tenant_id
+            WHERE a.subtype IN ('cash', 'bank')`,
+        ),
+        tx.query<{ total: string; overdue: string; overdue_count: number }>(
+          `SELECT COALESCE(SUM(i.total - COALESCE(al.s, 0)), 0)::text AS total,
+                  COALESCE(SUM(CASE WHEN i.due_date < $1::date THEN i.total - COALESCE(al.s, 0) ELSE 0 END), 0)::text AS overdue,
+                  COUNT(*) FILTER (WHERE i.due_date < $1::date AND i.total - COALESCE(al.s, 0) > 0)::int AS overdue_count
+             FROM sales_invoices i
+             LEFT JOIN (SELECT invoice_id, SUM(amount) AS s FROM allocations GROUP BY invoice_id) al ON al.invoice_id = i.id
+            WHERE i.status NOT IN ('draft', 'cancelled')`,
+          [today],
+        ),
+        tx.query<{ total: string; overdue: string; overdue_count: number }>(
+          `SELECT COALESCE(SUM(b.total - COALESCE(al.s, 0)), 0)::text AS total,
+                  COALESCE(SUM(CASE WHEN b.due_date < $1::date THEN b.total - COALESCE(al.s, 0) ELSE 0 END), 0)::text AS overdue,
+                  COUNT(*) FILTER (WHERE b.due_date < $1::date AND b.total - COALESCE(al.s, 0) > 0)::int AS overdue_count
+             FROM bills b
+             LEFT JOIN (SELECT bill_id, SUM(amount) AS s FROM payables_allocations GROUP BY bill_id) al ON al.bill_id = b.id
+            WHERE b.status NOT IN ('draft', 'cancelled')`,
+          [today],
+        ),
+        tx.query<{ restricted: string; unrestricted: string }>(
+          `SELECT COALESCE(SUM(current_balance_kobo) FILTER (WHERE restricted = true), 0)::text AS restricted,
+                  COALESCE(SUM(current_balance_kobo) FILTER (WHERE restricted = false), 0)::text AS unrestricted
+             FROM islamic_funds`,
+        ),
+        tx.query<{ n: number }>(
+          `SELECT COUNT(*)::int AS n FROM posting_requests WHERE status = 'requested'`,
+        ),
+        tx.query<{ n: number; high: number }>(
+          `SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE severity = 'high')::int AS high
+             FROM posting_exceptions WHERE status = 'open'`,
+        ),
+        tx.query<{ n: number; total: string }>(
+          `SELECT COUNT(*)::int AS n, COALESCE(SUM(amount_kobo), 0)::text AS total
+             FROM unidentified_receipts WHERE status = 'open'`,
+        ),
+        tx.query<{ total_banks: number; overdue_recon: number }>(
+          `SELECT COUNT(*)::int AS total_banks,
+                  COUNT(*) FILTER (
+                    WHERE NOT EXISTS (
+                      SELECT 1 FROM bank_reconciliations br
+                       WHERE br.bank_account_id = ba.id AND br.status = 'finished'
+                         AND br.as_of >= ($1::date - INTERVAL '35 days')
+                    )
+                  )::int AS overdue_recon
+             FROM bank_accounts ba WHERE ba.is_active`,
+          [today],
+        ),
+      ]);
+
+      const rev = BigInt(plRow.rows[0]?.revenue ?? '0');
+      const exp = BigInt(plRow.rows[0]?.expenses ?? '0');
+      return {
+        entity: {
+          name: (tenantRow.rows[0]?.name as string) ?? '',
+          profile: (tenantRow.rows[0]?.entity_profile as string) ?? 'limited_company',
+          framework: (tenantRow.rows[0]?.accounting_framework as string) ?? 'ifrs_sme_2027',
+          legalHold: Boolean(tenantRow.rows[0]?.legal_hold),
+          taxRetentionYears: Number(tenantRow.rows[0]?.tax_retention_years ?? 6),
+        },
+        period: { from: start, to: end },
+        revenueKobo: rev.toString(),
+        expensesKobo: exp.toString(),
+        netProfitKobo: (rev - exp).toString(),
+        cashAndBankKobo: cashRow.rows[0]?.cash ?? '0',
+        receivables: {
+          totalKobo: arRow.rows[0]?.total ?? '0',
+          overdueKobo: arRow.rows[0]?.overdue ?? '0',
+          overdueCount: arRow.rows[0]?.overdue_count ?? 0,
+        },
+        payables: {
+          totalKobo: apRow.rows[0]?.total ?? '0',
+          overdueKobo: apRow.rows[0]?.overdue ?? '0',
+          overdueCount: apRow.rows[0]?.overdue_count ?? 0,
+        },
+        funds: {
+          restrictedKobo: fundsRow.rows[0]?.restricted ?? '0',
+          unrestrictedKobo: fundsRow.rows[0]?.unrestricted ?? '0',
+        },
+        controls: {
+          pendingApprovals: pendingReqRow.rows[0]?.n ?? 0,
+          openExceptions: exceptionsRow.rows[0]?.n ?? 0,
+          highSeverityExceptions: exceptionsRow.rows[0]?.high ?? 0,
+          unidentifiedReceiptsCount: unidentifiedRow.rows[0]?.n ?? 0,
+          unidentifiedReceiptsKobo: unidentifiedRow.rows[0]?.total ?? '0',
+          totalBankAccounts: bankReconRow.rows[0]?.total_banks ?? 0,
+          overdueReconciliations: bankReconRow.rows[0]?.overdue_recon ?? 0,
+        },
+      };
+    });
+  }
 }

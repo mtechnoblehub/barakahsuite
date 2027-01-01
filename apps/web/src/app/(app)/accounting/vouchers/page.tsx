@@ -5,6 +5,7 @@ import {
   type VoucherCategory,
 } from '@barakah/contracts';
 import { Alert, Badge, Button, Card, EmptyState, Money, PageHead, Skeleton } from '@barakah/ui';
+import Link from 'next/link';
 import { useState } from 'react';
 import { showDate } from '@/lib/invoice-form';
 import { apiFile, saveFile } from '@/lib/api';
@@ -44,6 +45,16 @@ export default function VouchersWorkspacePage() {
 
   const path = `/accounting/vouchers${category ? `?category=${category}` : ''}`;
   const q = useApi<{ vouchers: VoucherItem[] }>(path, undefined, { enabled: allowed });
+  const draftsQ = useApi<{
+    journals: Array<{
+      id: string;
+      number: string;
+      entryDate: string;
+      memo: string;
+      status: string;
+      total: string;
+    }>;
+  }>('/accounting/journals?status=draft', undefined, { enabled: allowed });
   const ociQ = useApi<OciResponse>('/accounting/reports/oci', undefined, { enabled: canReports });
 
   if (!allowed) {
@@ -53,9 +64,77 @@ export default function VouchersWorkspacePage() {
   return (
     <>
       <PageHead
-        title="Vouchers"
-        sub="Every posted entry as a voucher you can print, with your total income for the period."
+        title="Voucher Workspace"
+        sub="Create, review, approve, and print all 10 voucher categories (receipt, payment, contra, journal, credit/debit, petty cash, revaluation, write-off, close, opening)."
+        actions={
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            {can('accounting:journal:create') && (
+              <Link href="/accounting/journals/new">
+                <Button small>New journal voucher</Button>
+              </Link>
+            )}
+            {can('accounting:payment:create') && (
+              <Link href="/accounting/receipts/new">
+                <Button small variant="secondary">
+                  Receipt voucher
+                </Button>
+              </Link>
+            )}
+            {can('accounting:payment:create') && (
+              <Link href="/accounting/supplier-payments/new">
+                <Button small variant="secondary">
+                  Payment voucher
+                </Button>
+              </Link>
+            )}
+            {can('accounting:payment:create') && (
+              <Link href="/accounting/petty-cash">
+                <Button small variant="secondary">
+                  Petty cash voucher
+                </Button>
+              </Link>
+            )}
+            {can('accounting:payment:create') && (
+              <Link href="/banking/transfers">
+                <Button small variant="secondary">
+                  Contra voucher
+                </Button>
+              </Link>
+            )}
+          </div>
+        }
       />
+
+      {(draftsQ.data?.journals?.length ?? 0) > 0 && (
+        <Card
+          title={`Draft vouchers awaiting submission / approval (${draftsQ.data!.journals.length})`}
+        >
+          <ul className="list">
+            {draftsQ.data!.journals.slice(0, 10).map((j) => (
+              <li key={j.id}>
+                <span>
+                  <Link href={`/accounting/journals/${j.id}`}>
+                    <strong>{j.number}</strong>
+                  </Link>{' '}
+                  · {j.memo}
+                  <span className="muted small" style={{ display: 'block' }}>
+                    {showDate(j.entryDate)}
+                  </span>
+                </span>
+                <span className="row" style={{ gap: 8, alignItems: 'center' }}>
+                  <Money kobo={j.total} />
+                  <Badge tone="warning">Draft</Badge>
+                  <Link href={`/accounting/journals/${j.id}`}>
+                    <Button small variant="secondary">
+                      Review / submit
+                    </Button>
+                  </Link>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       {ociQ.data && (
         <Card title={`Total income, ${showDate(ociQ.data.from)} to ${showDate(ociQ.data.to)}`}>

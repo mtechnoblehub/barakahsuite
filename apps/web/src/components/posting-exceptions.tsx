@@ -16,6 +16,7 @@ interface Exception {
   href: string;
   title: string;
   reason: string;
+  severity?: 'low' | 'medium' | 'high';
   amountKobo: string | null;
   status: 'open' | 'resolved' | 'dismissed';
   ownerId: string | null;
@@ -30,8 +31,8 @@ const PATH = '/accounting/posting-exceptions';
 const age = (days: number) =>
   days === 0 ? 'since today' : days === 1 ? 'for 1 day' : `for ${days} days`;
 
-/** What the system tried to post by itself and could not. Shows nothing when there has never been any. */
-export function PostingExceptions() {
+/** What the system tried to post by itself and could not. */
+export function PostingExceptions({ showEmpty = false }: { showEmpty?: boolean } = {}) {
   const { can } = useSession();
   const toast = useToast();
   const qc = useQueryClient();
@@ -47,7 +48,7 @@ export function PostingExceptions() {
   if (q.isError)
     return <Alert tone="danger">Could not load the entries that were not posted.</Alert>;
   const all = q.data?.exceptions ?? [];
-  if (all.length === 0) return null;
+  if (all.length === 0 && !showEmpty) return null;
   const rows = all.filter((x) => closed || x.status === 'open');
   const past = all.some((x) => x.status !== 'open');
   return (
@@ -62,7 +63,20 @@ export function PostingExceptions() {
         {rows.map((x) => (
           <li key={x.id}>
             <span>
-              <strong>{x.title}</strong>
+              <strong>{x.title}</strong>{' '}
+              {x.severity && x.status === 'open' && (
+                <Badge
+                  tone={
+                    x.severity === 'high'
+                      ? 'danger'
+                      : x.severity === 'medium'
+                        ? 'warning'
+                        : 'neutral'
+                  }
+                >
+                  {plainLabel(x.severity)}
+                </Badge>
+              )}
               <span className="small" style={{ display: 'block' }}>
                 {x.reason}
               </span>

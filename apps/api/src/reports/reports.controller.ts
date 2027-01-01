@@ -207,6 +207,24 @@ export class ReportsController {
     return this.reports.ledgerAccounts(actor().tenantId);
   }
 
+  @Get('gl-health')
+  @RequirePermission('reports:report:read')
+  glHealth() {
+    return this.reports.glHealth(actor().tenantId);
+  }
+
+  @Get('grni')
+  @RequirePermission('accounting:bill:read')
+  grniSchedule() {
+    return this.reports.grniSchedule(actor().tenantId);
+  }
+
+  @Get('accounting-dashboard')
+  @RequirePermission('accounting:journal:read')
+  accountingDashboard(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.reports.accountingDashboard(actor().tenantId, from, to);
+  }
+
   @Get('general-ledger')
   @RequirePermission('reports:report:read')
   @RateLimit(EXPORT_LIMIT)
