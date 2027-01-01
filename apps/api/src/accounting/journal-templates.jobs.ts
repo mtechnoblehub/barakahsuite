@@ -115,4 +115,27 @@ export class JournalTemplateJobs implements OnApplicationBootstrap, OnModuleDest
       this.running = false;
     }
   }
+
+  /** On-demand single-tenant runner for recurring journals, recurring invoices/bills, active schedules, and effective posting rules. */
+  async runDueForTenant(a: { tenantId: string; userId: string }) {
+    let postingRulesApplied = false;
+    try {
+      await this.chart.applyRulesFor(a.tenantId);
+      postingRulesApplied = true;
+    } catch (err) {
+      this.log.error({ err, tenantId: a.tenantId }, 'on-demand posting rules failed');
+    }
+
+    const tpl = await this.templates.runDue(a.tenantId, false);
+    const doc = await this.documents.runDue(a.tenantId, undefined, false);
+    const sch = await this.schedules.runDue(a);
+
+    return {
+      asOf: lagosDate(this.clock.now()),
+      postingRulesApplied,
+      recurringJournals: { created: tpl.created, posted: tpl.posted, problems: tpl.problems },
+      recurringDocuments: { created: doc.created, issued: doc.issued, problems: doc.problems },
+      schedules: { posted: sch.count, failed: 0 },
+    };
+  }
 }

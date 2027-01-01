@@ -204,13 +204,14 @@ function StatementSection({
     void act.run(async () => {
       if (file.size > 800_000)
         throw new Error('That file is too large. Export a shorter period from your bank.');
-      const csv = await file.text();
-      const r = await api<{ added: number; skipped: number }>(
+      const content = await file.text();
+      const r = await api<{ added: number; skipped: number; format?: string }>(
         `/accounting/bank-accounts/${id}/statements`,
-        { method: 'POST', body: { csv, fileName: file.name } },
+        { method: 'POST', body: { content, format: 'auto', fileName: file.name } },
       );
       await refresh();
-      toast(`${r.added} lines added${r.skipped ? `, ${r.skipped} were already there` : ''}`);
+      const fmt = r.format ? ` (${r.format.toUpperCase()})` : '';
+      toast(`${r.added} lines added${fmt}${r.skipped ? `, ${r.skipped} were already there` : ''}`);
     });
   };
 
@@ -261,16 +262,17 @@ function StatementSection({
               <Icon name="plus" />
             </span>
             <span className="dropzone-text">
-              <strong>Statement file (CSV)</strong>
+              <strong>Statement file (CSV, OFX/QFX, or MT940)</strong>
               <span className="muted small">
-                Download it from your bank, then drag it here or click to choose it.
+                Download CSV, OFX/QFX, or SWIFT MT940 from your bank, then drag it here or click to
+                choose it.
               </span>
             </span>
             <input
               id="stmt-file"
               className="visually-hidden"
               type="file"
-              accept=".csv,text/csv"
+              accept=".csv,.ofx,.qfx,.mt940,.sta,.940,.txt,text/csv"
               onChange={(e) => {
                 onFile(e.target.files?.[0]);
                 e.target.value = '';

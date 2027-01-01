@@ -10,12 +10,16 @@ import {
   Stat,
   TextField,
   plainLabel,
+  useToast,
 } from '@barakah/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
+import { api } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
+import { useSubmit } from '@/lib/use-submit';
 
 interface AccountingDashboardData {
   entity: {
@@ -46,6 +50,9 @@ interface AccountingDashboardData {
 
 export default function AccountingDashboardPage() {
   const { can } = useSession();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const autoRun = useSubmit();
   const today = lagosToday();
   const [from, setFrom] = useState(`${today.slice(0, 4)}-01-01`);
   const [to, setTo] = useState(today);
@@ -87,6 +94,29 @@ export default function AccountingDashboardPage() {
                 Reconciliation
               </Button>
             </Link>
+            {can('accounting:journal:approve') && (
+              <Button
+                small
+                variant="secondary"
+                loading={autoRun.pending}
+                onClick={() =>
+                  void autoRun.run(async () => {
+                    const r = await api<{
+                      recurringJournals: { created: number; posted: number };
+                      recurringDocuments: { created: number; issued: number };
+                      schedules: { posted: number; failed: number };
+                    }>('/accounting/automation/run-due', { method: 'POST', body: {} });
+                    await qc.invalidateQueries();
+                    toast(
+                      `Automations complete: ${r.recurringJournals.posted} journals, ${r.recurringDocuments.created} recurring docs, ${r.schedules.posted} schedule lines posted`,
+                      'success',
+                    );
+                  })
+                }
+              >
+                Run due automations
+              </Button>
+            )}
           </div>
         }
       />

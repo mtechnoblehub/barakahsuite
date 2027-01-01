@@ -28,6 +28,7 @@ import { ControlChecksService } from './control-checks.service.js';
 import { EntryReviewService } from './entry-review.service.js';
 import { OldGapsService } from './old-gaps.service.js';
 import { JournalTemplatesService } from './journal-templates.service.js';
+import { JournalTemplateJobs } from './journal-templates.jobs.js';
 import { PeriodsService } from './periods.service.js';
 import { lagosDate } from './shared.js';
 
@@ -51,6 +52,7 @@ export class CloseController {
     @Inject(EntryReviewService) private readonly reviews: EntryReviewService,
     @Inject(OldGapsService) private readonly oldGaps: OldGapsService,
     @Inject(JournalTemplatesService) private readonly templates: JournalTemplatesService,
+    @Inject(JournalTemplateJobs) private readonly jobs: JournalTemplateJobs,
     @Inject(ReportsService) private readonly reports: ReportsService,
     @Inject(ReportOutput) private readonly out: ReportOutput,
   ) {}
@@ -211,5 +213,12 @@ export class CloseController {
   @RequirePermission('accounting:period:read')
   migrationCheck() {
     return this.periods.migrationCheck(actor().tenantId);
+  }
+
+  @Post('automation/run-due')
+  @HttpCode(200)
+  @RequirePermission('accounting:journal:approve')
+  runDueAutomation() {
+    return this.jobs.runDueForTenant(actor());
   }
 }

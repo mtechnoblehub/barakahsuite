@@ -52,6 +52,8 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
   const adjustments = useAdjustments({ billId: id });
   const [adjusting, setAdjusting] = useState<NewAdjustment | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [disputing, setDisputing] = useState(false);
+  const [disputeReason, setDisputeReason] = useState('');
   const [reason, setReason] = useState('');
   if (q.isPending) return <Skeleton lines={6} />;
   if (q.isError)
@@ -145,6 +147,18 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
                 Debit note
               </Link>
             )}
+            {owing && can('accounting:bill:edit') && (
+              <Button
+                variant="secondary"
+                loading={act.pending}
+                onClick={() => {
+                  setDisputeReason('');
+                  setDisputing(true);
+                }}
+              >
+                Dispute
+              </Button>
+            )}
             {owing && can('accounting:payment:create') && (
               <Link className={buttonClass('primary')} href={payHref}>
                 Pay this bill
@@ -162,6 +176,56 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
       {adjusting && (
         <AdjustmentModal key={adjusting.kind} of={adjusting} onClose={() => setAdjusting(null)} />
       )}
+      <Modal open={disputing} onClose={() => setDisputing(false)} title="Bill dispute status">
+        <div className="stack">
+          <p className="muted small">
+            Flagging a bill as disputed blocks AP payment reallocation onto this bill until the
+            dispute is cleared.
+          </p>
+          <TextField
+            label="Dispute reason (optional when clearing)"
+            value={disputeReason}
+            onChange={(e) => setDisputeReason(e.target.value)}
+            placeholder="e.g. Damaged goods received"
+          />
+          <div className="modal-actions">
+            <Button variant="ghost" onClick={() => setDisputing(false)}>
+              Close
+            </Button>
+            <Button
+              variant="secondary"
+              loading={act.pending}
+              onClick={() =>
+                run('Bill dispute cleared', async () => {
+                  await api(`/accounting/bills/${b.id}/dispute`, {
+                    method: 'POST',
+                    body: { disputed: false },
+                  });
+                  setDisputing(false);
+                })
+              }
+            >
+              Clear dispute
+            </Button>
+            <Button
+              variant="danger"
+              loading={act.pending}
+              disabled={disputeReason.trim().length < 3}
+              onClick={() =>
+                run('Bill flagged as disputed', async () => {
+                  await api(`/accounting/bills/${b.id}/dispute`, {
+                    method: 'POST',
+                    body: { disputed: true, reason: disputeReason.trim() },
+                  });
+                  setDisputing(false);
+                })
+              }
+            >
+              Flag disputed
+            </Button>
+          </div>
+        </div>
+      </Modal>
       <Modal open={cancelling} onClose={() => setCancelling(false)} title="Cancel this bill">
         <>
           <p className="muted small">
@@ -388,6 +452,18 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
                   >
                     Repeat this bill
                   </Link>
+                )}
+                {owing && can('accounting:bill:edit') && (
+                  <Button
+                    variant="secondary"
+                    loading={act.pending}
+                    onClick={() => {
+                      setDisputeReason('');
+                      setDisputing(true);
+                    }}
+                  >
+                    Dispute
+                  </Button>
                 )}
                 {owing && can('accounting:payment:create') && (
                   <Button

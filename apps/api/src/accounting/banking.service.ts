@@ -24,8 +24,11 @@ import { DbService, type Tx } from '../db/db.service.js';
 import {
   autoMatch,
   candidates,
+  detectStatementFormat,
   fingerprints,
   parseCsv,
+  parseMt940Statement,
+  parseOfxStatement,
   reconciliationDifference,
   readStatement,
   type StatementRow,
@@ -567,24 +570,36 @@ export class BankingService {
 
   async importStatement(a: Actor, accountId: string, i: z.infer<typeof importStatementSchema>) {
     let rows: StatementRow[];
-    if (i.csv !== undefined) {
-      let table: string[][];
-      try {
-        table = parseCsv(i.csv);
-      } catch (e) {
-        throw new DomainError('INVALID_CSV', 422, (e as Error).message);
+    let source: 'csv' | 'ofx' | 'mt940' | 'rows' = 'rows';
+    const rawText = i.content ?? i.csv;
+    if (rawText !== undefined) {
+      const detected =
+        i.format && i.format !== 'auto' ? i.format : detectStatementFormat(rawText, i.fileName);
+      source = detected;
+      let parsed: { rows: StatementRow[]; problems: Array<{ line: number; problem: string }> };
+      if (detected === 'ofx') {
+        parsed = parseOfxStatement(rawText);
+      } else if (detected === 'mt940') {
+        parsed = parseMt940Statement(rawText);
+      } else {
+        let table: string[][];
+        try {
+          table = parseCsv(rawText);
+        } catch (e) {
+          throw new DomainError('INVALID_CSV', 422, (e as Error).message);
+        }
+        parsed = readStatement(table, i.dateOrder ?? 'dmy');
       }
-      const r = readStatement(table, i.dateOrder ?? 'dmy');
-      if (r.problems.length)
+      if (parsed.problems.length)
         throw new DomainError(
           'INVALID_STATEMENT',
           422,
           'The statement could not be read. Nothing was imported',
-          r.problems
+          parsed.problems
             .slice(0, 50)
             .map((p) => ({ path: `line ${p.line}`, message: p.problem, code: 'INVALID_ROW' })),
         );
-      rows = r.rows;
+      rows = parsed.rows;
     } else {
       rows = i.rows!.map((x) => ({
         date: x.date,
@@ -609,7 +624,7 @@ export class BankingService {
           importId,
           a.tenantId,
           accountId,
-          i.csv !== undefined ? 'csv' : 'rows',
+          source,
           i.fileName ?? null,
           rows.length,
           dates[0],
@@ -651,6 +666,7 @@ export class BankingService {
       });
       return {
         importId,
+        format: source,
         linesInFile: rows.length,
         added,
         skipped: rows.length - added,

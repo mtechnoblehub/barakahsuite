@@ -56,7 +56,8 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
   const act = useSubmit();
   const adjustments = useAdjustments({ invoiceId: id });
   const [adjusting, setAdjusting] = useState<NewAdjustment | null>(null);
-  const [panel, setPanel] = useState<'none' | 'pay' | 'cancel' | 'share'>('none');
+  const [panel, setPanel] = useState<'none' | 'pay' | 'cancel' | 'share' | 'dispute'>('none');
+  const [disputeReason, setDisputeReason] = useState('');
   const [shareUrl, setShareUrl] = useState('');
   const refresh = () => qc.invalidateQueries();
   const buildWhatsAppLink = (url: string, invObj: Invoice) => {
@@ -194,6 +195,18 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
                 {debitNote ? 'Issue debit note' : 'Issue invoice'}
               </Button>
             )}
+            {open && can('accounting:invoice:edit') && (
+              <Button
+                variant="secondary"
+                loading={act.pending}
+                onClick={() => {
+                  setDisputeReason('');
+                  setPanel('dispute');
+                }}
+              >
+                Dispute
+              </Button>
+            )}
             {open &&
               can('accounting:payment:create') &&
               (inv.foreign ? (
@@ -292,6 +305,60 @@ export default function InvoicePage({ params }: { params: Promise<{ id: string }
           </>
         }
       />
+      <Modal
+        open={panel === 'dispute'}
+        onClose={() => setPanel('none')}
+        title="Invoice dispute status"
+      >
+        <div className="stack">
+          <p className="muted small">
+            Flag this invoice as disputed to pause dunning and alert finance, or clear an existing
+            dispute once resolved.
+          </p>
+          <TextField
+            label="Dispute reason (optional when clearing)"
+            value={disputeReason}
+            onChange={(e) => setDisputeReason(e.target.value)}
+            placeholder="e.g. Quantity discrepancy on delivery note"
+          />
+          <div className="modal-actions">
+            <Button variant="ghost" onClick={() => setPanel('none')}>
+              Close
+            </Button>
+            <Button
+              variant="secondary"
+              loading={act.pending}
+              onClick={() =>
+                run('Invoice dispute cleared', async () => {
+                  await api(`/accounting/invoices/${inv.id}/dispute`, {
+                    method: 'POST',
+                    body: { disputed: false },
+                  });
+                  setPanel('none');
+                })
+              }
+            >
+              Clear dispute
+            </Button>
+            <Button
+              variant="danger"
+              loading={act.pending}
+              disabled={disputeReason.trim().length < 3}
+              onClick={() =>
+                run('Invoice flagged as disputed', async () => {
+                  await api(`/accounting/invoices/${inv.id}/dispute`, {
+                    method: 'POST',
+                    body: { disputed: true, reason: disputeReason.trim() },
+                  });
+                  setPanel('none');
+                })
+              }
+            >
+              Flag disputed
+            </Button>
+          </div>
+        </div>
+      </Modal>
       {gated && <ApprovalBanner kind="invoice" approval={inv.approval ?? null} />}
       {inv.status === 'cancelled' && (
         <Alert tone="warning">

@@ -213,6 +213,142 @@ export function readStatement(
   return { rows: out, problems };
 }
 
+export type StatementFormat = 'csv' | 'ofx' | 'mt940';
+
+export function detectStatementFormat(raw: string, fileName?: string): StatementFormat {
+  const head = raw.slice(0, 4000);
+  const ext = (fileName ?? '').toLowerCase();
+  if (
+    ext.endsWith('.ofx') ||
+    ext.endsWith('.qfx') ||
+    /OFXHEADER:|<OFX[\s>]|<STMTTRN[\s>]/i.test(head)
+  ) {
+    return 'ofx';
+  }
+  if (
+    ext.endsWith('.mt940') ||
+    ext.endsWith('.sta') ||
+    ext.endsWith('.940') ||
+    (/:61:/m.test(raw) && (/:60[FM]:/m.test(head) || /:20:/m.test(head)))
+  ) {
+    return 'mt940';
+  }
+  return 'csv';
+}
+
+function parseDecimalToKobo(raw: string): bigint {
+  const cleaned = raw.trim().replace(/,/g, '.').replace(/\s+/g, '');
+  const m = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(cleaned);
+  if (!m) throw new RangeError(`Not a valid amount: ${raw}`);
+  const sign = m[1] === '-' ? -1n : 1n;
+  const whole = BigInt(m[2]!);
+  const frac = (m[3] ?? '').padEnd(2, '0').slice(0, 2);
+  return sign * (whole * 100n + BigInt(frac));
+}
+
+/** Parses OFX 1.x (SGML) and OFX 2.x (XML) / QFX bank statements. */
+export function parseOfxStatement(raw: string): { rows: StatementRow[]; problems: RowProblem[] } {
+  const out: StatementRow[] = [];
+  const problems: RowProblem[] = [];
+  const blocks = raw.match(/<STMTTRN>[\s\S]*?(?:<\/STMTTRN>|(?=<STMTTRN>|<\/BANKTRANLIST>))/gi);
+  if (!blocks || blocks.length === 0) {
+    return {
+      rows: [],
+      problems: [{ line: 1, problem: 'No <STMTTRN> transactions found in OFX statement' }],
+    };
+  }
+  const tag = (block: string, name: string): string | null => {
+    const xml = new RegExp(`<${name}>([^<\\r\\n]+)<\\/${name}>`, 'i').exec(block);
+    if (xml) return xml[1]!.trim();
+    const sgml = new RegExp(`<${name}>([^<\\r\\n]+)`, 'i').exec(block);
+    return sgml ? sgml[1]!.trim() : null;
+  };
+  blocks.forEach((block, idx) => {
+    const line = idx + 1;
+    try {
+      const dtRaw = tag(block, 'DTPOSTED') ?? tag(block, 'DTUSER');
+      if (!dtRaw || !/^\d{8}/.test(dtRaw)) throw new RangeError('Missing or invalid DTPOSTED date');
+      const date = `${dtRaw.slice(0, 4)}-${dtRaw.slice(4, 6)}-${dtRaw.slice(6, 8)}`;
+      const amtRaw = tag(block, 'TRNAMT');
+      if (!amtRaw) throw new RangeError('Missing TRNAMT amount');
+      const amount = parseDecimalToKobo(amtRaw);
+      if (amount === 0n) throw new RangeError('Transaction amount is zero');
+      const name = tag(block, 'NAME') ?? '';
+      const memo = tag(block, 'MEMO') ?? '';
+      const description =
+        name && memo && memo.toLowerCase() !== name.toLowerCase()
+          ? `${name} — ${memo}`
+          : name || memo || '(no description)';
+      const reference = tag(block, 'FITID') ?? tag(block, 'CHECKNUM') ?? tag(block, 'REFNUM');
+      out.push({ date, description, reference, amount, balance: null });
+    } catch (e) {
+      problems.push({ line, problem: (e as Error).message });
+    }
+  });
+  return { rows: out, problems };
+}
+
+/** Parses SWIFT MT940 (:61: statement lines and optional :86: narratives). */
+export function parseMt940Statement(raw: string): { rows: StatementRow[]; problems: RowProblem[] } {
+  const out: StatementRow[] = [];
+  const problems: RowProblem[] = [];
+  const lines = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (!line.startsWith(':61:')) {
+      i += 1;
+      continue;
+    }
+    const lineNo = i + 1;
+    const body = line.slice(4).trim();
+    // :61:YYMMDD[MMDD](C|D|RC|RD)[currency_char]amount[,cents]Ntype[ref]
+    const m =
+      /^(\d{2})(\d{2})(\d{2})(?:\d{4})?(RC|RD|C|D)[A-Z]?(\d+(?:[.,]\d{1,2})?)([A-Z0-9]{4})?(.*)$/.exec(
+        body,
+      );
+    if (!m) {
+      problems.push({ line: lineNo, problem: `Could not parse MT940 :61: line: ${body}` });
+      i += 1;
+      continue;
+    }
+    const yy = Number(m[1]);
+    const year = yy >= 70 ? 1900 + yy : 2000 + yy;
+    const date = `${year}-${m[2]}-${m[3]}`;
+    const dc = m[4]!;
+    const rawAmt = m[5]!;
+    const refTail = (m[7] ?? '').trim();
+    // Collect any following :86: narrative lines
+    let narrative = '';
+    let j = i + 1;
+    if (j < lines.length && lines[j]!.startsWith(':86:')) {
+      const parts = [lines[j]!.slice(4).trim()];
+      j += 1;
+      while (j < lines.length && !/^:\d{2}[A-Z]?:/.test(lines[j]!) && !lines[j]!.startsWith('-')) {
+        parts.push(lines[j]!.trim());
+        j += 1;
+      }
+      narrative = parts.filter(Boolean).join(' ');
+    }
+    try {
+      const unsigned = parseDecimalToKobo(rawAmt);
+      if (unsigned === 0n) throw new RangeError('Transaction amount is zero');
+      // C (credit) and RD (reversal of debit) are positive; D (debit) and RC (reversal of credit) are negative
+      const amount = dc === 'C' || dc === 'RD' ? unsigned : -unsigned;
+      const reference = refTail ? refTail.split('//')[0]!.trim() || null : null;
+      const description = narrative || refTail || '(MT940 transaction)';
+      out.push({ date, description, reference, amount, balance: null });
+    } catch (e) {
+      problems.push({ line: lineNo, problem: (e as Error).message });
+    }
+    i = j;
+  }
+  if (!out.length && !problems.length) {
+    problems.push({ line: 1, problem: 'No :61: transaction lines found in MT940 statement' });
+  }
+  return { rows: out, problems };
+}
+
 export function fingerprints(rows: StatementRow[]): string[] {
   const seen = new Map<string, number>();
   return rows.map((r) => {

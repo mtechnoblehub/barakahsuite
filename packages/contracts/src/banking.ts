@@ -97,15 +97,23 @@ const importRow = z
 export const importStatementSchema = z
   .object({
     csv: z.string().min(1).max(900_000).optional(),
+    content: z.string().min(1).max(900_000).optional(),
+    format: z.enum(['auto', 'csv', 'ofx', 'mt940']).optional(),
     rows: z.array(importRow).min(1).max(5000).optional(),
     dateOrder: z.enum(['dmy', 'mdy']).optional(),
     fileName: text(200).optional(),
   })
   .strict()
-  .refine((v) => (v.csv === undefined) !== (v.rows === undefined), {
-    message: 'Send either csv or rows, not both',
-    path: ['csv'],
-  });
+  .refine(
+    (v) => {
+      const hasRaw = v.csv !== undefined || v.content !== undefined;
+      return hasRaw !== (v.rows !== undefined);
+    },
+    {
+      message: 'Send either csv/content or rows, not both',
+      path: ['csv'],
+    },
+  );
 
 export const matchSchema = z.object({ journalLineId: z.string().uuid() }).strict();
 
