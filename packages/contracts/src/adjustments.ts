@@ -121,7 +121,7 @@ export const landedCostSchema = z
     costBillId: id,
     accountId: id,
     amount: kobo,
-    basis: z.enum(['value', 'quantity']),
+    basis: z.enum(['value', 'quantity', 'weight']),
     /** the bills the goods came on */
     goodsBillIds: z.array(id).min(1).max(20),
   })

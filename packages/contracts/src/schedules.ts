@@ -138,3 +138,13 @@ export const provisionMovementSchema = z
     offsetAccountId: z.string().uuid().optional(),
   })
   .strict();
+
+export const clearAccrualSchema = z
+  .object({
+    date,
+    amountKobo: kobo,
+    contactId: z.string().uuid().optional(),
+    reference: z.string().trim().min(2).max(120),
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();

@@ -14,10 +14,12 @@ import {
   type createIntangibleProjectSchema,
   type createProductionBatchSchema,
   type createSnapshotSchema,
+  type disposeIntangibleSchema,
   type intangibleAmortiseSchema,
   type intangibleSpendSchema,
   type productionOverheadSchema,
   type restateSnapshotSchema,
+  type transitionIntangibleSchema,
   computeGoodwill,
   toMilli,
 } from '@barakah/contracts';
@@ -924,6 +926,117 @@ export class V2ExtrasService {
         projectId,
         amortisedKobo: (BigInt(p.amortised_kobo) + amt).toString(),
         entryId: entry.id,
+      };
+    });
+  }
+
+  /** IAS 38: promote a research project to capitalisable development once technical/commercial criteria are attested. */
+  transitionIntangible(
+    a: Actor,
+    projectId: string,
+    input: z.infer<typeof transitionIntangibleSchema>,
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const p = (
+        await tx.query(`SELECT * FROM intangible_projects WHERE id = $1 FOR UPDATE`, [projectId])
+      ).rows[0];
+      if (!p) throw fail('PROJECT_NOT_FOUND', 404, 'Intangible project not found');
+      if (p.phase !== 'research') {
+        throw fail(
+          'INVALID_PHASE',
+          409,
+          'Only a project in the research phase can transition to development',
+        );
+      }
+      await tx.query(
+        `UPDATE intangible_projects
+            SET phase = 'development',
+                criteria_met = true,
+                criteria_evidence = $3,
+                useful_life_months = $2,
+                updated_at = now()
+          WHERE id = $1`,
+        [projectId, input.usefulLifeMonths, input.criteriaNote],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'intangible_transitioned_to_development',
+        category: 'financial',
+        entityType: 'intangible_project',
+        entityId: projectId,
+        summary: `Promoted ${p.number} (${p.title}) from research to development (life ${input.usefulLifeMonths}m)`,
+      });
+      return { projectId, phase: 'development' as const, usefulLifeMonths: input.usefulLifeMonths };
+    });
+  }
+
+  /** IAS 38: derecognise / dispose of a capitalised intangible asset with gain (7104) or loss (7201). */
+  disposeIntangible(a: Actor, projectId: string, input: z.infer<typeof disposeIntangibleSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const p = (
+        await tx.query(`SELECT * FROM intangible_projects WHERE id = $1 FOR UPDATE`, [projectId])
+      ).rows[0];
+      if (!p) throw fail('PROJECT_NOT_FOUND', 404, 'Intangible project not found');
+      if (p.disposed_at)
+        throw fail('ALREADY_DISPOSED', 409, 'This intangible asset is already disposed');
+
+      const cost = BigInt(p.capitalised_kobo);
+      const accum = BigInt(p.amortised_kobo);
+      const nbv = cost - accum;
+      const proceeds = BigInt(input.proceedsKobo);
+      const diff = proceeds - nbv; // >0 gain, <0 loss
+
+      let entryId: string | null = null;
+      if (cost > 0n || proceeds > 0n) {
+        const assetAcc = await accountNumbered(tx, '1609');
+        const accumAcc = await accountNumbered(tx, '1610');
+        const lines: Array<{ accountCode: string; debit?: bigint; credit?: bigint }> = [];
+        if (proceeds > 0n) {
+          lines.push({
+            accountCode: await this.resolveBankCode(tx, input.bankAccountId),
+            debit: proceeds,
+          });
+        }
+        if (accum > 0n) lines.push({ accountCode: accumAcc.code, debit: accum });
+        if (diff < 0n) {
+          const lossAcc = await accountNumbered(tx, '7201');
+          lines.push({ accountCode: lossAcc.code, debit: -diff });
+        }
+        if (cost > 0n) lines.push({ accountCode: assetAcc.code, credit: cost });
+        if (diff > 0n) {
+          const gainAcc = await accountNumbered(tx, '7104');
+          lines.push({ accountCode: gainAcc.code, credit: diff });
+        }
+
+        const entry = await this.posting.post(tx, a.tenantId, {
+          entryDate: input.date,
+          sourceType: 'intangible_disposal',
+          sourceId: projectId,
+          currency: 'NGN',
+          memo: `Dispose intangible ${p.number} (${p.title}): ${input.reason}`,
+          postedBy: a.userId,
+          journalType: 'J18',
+          lines,
+        });
+        entryId = entry.id;
+      }
+
+      await tx.query(
+        `UPDATE intangible_projects
+            SET disposed_at = $2::date,
+                disposal_proceeds_kobo = $3::bigint,
+                disposal_entry_id = $4,
+                updated_at = now()
+          WHERE id = $1`,
+        [projectId, input.date, proceeds.toString(), entryId],
+      );
+
+      return {
+        projectId,
+        disposedAt: input.date,
+        proceedsKobo: proceeds.toString(),
+        gainOrLossKobo: diff.toString(),
+        entryId,
       };
     });
   }

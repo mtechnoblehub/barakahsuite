@@ -186,6 +186,35 @@ export class ManagementAccountingService {
       const breakEven = computeBreakEven(fixedCostsKobo, netRevenueKobo, variableCostsKobo);
       const netWorkingCapitalKobo = cashKobo + arKobo + inventoryKobo - apKobo;
       const expected = await expectedCash(tx, span.to, cashKobo);
+      const daysInSpan = Math.max(
+        1,
+        Math.round(
+          (new Date(`${span.to}T00:00:00Z`).getTime() -
+            new Date(`${span.from}T00:00:00Z`).getTime()) /
+            86_400_000,
+        ) + 1,
+      );
+      const dsoDays =
+        netRevenueKobo > 0n
+          ? Math.round((Number(arKobo) / Number(netRevenueKobo)) * daysInSpan)
+          : null;
+      const dioDays =
+        variableCostsKobo > 0n
+          ? Math.round((Number(inventoryKobo) / Number(variableCostsKobo)) * daysInSpan)
+          : null;
+      const dpoDays =
+        variableCostsKobo > 0n
+          ? Math.round((Number(apKobo) / Number(variableCostsKobo)) * daysInSpan)
+          : null;
+      const cashConversionCycleDays =
+        dsoDays !== null && dioDays !== null && dpoDays !== null
+          ? dsoDays + dioDays - dpoDays
+          : null;
+      const currentAssetsTotal = cashKobo + arKobo + inventoryKobo;
+      const currentRatio =
+        apKobo > 0n ? Math.round((Number(currentAssetsTotal) / Number(apKobo)) * 100) / 100 : null;
+      const quickRatio =
+        apKobo > 0n ? Math.round((Number(cashKobo + arKobo) / Number(apKobo)) * 100) / 100 : null;
 
       return {
         analytics: {
@@ -197,6 +226,12 @@ export class ManagementAccountingService {
           inventoryKobo: inventoryKobo.toString(),
           payablesKobo: apKobo.toString(),
           netWorkingCapitalKobo: netWorkingCapitalKobo.toString(),
+          dsoDays,
+          dioDays,
+          dpoDays,
+          cashConversionCycleDays,
+          currentRatio,
+          quickRatio,
           /** in the bank and by hand once everything due in 90 days is received and paid */
           projectedCashKobo: expected.at(-1)!.cashKobo,
           expectedCash: expected,

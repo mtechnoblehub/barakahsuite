@@ -1735,7 +1735,7 @@ export class SalesService implements OnModuleInit {
       throw fail('ALREADY_ISSUED', 409, 'This credit note is already issued');
     const inv = (
       await tx.query(
-        `SELECT id, total, number, status, branch_id, wht_total, vat_withheld_total FROM sales_invoices WHERE id=$1 FOR UPDATE`,
+        `SELECT id, total, number, status, branch_id, wht_total, vat_withheld_total, currency, fx_rate FROM sales_invoices WHERE id=$1 FOR UPDATE`,
         [cn.invoice_id],
       )
     ).rows[0];
@@ -1783,7 +1783,7 @@ export class SalesService implements OnModuleInit {
       sourceType: 'credit_note',
       sourceId: id,
       branchId: inv.branch_id ?? undefined,
-      currency: 'NGN',
+      currency: (inv.currency as string | null) ?? 'NGN',
       memo: `Credit note ${number} to ${c.name}`,
       postedBy: a.userId,
       lines: creditNoteLines(

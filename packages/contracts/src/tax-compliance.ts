@@ -112,8 +112,27 @@ export const createDeferredTaxSchema = z
     carryingAmountKobo: signedKobo,
     taxBaseKobo: signedKobo,
     rateBp: z.number().int().min(1).max(10_000),
+    recognitionDestination: z.enum(['pnl', 'oci', 'equity']).default('pnl'),
     postToLedger: z.boolean().default(true),
     notes: z.string().trim().max(1000).optional(),
+  })
+  .strict();
+
+export const createWhtCertificateSchema = z
+  .object({
+    certificateNo: z.string().trim().min(2).max(100),
+    issuedDate: date,
+    taxAuthority: z.string().trim().min(2).max(120).default('FIRS / NRS'),
+    contactId: z.string().uuid().optional(),
+    amountKobo: kobo,
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const applyWhtCertificateSchema = z
+  .object({
+    filingId: z.string().uuid().optional(),
+    notes: z.string().trim().max(500).optional(),
   })
   .strict();
 

@@ -79,6 +79,13 @@ export class CurrenciesController {
     return this.svc.deleteRate(actor(), id);
   }
 
+  @Get('fx-report')
+  @RequireModule('accounting')
+  @RequirePermission('reports:report:read')
+  fxReport() {
+    return this.svc.fxReport(actor().tenantId);
+  }
+
   // ---- money held and owed in other currencies
   @Get('balances')
   @RequireModule('accounting')

@@ -18,11 +18,13 @@ import {
   createIntangibleProjectSchema,
   createProductionBatchSchema,
   createSnapshotSchema,
+  disposeIntangibleSchema,
   intangibleAmortiseSchema,
   intangibleSpendSchema,
   linkAcquisitionSchema,
   productionOverheadSchema,
   restateSnapshotSchema,
+  transitionIntangibleSchema,
 } from '@barakah/contracts';
 import { z } from 'zod';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
@@ -150,6 +152,28 @@ export class V2ExtrasController {
     body: z.infer<typeof intangibleAmortiseSchema>,
   ) {
     return this.svc.amortiseIntangible(actor(), id, body);
+  }
+
+  @Post('v2-extras/intangibles/:id/transition')
+  @HttpCode(200)
+  @RequirePermission('accounting:journal:approve')
+  transitionIntangible(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(transitionIntangibleSchema))
+    body: z.infer<typeof transitionIntangibleSchema>,
+  ) {
+    return this.svc.transitionIntangible(actor(), id, body);
+  }
+
+  @Post('v2-extras/intangibles/:id/dispose')
+  @HttpCode(200)
+  @RequirePermission('accounting:journal:approve')
+  disposeIntangible(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(disposeIntangibleSchema))
+    body: z.infer<typeof disposeIntangibleSchema>,
+  ) {
+    return this.svc.disposeIntangible(actor(), id, body);
   }
 
   @Post('v2-extras/acquisitions/:id/link')

@@ -11,9 +11,11 @@ import {
 } from '@nestjs/common';
 import {
   accrueTaxFilingSchema,
+  applyWhtCertificateSchema,
   cancelSchema,
   createDeferredTaxSchema,
   createTaxFilingSchema,
+  createWhtCertificateSchema,
   markTaxFiledSchema,
   recordFiscalResponseSchema,
   eInvoiceSetupSchema,
@@ -131,5 +133,31 @@ export class TaxComplianceController {
     body: z.infer<typeof recordFiscalResponseSchema>,
   ) {
     return this.eInvoices.recordAnswer(actor(), id, body);
+  }
+
+  @Get('wht-certificates')
+  @RequirePermission('accounting:payment:read')
+  listWhtCertificates() {
+    return this.svc.listWhtCertificates(actor().tenantId);
+  }
+
+  @Post('wht-certificates')
+  @RequirePermission('accounting:payment:create')
+  createWhtCertificate(
+    @Body(new ZodValidationPipe(createWhtCertificateSchema))
+    body: z.infer<typeof createWhtCertificateSchema>,
+  ) {
+    return this.svc.createWhtCertificate(actor(), body);
+  }
+
+  @Post('wht-certificates/:id/apply')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:approve')
+  applyWhtCertificate(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(applyWhtCertificateSchema))
+    body: z.infer<typeof applyWhtCertificateSchema>,
+  ) {
+    return this.svc.applyWhtCertificate(actor(), id, body);
   }
 }

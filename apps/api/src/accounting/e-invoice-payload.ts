@@ -14,6 +14,7 @@ export interface EInvoiceLine {
   unitPrice: string | number;
   discountBp?: number;
   taxRateBp?: number;
+  taxExempt?: boolean;
   net: string | number;
   vat: string | number;
   code: string;
@@ -26,6 +27,7 @@ export interface EInvoiceDocument {
   issueTime: string;
   dueDate: string;
   payment: 'PENDING' | 'PARTIAL' | 'PAID';
+  currency?: string;
   original?: { irn: string; issueDate: string };
   businessId: string;
   supplier: EInvoiceParty;
@@ -58,14 +60,17 @@ const party = (p: EInvoiceParty) => ({
 });
 
 export function eInvoicePayload(d: EInvoiceDocument) {
-  const rates = new Map<number, { net: bigint; vat: bigint }>();
+  const rates = new Map<string, { bp: number; exempt: boolean; net: bigint; vat: bigint }>();
   let net = 0n;
   let vat = 0n;
   for (const l of d.lines) {
-    const r = rates.get(l.taxRateBp ?? 0) ?? { net: 0n, vat: 0n };
+    const bp = l.taxRateBp ?? 0;
+    const exempt = Boolean(l.taxExempt) && bp === 0;
+    const k = `${bp}:${exempt ? 'E' : 'Z'}`;
+    const r = rates.get(k) ?? { bp, exempt, net: 0n, vat: 0n };
     r.net += BigInt(l.net);
     r.vat += BigInt(l.vat);
-    rates.set(l.taxRateBp ?? 0, r);
+    rates.set(k, r);
     net += BigInt(l.net);
     vat += BigInt(l.vat);
   }
@@ -79,7 +84,7 @@ export function eInvoicePayload(d: EInvoiceDocument) {
     invoice_type_code: TYPE[d.type],
     payment_status: d.payment,
     tax_point_date: d.issueDate,
-    document_currency_code: 'NGN',
+    document_currency_code: d.currency ?? 'NGN',
     tax_currency_code: 'NGN',
     ...(d.original
       ? { billing_reference: [{ irn: d.original.irn, issue_date: d.original.issueDate }] }
@@ -110,10 +115,13 @@ export function eInvoicePayload(d: EInvoiceDocument) {
     tax_total: [
       {
         tax_amount: naira(vat),
-        tax_subtotal: [...rates].map(([bp, r]) => ({
+        tax_subtotal: [...rates.values()].map((r) => ({
           taxable_amount: naira(r.net),
           tax_amount: naira(r.vat),
-          tax_category: { id: bp > 0 ? 'STANDARD_VAT' : 'ZERO_VAT', percent: bp / 100 },
+          tax_category: {
+            id: r.bp > 0 ? 'STANDARD_VAT' : r.exempt ? 'EXEMPT' : 'ZERO_VAT',
+            percent: r.bp / 100,
+          },
         })),
       },
     ],

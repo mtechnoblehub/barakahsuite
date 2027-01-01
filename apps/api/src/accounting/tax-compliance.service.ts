@@ -6,8 +6,10 @@ import {
   type DeferredTaxCategory,
   type TaxFilingType,
   type accrueTaxFilingSchema,
+  type applyWhtCertificateSchema,
   type createDeferredTaxSchema,
   type createTaxFilingSchema,
+  type createWhtCertificateSchema,
   type markTaxFiledSchema,
   computeDeferredTax,
   computeTaxFromRateBp,
@@ -440,9 +442,16 @@ export class TaxComplianceService {
       movement = expense;
       const side = (accountCode: string, net: bigint) =>
         net > 0n ? { accountCode, debit: net } : { accountCode, credit: -net };
+      const dest = input.recognitionDestination ?? 'pnl';
+      const offsetCode =
+        dest === 'oci'
+          ? await this.accountCodeByCodeOrKey(tx, '3111')
+          : dest === 'equity'
+            ? await this.accountCodeByCodeOrKey(tx, '3107')
+            : await this.accountCodeByCodeOrKey(tx, '8102');
       const lines = [
-        // TX119: Dr 8102 / Cr 2603. TX120: Dr 1902 / Cr 8102. A fall in either goes the other way
-        ...(expense !== 0n ? [side(await this.accountCodeByCodeOrKey(tx, '8102'), expense)] : []),
+        // TX119: Dr 8102 (or 3111 OCI / 3107 Equity) / Cr 2603. TX120: Dr 1902 / Cr 8102 (or OCI/Equity).
+        ...(expense !== 0n ? [side(offsetCode, expense)] : []),
         ...(liability !== 0n
           ? [side(await this.accountCodeByCodeOrKey(tx, '2603'), -liability)]
           : []),
@@ -875,6 +884,89 @@ export class TaxComplianceService {
           items: whtPaid,
         },
       };
+    });
+  }
+
+  // ------------------------------------------------------------------ WHT Credit Certificates Register (1222)
+
+  listWhtCertificates(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [rows, glRow] = await Promise.all([
+        tx.query(
+          `SELECT w.*, w.issued_date::text AS idate, c.name AS contact_name
+             FROM wht_certificates w
+             LEFT JOIN contacts c ON c.id = w.contact_id AND c.tenant_id = w.tenant_id
+            ORDER BY (w.status = 'available') DESC, w.issued_date DESC
+            LIMIT 200`,
+        ),
+        tx.query<{ net: string }>(
+          `SELECT COALESCE(SUM(l.debit - l.credit), 0)::text AS net
+             FROM journal_lines l
+             JOIN account_mappings m ON m.account_id = l.account_id AND m.tenant_id = l.tenant_id
+            WHERE m.key = 'WHT_RECEIVABLE'`,
+        ),
+      ]);
+      const certificates = rows.rows.map((r) => ({
+        id: r.id as string,
+        certificateNo: r.certificate_no as string,
+        issuedDate: r.idate as string,
+        taxAuthority: r.tax_authority as string,
+        contactId: (r.contact_id as string | null) ?? null,
+        contactName: (r.contact_name as string | null) ?? null,
+        amountKobo: String(r.amount_kobo),
+        status: r.status as 'available' | 'applied',
+        appliedFilingId: (r.applied_filing_id as string | null) ?? null,
+        notes: (r.notes as string | null) ?? null,
+      }));
+      const availableTotal = certificates
+        .filter((x) => x.status === 'available')
+        .reduce((s, x) => s + BigInt(x.amountKobo), 0n);
+      return {
+        certificates,
+        availableTotalKobo: availableTotal.toString(),
+        glWhtReceivableKobo: glRow.rows[0]?.net ?? '0',
+      };
+    });
+  }
+
+  createWhtCertificate(a: Actor, input: z.infer<typeof createWhtCertificateSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO wht_certificates
+           (id, tenant_id, certificate_no, issued_date, tax_authority, contact_id, amount_kobo, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          id,
+          a.tenantId,
+          input.certificateNo,
+          input.issuedDate,
+          input.taxAuthority,
+          input.contactId ?? null,
+          input.amountKobo,
+          input.notes ?? null,
+          a.userId,
+        ],
+      );
+      return { id, certificateNo: input.certificateNo, status: 'available' as const };
+    });
+  }
+
+  applyWhtCertificate(a: Actor, id: string, input: z.infer<typeof applyWhtCertificateSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const r = (
+        await tx.query(`SELECT id, status FROM wht_certificates WHERE id = $1 FOR UPDATE`, [id])
+      ).rows[0];
+      if (!r) throw fail('CERTIFICATE_NOT_FOUND', 404, 'WHT certificate not found');
+      if (r.status === 'applied')
+        throw fail('ALREADY_APPLIED', 409, 'This WHT certificate has already been applied');
+      await tx.query(
+        `UPDATE wht_certificates
+            SET status = 'applied', applied_filing_id = $2, notes = COALESCE($3, notes)
+          WHERE id = $1`,
+        [id, input.filingId ?? null, input.notes ?? null],
+      );
+      return { id, status: 'applied' as const };
     });
   }
 }

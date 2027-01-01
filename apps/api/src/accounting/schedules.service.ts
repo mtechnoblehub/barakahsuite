@@ -9,6 +9,7 @@ import {
   type createProvisionSchema,
   type cancelScheduleSchema,
   type changeScheduleSchema,
+  type clearAccrualSchema,
   type createScheduleSchema,
   type provisionMovementSchema,
   scheduleMonthlyDates,
@@ -1083,5 +1084,61 @@ export class SchedulesService {
       [m.provision_id, next.toString(), m.kind === 'recognise'],
     );
     return {};
+  }
+
+  /** TX054 (Accrued income -> AR) & TX052 (Accrued expense -> AP) clearing without double income/expense. */
+  clearAccrual(a: Actor, scheduleId: string, input: z.infer<typeof clearAccrualSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const s = (
+        await tx.query(
+          `SELECT s.*, ba.code AS balance_code
+             FROM accounting_schedules s
+             JOIN accounts ba ON ba.id = s.balance_account_id AND ba.tenant_id = s.tenant_id
+            WHERE s.id = $1 FOR UPDATE`,
+          [scheduleId],
+        )
+      ).rows[0];
+      if (!s) throw fail('SCHEDULE_NOT_FOUND', 404, 'Schedule not found');
+      if (s.kind !== 'accrued_income' && s.kind !== 'accrued_expense') {
+        throw fail(
+          'NOT_AN_ACCRUAL',
+          422,
+          'Only accrued income and accrued expense schedules can be cleared to AR/AP',
+        );
+      }
+
+      const amt = BigInt(input.amountKobo);
+      const isIncome = s.kind === 'accrued_income';
+      const clearId = randomUUID();
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: isIncome ? 'accrued_income_clear' : 'accrued_expense_clear',
+        sourceId: clearId,
+        currency: 'NGN',
+        memo: `Clear ${s.number} (${input.reference})${input.notes ? ` — ${input.notes}` : ''}`,
+        postedBy: a.userId,
+        journalType: 'J19',
+        lines: isIncome
+          ? [
+              { accountKey: 'AR_CONTROL', debit: amt, contactId: input.contactId },
+              { accountCode: s.balance_code as string, credit: amt },
+            ]
+          : [
+              { accountCode: s.balance_code as string, debit: amt },
+              { accountKey: 'AP_CONTROL', credit: amt, contactId: input.contactId },
+            ],
+      });
+
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: isIncome ? 'accrued_income_cleared' : 'accrued_expense_cleared',
+        category: 'financial',
+        entityType: 'accounting_schedule',
+        entityId: scheduleId,
+        summary: `Cleared ${s.number} (${formatNaira(amt)}) via ${input.reference}`,
+      });
+
+      return { scheduleId, entryId: entry.id, amountKobo: amt.toString() };
+    });
   }
 }

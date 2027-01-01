@@ -295,4 +295,57 @@ export class CurrenciesService {
       return { ok: true };
     });
   }
+
+  /** FX Exposure, Realised/Unrealised Gain-Loss & Rate Register Report (PRD v2 §8). */
+  async fxReport(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [settingsRow, exposureRows, realisedRow, revalRows, ratesRows] = await Promise.all([
+        tx.query<{ functional_currency: string | null }>(
+          `SELECT functional_currency FROM tenant_settings LIMIT 1`,
+        ),
+        tx.query<{ currency: string; net_kobo: string; fx_net: string }>(
+          `SELECT l.currency,
+                  COALESCE(SUM(l.debit - l.credit), 0)::text AS net_kobo,
+                  COALESCE(SUM(CASE WHEN l.debit > 0 THEN COALESCE(l.fx_amount, 0) ELSE -COALESCE(l.fx_amount, 0) END), 0)::text AS fx_net
+             FROM journal_lines l
+            WHERE l.currency IS NOT NULL AND l.currency <> 'NGN'
+            GROUP BY l.currency
+            ORDER BY l.currency`,
+        ),
+        tx.query<{ gain_kobo: string; loss_kobo: string }>(
+          `SELECT COALESCE(SUM(CASE WHEN a.code = '7105' OR a.framework_code = '7105' THEN l.credit - l.debit ELSE 0 END), 0)::text AS gain_kobo,
+                  COALESCE(SUM(CASE WHEN a.code = '7202' OR a.framework_code = '7202' THEN l.debit - l.credit ELSE 0 END), 0)::text AS loss_kobo
+             FROM journal_lines l
+             JOIN accounts a ON a.id = l.account_id AND a.tenant_id = l.tenant_id`,
+        ),
+        tx.query(
+          `SELECT id, as_of::text AS as_of, status, detail, created_at
+             FROM fx_revaluations
+            ORDER BY as_of DESC, created_at DESC
+            LIMIT 50`,
+        ),
+        tx.query(
+          `SELECT currency_code, rate_to_ngn::text AS rate_to_ngn, effective_date::text AS effective_date, notes
+             FROM currency_rates
+            ORDER BY effective_date DESC, currency_code ASC
+            LIMIT 100`,
+        ),
+      ]);
+
+      return {
+        functionalCurrency: settingsRow.rows[0]?.functional_currency ?? 'NGN',
+        exposureByCurrency: exposureRows.rows.map((r) => ({
+          currency: r.currency,
+          functionalNetKobo: r.net_kobo,
+          foreignNetMinor: r.fx_net,
+        })),
+        realisedFx: {
+          gainKobo: realisedRow.rows[0]?.gain_kobo ?? '0',
+          lossKobo: realisedRow.rows[0]?.loss_kobo ?? '0',
+        },
+        revaluationLog: revalRows.rows,
+        rateRegister: ratesRows.rows,
+      };
+    });
+  }
 }

@@ -54,12 +54,22 @@ export class BudgetingService {
                                SELECT 1 FROM entry_departments ed
                                 WHERE ed.source_type = je.source_type AND ed.source_id = je.source_id AND ed.department_id = b.department_id)))
                     ), 0)::text AS actual_amount_kobo,
-                    -- promised and not paid yet: once it is paid it is in what was spent
-                    COALESCE((
+                    -- promised and not paid yet: approved requisitions (not yet converted to PO) plus open purchase orders
+                    (COALESCE((
                       SELECT SUM(r.amount) FROM requisitions r JOIN workflow_instances w ON w.id = r.workflow_id
                        WHERE w.state = 'approved' AND r.paid_at IS NULL AND r.department_id = b.department_id AND r.account_id = b.account_id
                          AND COALESCE(r.needed_by, r.created_at::date) BETWEEN bp.start_date AND bp.end_date
-                    ), 0)::text AS committed_amount_kobo
+                         AND NOT EXISTS (
+                           SELECT 1 FROM procurement_purchase_orders po
+                            WHERE po.requisition_id = r.id AND po.status IN ('approved', 'sent', 'partially_received', 'completed')
+                         )
+                    ), 0) + COALESCE((
+                      SELECT SUM(po.total_kobo) FROM procurement_purchase_orders po
+                       JOIN requisitions req ON req.id = po.requisition_id AND req.tenant_id = po.tenant_id
+                       WHERE po.status IN ('approved', 'sent', 'partially_received')
+                         AND req.department_id = b.department_id AND req.account_id = b.account_id
+                         AND po.order_date BETWEEN bp.start_date AND bp.end_date
+                    ), 0))::text AS committed_amount_kobo
                FROM department_budgets b
                JOIN budget_periods bp ON bp.id = b.period_id
                JOIN departments d ON d.id = b.department_id

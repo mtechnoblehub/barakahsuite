@@ -171,3 +171,20 @@ export const linkAcquisitionSchema = z
     fairValueUpliftKobo: signedKobo.default('0'),
   })
   .strict();
+
+export const transitionIntangibleSchema = z
+  .object({
+    date,
+    usefulLifeMonths: z.number().int().min(1).max(600),
+    criteriaNote: z.string().trim().min(5).max(500),
+  })
+  .strict();
+
+export const disposeIntangibleSchema = z
+  .object({
+    date,
+    proceedsKobo: koboOrZero.default('0'),
+    bankAccountId: z.string().uuid().optional(),
+    reason: z.string().trim().min(3).max(500),
+  })
+  .strict();

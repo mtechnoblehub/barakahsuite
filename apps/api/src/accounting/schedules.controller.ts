@@ -12,6 +12,7 @@ import {
   cancelScheduleSchema,
   cancelSchema,
   changeScheduleSchema,
+  clearAccrualSchema,
   createProvisionSchema,
   createScheduleSchema,
   provisionMovementSchema,
@@ -102,6 +103,16 @@ export class SchedulesController {
     @Body(new ZodValidationPipe(cancelSchema)) body: z.infer<typeof cancelSchema>,
   ) {
     return this.svc.reverseLine(actor(), id, lineId, body.reason);
+  }
+
+  @Post('schedules/:id/clear')
+  @HttpCode(200)
+  @RequirePermission('accounting:journal:approve')
+  clearAccrual(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(clearAccrualSchema)) body: z.infer<typeof clearAccrualSchema>,
+  ) {
+    return this.svc.clearAccrual(actor(), id, body);
   }
 
   @Post('provisions')
