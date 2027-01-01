@@ -756,6 +756,7 @@ function ReconView({ id, onClose }: { id: string; onClose: () => void }) {
   const money = useAccountMoney();
   const q = useApi<Reconciliation>(`/accounting/reconciliations/${id}`);
   const s = useSubmit();
+  const exp = useSubmit();
   if (q.isPending) return <Skeleton lines={4} />;
   if (q.isError) return <Alert tone="danger">{q.error.message}</Alert>;
   const r = q.data;
@@ -766,7 +767,6 @@ function ReconView({ id, onClose }: { id: string; onClose: () => void }) {
       await qc.invalidateQueries();
       toast(msg);
     });
-  const exp = useSubmit();
   const download = (format: 'pdf' | 'xlsx' | 'csv') =>
     void exp.run(async () => {
       const f = await apiFile(`/accounting/reconciliations/${id}/export`, { query: { format } });

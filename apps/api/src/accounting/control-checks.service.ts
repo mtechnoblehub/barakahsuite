@@ -29,6 +29,7 @@ export interface ControlCheck {
 /** Accounts other things are recorded in too, so a contract's own total need not match them. */
 const SHARED_ACCOUNTS: readonly AccountMappingKey[] = [
   'RIGHT_OF_USE',
+  'PENSION_PAYABLE', // payroll's too: counted with it, under Pension to pay
   'PREPAID_TAKAFUL',
   'TAKAFUL_CLAIMS',
   'GUARANTEE_OBLIGATION',
@@ -288,8 +289,10 @@ export class ControlChecksService {
           'pension',
           'PENSION_PAYABLE',
           'Pension to pay',
-          RUNS('total_pension_employee + total_pension_employer'),
-          'Payroll runs, pension payments and journals',
+          `${RUNS('total_pension_employee + total_pension_employer')}
+           + COALESCE((SELECT SUM(e.carry_delta) FROM financing_events e JOIN financing_contracts f ON f.id = e.contract_id
+                        WHERE f.type = 'non_interest_pension' AND f.side = 'received'), 0)`,
+          'Payroll runs, pension contracts, pension payments and journals',
         ],
         [
           'nhf',

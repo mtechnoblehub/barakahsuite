@@ -309,3 +309,14 @@ describe('regular donations and donor statements', () => {
     await agrees(c);
   });
 });
+
+describe('a pension contract and payroll share one account', () => {
+  it('is counted under pension to pay, so the checks still agree', async () => {
+    const c = await company('Pension Contract');
+    const id = await contract(c, 'non_interest_pension', 'received', 1_000);
+    await event(c, id, 'accrue', 300).expect(201);
+    await books(c, { PENSION_PAYABLE: -300, EMPLOYER_PENSION_EXPENSE: 300 });
+    await event(c, id, 'remit', 100).expect(201);
+    await books(c, { PENSION_PAYABLE: -200, EMPLOYER_PENSION_EXPENSE: 300 });
+  });
+});

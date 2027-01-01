@@ -23,7 +23,7 @@ test.describe('journey 1: from sign-up to a paid, shared invoice', () => {
     // wait for each page before reaching for the next link: on a slow runner the dashboard is still showing, and its
     // Receivables card ("owed to you by customers") would answer to a loose 'Customers'
     await page.getByRole('link', { name: 'Accounting', exact: true }).click();
-    await expect(page).toHaveURL(/\/accounting\/invoices/);
+    await expect(page).toHaveURL(/\/accounting$/);
     await page.getByRole('link', { name: 'Customers', exact: true }).click();
     await expect(page).toHaveURL(/\/accounting\/customers/);
     await page.getByRole('button', { name: 'Add customer' }).click();
@@ -84,7 +84,7 @@ test.describe('journey 1: from sign-up to a paid, shared invoice', () => {
     await expectAccessible(stranger);
 
     // dashboard now has figures
-    await page.getByRole('link', { name: 'Dashboard' }).click();
+    await page.getByRole('link', { name: 'Dashboard', exact: true }).click();
     await expect(page.getByRole('cell', { name: 'INV-00001' })).toBeVisible();
 
     // log out, and the app is closed again

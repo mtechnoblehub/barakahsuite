@@ -53,7 +53,7 @@ test.describe('banking', () => {
     // import the bank's CSV: the customer's transfer and a bank charge the books do not know about
     const csv = `Date,Description,Debit,Credit,Balance\n${dmy},TRANSFER FROM YABA TRADERS,,50000.00,50000.00\n${dmy},SMS ALERT CHARGES,53.75,,49946.25\n`;
     await page
-      .getByLabel('Statement file (CSV)')
+      .getByLabel('Statement file')
       .setInputFiles({ name: 'statement.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) });
     await expect(page.getByText('2 lines added')).toBeVisible();
     await expect(page.getByRole('cell', { name: /SMS ALERT CHARGES/ })).toBeVisible();

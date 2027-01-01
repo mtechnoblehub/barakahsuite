@@ -93,6 +93,12 @@ export default function CareersPage() {
     );
   }, [token]);
 
+  const tooBig = [cv, ...docs].find((x) => x && x.size > MAX);
+  useToastWhen(
+    tooBig && `${tooBig.name} is larger than 5 MB. Please choose a smaller file.`,
+    'danger',
+  );
+
   if (missing)
     return (
       <main id="main" className="main careers">
@@ -110,11 +116,6 @@ export default function CareersPage() {
 
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) =>
     setF((x) => ({ ...x, [k]: e.target.value }));
-  const tooBig = [cv, ...docs].find((x) => x && x.size > MAX);
-  useToastWhen(
-    tooBig && `${tooBig.name} is larger than 5 MB. Please choose a smaller file.`,
-    'danger',
-  );
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();

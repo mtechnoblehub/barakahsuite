@@ -10,7 +10,7 @@ ALTER TABLE posting_exceptions
 ALTER TABLE allocations DROP CONSTRAINT IF EXISTS allocations_source_type_check;
 ALTER TABLE allocations
   ADD CONSTRAINT allocations_source_type_check
-  CHECK (source_type IN ('receipt', 'credit_note', 'ar_ap_offset', 'unidentified_receipt'));
+  CHECK (source_type IN ('receipt', 'credit_note', 'adjustment', 'ar_ap_offset', 'unidentified_receipt'));
 
 CREATE TABLE IF NOT EXISTS unidentified_receipts (
   id                      UUID PRIMARY KEY,

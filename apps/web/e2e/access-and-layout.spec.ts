@@ -54,6 +54,9 @@ test.describe('what people are offered depends on what they may do', () => {
     await expect(page.getByText('Read-only')).toBeVisible(); // the role is named in the top bar
     await expect(page.getByRole('link', { name: 'New invoice' })).toHaveCount(0);
     await page.getByRole('link', { name: 'Accounting' }).click();
+    await expect(page.getByRole('heading', { name: 'Accounting Dashboard' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'New journal' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Invoices', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Sales invoices' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'New invoice' })).toHaveCount(0);
 
@@ -116,7 +119,10 @@ test.describe('layout and accessibility on a phone', () => {
     await page.getByRole('button', { name: 'Open menu' }).click();
     await expect(page.getByRole('link', { name: 'Accounting' })).toBeVisible();
     await page.getByRole('link', { name: 'Accounting' }).click();
-    await expect(page).toHaveURL(/accounting\/invoices/);
+    await expect(page).toHaveURL(/\/accounting$/);
+    await expect(page.getByRole('heading', { name: 'Accounting Dashboard' })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    await expectAccessible(page);
   });
 
   test('screens for review: written to a folder, not asserted', async ({ page }) => {

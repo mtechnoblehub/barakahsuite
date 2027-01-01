@@ -372,6 +372,10 @@ const NOT_FOR_FREE_BOOKKEEPING = new Set([
   '/accounting/tax',
 ]);
 
+/** The overview sits at /accounting itself, so it is only open on exactly that page. */
+const isOpen = (href: string, path: string) =>
+  path === href || (href !== '/accounting' && path.startsWith(`${href}/`));
+
 function backTarget(path: string): { href: string; label: string } | null {
   if (path.startsWith('/accounting/credit-notes/'))
     return { href: '/accounting/invoices', label: 'Back to Invoices' };
@@ -385,7 +389,7 @@ function backTarget(path: string): { href: string; label: string } | null {
       return { href: `/accounting/journals/${rest[0]}`, label: 'Back' };
     return { href: '/accounting/journal-entries', label: 'Back to Journal entries' };
   }
-  const tab = GROUPS.flatMap((g) => g.tabs).find((t) => path.startsWith(`${t.href}/`));
+  const tab = GROUPS.flatMap((g) => g.tabs).find((t) => path !== t.href && isOpen(t.href, path));
   if (!tab) return null;
   const rest = path.slice(tab.href.length + 1).split('/');
   if (rest.length >= 2 && rest.at(-1) === 'edit' && rest[0] !== 'book')
@@ -429,11 +433,7 @@ export default function AccountingLayout({ children }: { children: ReactNode }) 
       <nav className="subnav" aria-label={charity ? 'Finance sections' : 'Accounting sections'}>
         <SectionSelect
           label={charity ? 'Finance section' : 'Accounting section'}
-          current={
-            GROUPS.flatMap((g) => g.tabs).find(
-              (t) => path === t.href || path.startsWith(`${t.href}/`),
-            )?.href ?? ''
-          }
+          current={GROUPS.flatMap((g) => g.tabs).find((t) => isOpen(t.href, path))?.href ?? ''}
           groups={GROUPS.map((g) => ({
             label: ts(g.key),
             items: g.tabs.filter(show).map((t) => ({ ...t, label: ts(t.key) })),
@@ -451,9 +451,7 @@ export default function AccountingLayout({ children }: { children: ReactNode }) 
                     key={t.href}
                     className="subnav-item"
                     href={t.href}
-                    aria-current={
-                      path === t.href || path.startsWith(`${t.href}/`) ? 'page' : undefined
-                    }
+                    aria-current={isOpen(t.href, path) ? 'page' : undefined}
                   >
                     {ts(t.key)}
                     {UPCOMING.has(t.href) && <span className="soon-pill">{ts('soon')}</span>}

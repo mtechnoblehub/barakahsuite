@@ -14,7 +14,8 @@ import {
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
@@ -56,7 +57,12 @@ export default function AccountingDashboardPage() {
   const today = lagosToday();
   const [from, setFrom] = useState(`${today.slice(0, 4)}-01-01`);
   const [to, setTo] = useState(today);
-  const allowed = can('accounting:journal:read') || can('reports:report:read');
+  const allowed = can('accounting:journal:read');
+  // The menu brings everyone here; people who only handle sales go on to the invoices.
+  const router = useRouter();
+  useEffect(() => {
+    if (!allowed) router.replace('/accounting/invoices');
+  }, [allowed, router]);
 
   const q = useApi<AccountingDashboardData>(
     `/accounting/reports/accounting-dashboard?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`,
@@ -64,11 +70,7 @@ export default function AccountingDashboardPage() {
     { enabled: allowed },
   );
 
-  if (!allowed) {
-    return (
-      <Alert tone="warning">You do not have permission to view the Accounting Dashboard.</Alert>
-    );
-  }
+  if (!allowed) return <Skeleton lines={6} />;
 
   return (
     <>
@@ -81,9 +83,11 @@ export default function AccountingDashboardPage() {
         }
         actions={
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <Link href="/accounting/journals/new">
-              <Button small>New journal</Button>
-            </Link>
+            {can('accounting:journal:create') && (
+              <Link href="/accounting/journals/new">
+                <Button small>New journal</Button>
+              </Link>
+            )}
             <Link href="/accounting/general-ledger">
               <Button small variant="secondary">
                 General ledger

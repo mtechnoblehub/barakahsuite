@@ -7,12 +7,12 @@
 ALTER TABLE allocations DROP CONSTRAINT IF EXISTS allocations_source_type_check;
 ALTER TABLE allocations
   ADD CONSTRAINT allocations_source_type_check
-  CHECK (source_type IN ('receipt', 'credit_note', 'ar_ap_offset'));
+  CHECK (source_type IN ('receipt', 'credit_note', 'adjustment', 'ar_ap_offset'));
 
 ALTER TABLE payables_allocations DROP CONSTRAINT IF EXISTS payables_allocations_source_type_check;
 ALTER TABLE payables_allocations
   ADD CONSTRAINT payables_allocations_source_type_check
-  CHECK (source_type IN ('payment', 'credit_note', 'ar_ap_offset'));
+  CHECK (source_type IN ('payment', 'credit_note', 'adjustment', 'ar_ap_offset'));
 
 -- 2. Bank reconciliation review state (draft -> submitted -> finished)
 ALTER TABLE bank_reconciliations

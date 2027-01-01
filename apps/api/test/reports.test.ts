@@ -472,7 +472,7 @@ describe('exports', () => {
     const xl = await exporter.xlsx(doc);
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(xl as unknown as ExcelJS.Buffer);
-    expect(wb.worksheets[0]!.rowCount).toBe(304);
+    expect(wb.worksheets[0]!.rowCount).toBe(305); // five heading rows, then the 300
   });
 });
 

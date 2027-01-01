@@ -86,8 +86,8 @@ test.describe('quick sale and reports', () => {
     await signUpAndLogIn(page, { business: 'Kano Grain Co.', owner: 'Kabiru Kano' });
     await page.getByRole('link', { name: 'Accounting' }).click();
     // wait for Accounting to open: the dashboard has its own Quick sale button, and clicking it while
-    // the first navigation is still running ends on the Invoices page
-    await expect(page).toHaveURL(/\/accounting\/invoices/);
+    // the first navigation is still running ends on the Accounting overview
+    await expect(page).toHaveURL(/\/accounting$/);
     await page.getByRole('link', { name: 'Quick sale', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Quick sale' })).toBeVisible();
 
@@ -152,7 +152,10 @@ test.describe('quick sale and reports', () => {
     await expect(page.getByTestId('net-change')).toHaveText('₦2,150.00');
     await expect(page.getByTestId('closing-cash')).toHaveText('₦2,150.00');
     // and the general ledger lists every account's entries
-    await page.getByRole('link', { name: 'General ledger' }).click();
+    await page
+      .getByRole('navigation', { name: 'Reports' })
+      .getByRole('link', { name: 'General ledger' })
+      .click();
     await expect(page.getByRole('heading', { name: '1101 Cash in hand' })).toBeVisible();
     await expectAccessible(page);
 

@@ -69,7 +69,7 @@ test('the dashboard and everything around it switch to Hausa, and the choice fol
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Welcome, Amina');
   // a switch made here is not undone by the account catching up a moment later, nor by moving to another page
   await page.waitForTimeout(2000);
-  await page.getByRole('link', { name: 'Dashboard' }).click();
+  await page.getByRole('link', { name: 'Dashboard', exact: true }).click();
   await expect(html).toHaveAttribute('lang', 'en-NG');
   await page.reload();
   await expect(html).toHaveAttribute('lang', 'en-NG');

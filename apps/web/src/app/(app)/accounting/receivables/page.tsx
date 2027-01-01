@@ -19,10 +19,10 @@ interface AgeingData {
   asOf: string;
   totals: {
     current: string;
-    d30: string;
-    d60: string;
-    d90: string;
-    d90plus: string;
+    d1_30: string;
+    d31_60: string;
+    d61_90: string;
+    over_90: string;
     total: string;
     unappliedCredit: string;
     net: string;
@@ -31,10 +31,10 @@ interface AgeingData {
     contactId: string;
     name: string;
     current: string;
-    d30: string;
-    d60: string;
-    d90: string;
-    d90plus: string;
+    d1_30: string;
+    d31_60: string;
+    d61_90: string;
+    over_90: string;
     total: string;
     unappliedCredit: string;
     net: string;
@@ -66,7 +66,7 @@ export default function AccountsReceivableDashboardPage() {
   const arCheck = checksQ.data?.checks.find((c) => c.key === 'receivables');
   const t = ageingQ.data?.totals;
   const overdueKobo = t
-    ? (BigInt(t.d30) + BigInt(t.d60) + BigInt(t.d90) + BigInt(t.d90plus)).toString()
+    ? (BigInt(t.d1_30) + BigInt(t.d31_60) + BigInt(t.d61_90) + BigInt(t.over_90)).toString()
     : '0';
 
   return (
@@ -76,14 +76,18 @@ export default function AccountsReceivableDashboardPage() {
         sub="Customer open items, overdue ageing, unapplied receipts, bad debt allowances, and GL control reconciliation."
         actions={
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <Link href="/accounting/invoices/new">
-              <Button small>New invoice</Button>
-            </Link>
-            <Link href="/accounting/receipts/new">
-              <Button small variant="secondary">
-                Record receipt
-              </Button>
-            </Link>
+            {can('accounting:invoice:create') && (
+              <Link href="/accounting/invoices/new">
+                <Button small>New invoice</Button>
+              </Link>
+            )}
+            {can('accounting:payment:create') && (
+              <Link href="/accounting/receipts/new">
+                <Button small variant="secondary">
+                  Record receipt
+                </Button>
+              </Link>
+            )}
             <Link href="/accounting/unidentified-receipts">
               <Button small variant="secondary">
                 Unidentified receipts
@@ -168,7 +172,8 @@ export default function AccountsReceivableDashboardPage() {
                   <tbody>
                     {ageingQ.data.rows.map((r) => {
                       const hasOverdue =
-                        BigInt(r.d30) + BigInt(r.d60) + BigInt(r.d90) + BigInt(r.d90plus) > 0n;
+                        BigInt(r.d1_30) + BigInt(r.d31_60) + BigInt(r.d61_90) + BigInt(r.over_90) >
+                        0n;
                       return (
                         <tr key={r.contactId}>
                           <td>
@@ -181,16 +186,16 @@ export default function AccountsReceivableDashboardPage() {
                             <Money kobo={r.current} />
                           </td>
                           <td className="num-col">
-                            <Money kobo={r.d30} />
+                            <Money kobo={r.d1_30} />
                           </td>
                           <td className="num-col">
-                            <Money kobo={r.d60} />
+                            <Money kobo={r.d31_60} />
                           </td>
                           <td className="num-col">
-                            <Money kobo={r.d90} />
+                            <Money kobo={r.d61_90} />
                           </td>
                           <td className="num-col">
-                            <Money kobo={r.d90plus} />
+                            <Money kobo={r.over_90} />
                           </td>
                           <td className="num-col">
                             <Money kobo={r.unappliedCredit} />
