@@ -152,10 +152,17 @@ export function refreshSession(opts?: { bootstrap?: boolean }): Promise<string |
           return null;
         }
         const j = (await res.json()) as {
-          accessToken: string;
+          authenticated?: boolean;
+          accessToken: string | null;
           me?: unknown;
           access?: unknown;
         };
+        if (!j.accessToken) {
+          accessToken = null;
+          lastBootstrap = null;
+          lastRefresh = { at: Date.now(), token: null };
+          return null;
+        }
         accessToken = j.accessToken;
         lastBootstrap = j.me ? { me: j.me, access: j.access ?? null } : null;
         lastRefresh = { at: Date.now(), token: j.accessToken };

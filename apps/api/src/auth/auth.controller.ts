@@ -118,6 +118,7 @@ export class AuthController {
     const token = readRefreshCookie(req);
     if (!token) {
       clearRefreshCookie(res, this.env);
+      if (bootstrap === '1') return { authenticated: false as const, accessToken: null };
       return this.auth.refresh('', meta(req)); // throws UNAUTHENTICATED with the standard message
     }
     try {

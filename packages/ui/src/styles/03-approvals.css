@@ -149,7 +149,7 @@
   display: flex;
   gap: var(--s-3);
   flex-wrap: wrap;
-  align-items: start;
+  align-items: flex-start;
 }
 .decision-why {
   display: block;
