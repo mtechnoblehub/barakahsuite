@@ -15,7 +15,9 @@ import {
   VOUCHER_CATEGORY_KEYS,
   completeProductionSchema,
   createAcquisitionSchema,
+  createIas19ScheduleSchema,
   createIntangibleProjectSchema,
+  createInvestmentPropertySchema,
   createProductionBatchSchema,
   createSnapshotSchema,
   disposeIntangibleSchema,
@@ -24,7 +26,9 @@ import {
   linkAcquisitionSchema,
   productionOverheadSchema,
   restateSnapshotSchema,
+  revalueInvestmentPropertySchema,
   transitionIntangibleSchema,
+  upsertIas29IndexSchema,
 } from '@barakah/contracts';
 import { z } from 'zod';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
@@ -193,5 +197,65 @@ export class V2ExtrasController {
     body: z.infer<typeof createAcquisitionSchema>,
   ) {
     return this.svc.recordAcquisition(actor(), body);
+  }
+
+  // ------------------------------------------------------------------ Tier 3C: IAS 40, IAS 19, IAS 29
+
+  @Get('v2-extras/investment-properties')
+  @RequirePermission('accounting:journal:read')
+  listInvestmentProperties() {
+    return this.svc.listInvestmentProperties(actor().tenantId);
+  }
+
+  @Post('v2-extras/investment-properties')
+  @RequirePermission('accounting:journal:approve')
+  createInvestmentProperty(
+    @Body(new ZodValidationPipe(createInvestmentPropertySchema))
+    body: z.infer<typeof createInvestmentPropertySchema>,
+  ) {
+    return this.svc.createInvestmentProperty(actor(), body);
+  }
+
+  @Post('v2-extras/investment-properties/:id/revalue')
+  @RequirePermission('accounting:journal:approve')
+  revalueInvestmentProperty(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(revalueInvestmentPropertySchema))
+    body: z.infer<typeof revalueInvestmentPropertySchema>,
+  ) {
+    return this.svc.revalueInvestmentProperty(actor(), id, body);
+  }
+
+  @Get('v2-extras/ias19')
+  @RequirePermission('accounting:journal:read')
+  listIas19() {
+    return this.svc.listIas19Schedules(actor().tenantId);
+  }
+
+  @Post('v2-extras/ias19')
+  @RequirePermission('accounting:journal:approve')
+  createIas19(
+    @Body(new ZodValidationPipe(createIas19ScheduleSchema))
+    body: z.infer<typeof createIas19ScheduleSchema>,
+  ) {
+    return this.svc.createIas19Schedule(actor(), body);
+  }
+
+  @Post('v2-extras/ias29/indices')
+  @RequirePermission('accounting:period:approve')
+  upsertIas29Index(
+    @Body(new ZodValidationPipe(upsertIas29IndexSchema))
+    body: z.infer<typeof upsertIas29IndexSchema>,
+  ) {
+    return this.svc.upsertIas29Index(actor(), body);
+  }
+
+  @Get('v2-extras/ias29/restatement')
+  @RequirePermission('reports:report:read')
+  ias29Restatement(
+    @Query('baseMonth') baseMonth: string,
+    @Query('reportingMonth') reportingMonth: string,
+  ) {
+    return this.svc.ias29Restatement(actor().tenantId, baseMonth, reportingMonth);
   }
 }

@@ -188,3 +188,47 @@ export const disposeIntangibleSchema = z
     reason: z.string().trim().min(3).max(500),
   })
   .strict();
+
+export const createInvestmentPropertySchema = z
+  .object({
+    code: z.string().trim().min(2).max(24),
+    name: z.string().trim().min(2).max(160),
+    location: z.string().trim().max(240).optional(),
+    acquisitionDate: date,
+    costKobo: kobo,
+    valuationModel: z.enum(['fair_value', 'cost']).default('fair_value'),
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const revalueInvestmentPropertySchema = z
+  .object({
+    valuationDate: date,
+    newFairValueKobo: koboOrZero,
+    valuerName: z.string().trim().min(2).max(160),
+    basis: z.string().trim().min(3).max(240),
+  })
+  .strict();
+
+export const createIas19ScheduleSchema = z
+  .object({
+    planName: z.string().trim().min(2).max(160),
+    valuationDate: date,
+    openingObligationKobo: koboOrZero,
+    currentServiceCostKobo: koboOrZero,
+    netFinanceCostKobo: koboOrZero,
+    benefitsPaidKobo: koboOrZero.default('0'),
+    actuarialRemeasurementOciKobo: signedKobo.default('0'),
+    discountRateBp: z.coerce.number().int().min(0).max(5000),
+    salaryGrowthBp: z.coerce.number().int().min(0).max(5000).default(0),
+    actuaryName: z.string().trim().min(2).max(160),
+  })
+  .strict();
+
+export const upsertIas29IndexSchema = z
+  .object({
+    periodMonth: z.string().regex(/^\d{4}-\d{2}$/, 'Use YYYY-MM'),
+    cpiIndex: z.coerce.number().positive(),
+    source: z.string().trim().min(2).max(120).default('NBS CPI'),
+  })
+  .strict();

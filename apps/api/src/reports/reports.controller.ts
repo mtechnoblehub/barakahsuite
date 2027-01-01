@@ -308,4 +308,27 @@ export class ReportsController {
     const r = await this.reports.generalLedger(a.tenantId, accountId, q);
     return this.out.respond(res, a, q.format, r.json, async () => r.doc);
   }
+
+  @Get('ias34-interim')
+  @RequirePermission('reports:report:read')
+  ias34Interim(
+    @Query('from') from: string,
+    @Query('to') to: string,
+    @Query('comparativeFrom') comparativeFrom?: string,
+    @Query('comparativeTo') comparativeTo?: string,
+  ) {
+    return this.reports.ias34Interim(actor().tenantId, from, to, comparativeFrom, comparativeTo);
+  }
+
+  @Get('ifrs7-risk')
+  @RequirePermission('reports:report:read')
+  ifrs7Risk(@Query('asOf') asOf?: string) {
+    return this.reports.ifrs7RiskDisclosures(actor().tenantId, asOf);
+  }
+
+  @Get('ifrs19-reduced')
+  @RequirePermission('reports:report:read')
+  ifrs19Reduced(@Query('from') from: string, @Query('to') to: string) {
+    return this.reports.ifrs19ReducedDisclosures(actor().tenantId, from, to);
+  }
 }

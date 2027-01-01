@@ -11,7 +11,9 @@ import {
   type completeProductionSchema,
   type linkAcquisitionSchema,
   type createAcquisitionSchema,
+  type createIas19ScheduleSchema,
   type createIntangibleProjectSchema,
+  type createInvestmentPropertySchema,
   type createProductionBatchSchema,
   type createSnapshotSchema,
   type disposeIntangibleSchema,
@@ -19,7 +21,9 @@ import {
   type intangibleSpendSchema,
   type productionOverheadSchema,
   type restateSnapshotSchema,
+  type revalueInvestmentPropertySchema,
   type transitionIntangibleSchema,
+  type upsertIas29IndexSchema,
   computeGoodwill,
   toMilli,
 } from '@barakah/contracts';
@@ -1220,6 +1224,316 @@ export class V2ExtrasService {
         productionBatches: batches.rows,
         intangibleProjects: intangibles.rows,
         groupAcquisitions: acquisitions.rows,
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ Tier 3C: IAS 40 Investment Property (FVPL)
+
+  listInvestmentProperties(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [props, vals] = await Promise.all([
+        tx.query(
+          `SELECT *, acquisition_date::text AS ad, last_valuation_date::text AS lvd FROM investment_properties ORDER BY created_at DESC`,
+        ),
+        tx.query(
+          `SELECT *, valuation_date::text AS vd FROM investment_property_valuations ORDER BY valuation_date DESC, created_at DESC LIMIT 100`,
+        ),
+      ]);
+      return { properties: props.rows, valuations: vals.rows };
+    });
+  }
+
+  createInvestmentProperty(a: Actor, input: z.infer<typeof createInvestmentPropertySchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO investment_properties
+           (id, tenant_id, code, name, location, acquisition_date, cost_kobo, fair_value_kobo,
+            last_valuation_date, valuation_model, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6::date,$7,$7,$6::date,$8,$9,$10)`,
+        [
+          id,
+          a.tenantId,
+          input.code.toUpperCase(),
+          input.name,
+          input.location ?? null,
+          input.acquisitionDate,
+          input.costKobo,
+          input.valuationModel,
+          input.notes ?? null,
+          a.userId,
+        ],
+      );
+      return { id, code: input.code.toUpperCase(), fairValueKobo: input.costKobo };
+    });
+  }
+
+  revalueInvestmentProperty(
+    a: Actor,
+    propertyId: string,
+    input: z.infer<typeof revalueInvestmentPropertySchema>,
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const p = (
+        await tx.query(`SELECT * FROM investment_properties WHERE id = $1 FOR UPDATE`, [propertyId])
+      ).rows[0];
+      if (!p) throw fail('INVESTMENT_PROPERTY_NOT_FOUND', 404, 'Investment property not found');
+      if (p.valuation_model !== 'fair_value')
+        throw fail(
+          'COST_MODEL_ONLY',
+          409,
+          'Only Fair Value model properties recognise FVPL revaluations',
+        );
+
+      const prev = BigInt(p.fair_value_kobo as string);
+      const next = BigInt(input.newFairValueKobo);
+      const diff = next - prev;
+      let entryId: string | null = null;
+
+      if (diff !== 0n) {
+        const propAcct = await accountNumbered(tx, '1711');
+        const abs = diff > 0n ? diff : -diff;
+        const pnlAcct =
+          diff > 0n ? await accountNumbered(tx, '7109') : await accountNumbered(tx, '7204');
+        const posted = await this.posting.post(tx, a.tenantId, {
+          entryDate: input.valuationDate,
+          sourceType: 'ias40_revaluation',
+          sourceId: randomUUID(),
+          currency: 'NGN',
+          postedBy: a.userId,
+          journalType: 'J13',
+          memo: `IAS 40 FVPL revaluation ${p.code} (${input.valuerName}): ${input.basis}`,
+          lines:
+            diff > 0n
+              ? [
+                  { accountCode: propAcct.code, debit: abs },
+                  { accountCode: pnlAcct.code, credit: abs },
+                ]
+              : [
+                  { accountCode: pnlAcct.code, debit: abs },
+                  { accountCode: propAcct.code, credit: abs },
+                ],
+        });
+        entryId = posted.id;
+      }
+
+      const valId = randomUUID();
+      await tx.query(
+        `INSERT INTO investment_property_valuations
+           (id, tenant_id, property_id, valuation_date, previous_value_kobo, new_fair_value_kobo,
+            gain_or_loss_kobo, valuer_name, basis, entry_id, created_by)
+         VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10,$11)`,
+        [
+          valId,
+          a.tenantId,
+          propertyId,
+          input.valuationDate,
+          prev.toString(),
+          next.toString(),
+          diff.toString(),
+          input.valuerName,
+          input.basis,
+          entryId,
+          a.userId,
+        ],
+      );
+      await tx.query(
+        `UPDATE investment_properties
+            SET fair_value_kobo = $2, last_valuation_date = $3::date, updated_at = now()
+          WHERE id = $1`,
+        [propertyId, next.toString(), input.valuationDate],
+      );
+      return {
+        valuationId: valId,
+        previousValueKobo: prev.toString(),
+        newFairValueKobo: next.toString(),
+        gainOrLossKobo: diff.toString(),
+        entryId,
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ Tier 3C: IAS 19 Actuarial Schedules
+
+  listIas19Schedules(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const rows = (
+        await tx.query(
+          `SELECT *, valuation_date::text AS vd FROM ias19_actuarial_schedules ORDER BY valuation_date DESC, created_at DESC`,
+        )
+      ).rows;
+      return { schedules: rows };
+    });
+  }
+
+  createIas19Schedule(a: Actor, input: z.infer<typeof createIas19ScheduleSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const opening = BigInt(input.openingObligationKobo);
+      const service = BigInt(input.currentServiceCostKobo);
+      const finance = BigInt(input.netFinanceCostKobo);
+      const paid = BigInt(input.benefitsPaidKobo);
+      const oci = BigInt(input.actuarialRemeasurementOciKobo);
+      const closing = opening + service + finance - paid + oci;
+      if (closing < 0n)
+        throw fail(
+          'INVALID_ACTUARIAL_BALANCE',
+          422,
+          'Closing defined benefit obligation cannot be negative',
+        );
+
+      const pnlTotal = service + finance;
+      const netObligationIncrease = pnlTotal + oci;
+      let entryId: string | null = null;
+
+      if (pnlTotal > 0n || oci !== 0n) {
+        const expAcct = await accountNumbered(tx, '6101');
+        const ociAcct = await accountNumbered(tx, '3111');
+        const liabAcct = await accountNumbered(tx, '2609');
+        const lines: Array<{ accountCode: string; debit?: bigint; credit?: bigint }> = [];
+        if (pnlTotal > 0n) lines.push({ accountCode: expAcct.code, debit: pnlTotal });
+        if (oci > 0n) lines.push({ accountCode: ociAcct.code, debit: oci });
+        if (oci < 0n) lines.push({ accountCode: ociAcct.code, credit: -oci });
+        if (netObligationIncrease > 0n)
+          lines.push({ accountCode: liabAcct.code, credit: netObligationIncrease });
+        if (netObligationIncrease < 0n)
+          lines.push({ accountCode: liabAcct.code, debit: -netObligationIncrease });
+
+        if (lines.length >= 2) {
+          const posted = await this.posting.post(tx, a.tenantId, {
+            entryDate: input.valuationDate,
+            sourceType: 'ias19_actuarial',
+            sourceId: randomUUID(),
+            currency: 'NGN',
+            postedBy: a.userId,
+            journalType: 'J13',
+            memo: `IAS 19 actuarial valuation (${input.planName}) — ${input.actuaryName}`,
+            lines,
+          });
+          entryId = posted.id;
+        }
+      }
+
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO ias19_actuarial_schedules
+           (id, tenant_id, plan_name, valuation_date, opening_obligation_kobo, current_service_cost_kobo,
+            net_finance_cost_kobo, benefits_paid_kobo, actuarial_remeasurement_oci_kobo, closing_obligation_kobo,
+            discount_rate_bp, salary_growth_bp, actuary_name, entry_id, created_by)
+         VALUES ($1,$2,$3,$4::date,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        [
+          id,
+          a.tenantId,
+          input.planName,
+          input.valuationDate,
+          opening.toString(),
+          service.toString(),
+          finance.toString(),
+          paid.toString(),
+          oci.toString(),
+          closing.toString(),
+          input.discountRateBp,
+          input.salaryGrowthBp,
+          input.actuaryName,
+          entryId,
+          a.userId,
+        ],
+      );
+      return {
+        id,
+        closingObligationKobo: closing.toString(),
+        pnlExpenseKobo: pnlTotal.toString(),
+        ociRemeasurementKobo: oci.toString(),
+        entryId,
+      };
+    });
+  }
+
+  // ------------------------------------------------------------------ Tier 3C: IAS 29 Hyperinflationary Restatement
+
+  upsertIas29Index(a: Actor, input: z.infer<typeof upsertIas29IndexSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      await tx.query(
+        `INSERT INTO ias29_price_indices (tenant_id, period_month, cpi_index, source, created_by)
+         VALUES ($1,$2,$3,$4,$5)
+         ON CONFLICT (tenant_id, period_month) DO UPDATE SET
+           cpi_index = EXCLUDED.cpi_index,
+           source = EXCLUDED.source`,
+        [a.tenantId, input.periodMonth, input.cpiIndex, input.source, a.userId],
+      );
+      return { periodMonth: input.periodMonth, cpiIndex: input.cpiIndex, source: input.source };
+    });
+  }
+
+  ias29Restatement(tenantId: string, baseMonth: string, reportingMonth: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const idxQ = await tx.query<{ period_month: string; cpi_index: string }>(
+        `SELECT period_month, cpi_index::text FROM ias29_price_indices WHERE period_month IN ($1, $2)`,
+        [baseMonth, reportingMonth],
+      );
+      const baseRow = idxQ.rows.find((r) => r.period_month === baseMonth);
+      const repRow = idxQ.rows.find((r) => r.period_month === reportingMonth);
+      if (!baseRow || !repRow)
+        throw fail(
+          'IAS29_INDEX_MISSING',
+          404,
+          `CPI indices required for both ${baseMonth} and ${reportingMonth}`,
+        );
+
+      const baseCpi = Number(baseRow.cpi_index);
+      const repCpi = Number(repRow.cpi_index);
+      const factor = repCpi / baseCpi;
+      const factorBp = BigInt(Math.round(factor * 10_000));
+
+      const balQ = await tx.query<{ code: string; name: string; type: string; net: string }>(
+        `SELECT a.code, a.name, a.type, COALESCE(SUM(jl.debit - jl.credit), 0)::text AS net
+           FROM accounts a
+           LEFT JOIN journal_lines jl ON jl.account_id = a.id AND jl.tenant_id = a.tenant_id
+          WHERE a.type IN ('asset', 'liability', 'equity')
+          GROUP BY a.code, a.name, a.type
+         HAVING COALESCE(SUM(jl.debit - jl.credit), 0) <> 0
+          ORDER BY a.code`,
+      );
+
+      // Non-monetary items: Inventory (13xx), PPE & Intangibles (15xx-18xx), Equity (3xxx)
+      const isNonMonetary = (code: string, type: string) =>
+        type === 'equity' ||
+        code.startsWith('13') ||
+        code.startsWith('15') ||
+        code.startsWith('16') ||
+        code.startsWith('17') ||
+        code.startsWith('18');
+
+      let totalNonMonetaryAdjustment = 0n;
+      const restatedLines = balQ.rows.map((r) => {
+        const historical = BigInt(r.net);
+        const nonMon = isNonMonetary(r.code, r.type);
+        const restated = nonMon ? (historical * factorBp) / 10_000n : historical;
+        const adjustment = restated - historical;
+        if (nonMon) totalNonMonetaryAdjustment += adjustment;
+        return {
+          code: r.code,
+          name: r.name,
+          type: r.type,
+          classification: nonMon ? ('non_monetary' as const) : ('monetary' as const),
+          historicalKobo: historical.toString(),
+          restatedKobo: restated.toString(),
+          restatementAdjustmentKobo: adjustment.toString(),
+        };
+      });
+
+      // Balancing figure in IAS 29 is the Net Monetary Position Gain or Loss (credit positive = gain)
+      const netMonetaryGainOrLoss = -totalNonMonetaryAdjustment;
+
+      return {
+        standard: 'IAS 29 (Financial Reporting in Hyperinflationary Economies)',
+        baseMonth,
+        reportingMonth,
+        baseCpi,
+        reportingCpi: repCpi,
+        conversionFactor: Number(factor.toFixed(6)),
+        netMonetaryGainOrLossKobo: netMonetaryGainOrLoss.toString(),
+        lines: restatedLines,
       };
     });
   }

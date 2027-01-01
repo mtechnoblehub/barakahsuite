@@ -1621,4 +1621,262 @@ export class ReportsService {
     const buffer = await this.exp.pdf(doc, now);
     return { filename: `${doc.slug}.pdf`, buffer };
   }
+
+  // ------------------------------------------------------------------ Tier 3C: IAS 34, IFRS 7, IFRS 19
+
+  private async condensedTotals(tx: Tx, from: string, to: string) {
+    const [plQ, bsQ] = await Promise.all([
+      tx.query<{ type: string; net: string }>(
+        `SELECT a.type, COALESCE(SUM(jl.credit - jl.debit), 0)::text AS net
+           FROM journal_lines jl
+           JOIN journal_entries je ON je.id = jl.entry_id AND je.tenant_id = jl.tenant_id
+           JOIN accounts a ON a.id = jl.account_id AND a.tenant_id = jl.tenant_id
+          WHERE je.entry_date BETWEEN $1::date AND $2::date
+            AND a.type IN ('income', 'expense')
+          GROUP BY a.type`,
+        [from, to],
+      ),
+      tx.query<{ type: string; net: string }>(
+        `SELECT a.type, COALESCE(SUM(jl.debit - jl.credit), 0)::text AS net
+           FROM journal_lines jl
+           JOIN journal_entries je ON je.id = jl.entry_id AND je.tenant_id = jl.tenant_id
+           JOIN accounts a ON a.id = jl.account_id AND a.tenant_id = jl.tenant_id
+          WHERE je.entry_date <= $1::date
+            AND a.type IN ('asset', 'liability', 'equity')
+          GROUP BY a.type`,
+        [to],
+      ),
+    ]);
+    const plMap = Object.fromEntries(plQ.rows.map((r) => [r.type, BigInt(r.net)]));
+    const bsMap = Object.fromEntries(bsQ.rows.map((r) => [r.type, BigInt(r.net)]));
+    const income = plMap.income ?? 0n;
+    const expense = -(plMap.expense ?? 0n);
+    return {
+      incomeTotal: income.toString(),
+      netProfit: (income - expense).toString(),
+      assetsTotal: (bsMap.asset ?? 0n).toString(),
+      liabilitiesTotal: (-(bsMap.liability ?? 0n)).toString(),
+      equityTotal: (-(bsMap.equity ?? 0n)).toString(),
+    };
+  }
+
+  async ias34Interim(
+    tenantId: string,
+    from: string,
+    to: string,
+    comparativeFrom?: string,
+    comparativeTo?: string,
+  ) {
+    const prevYear = (d: string) => `${Number(d.slice(0, 4)) - 1}${d.slice(4)}`;
+    const cFrom = comparativeFrom ?? prevYear(from);
+    const cTo = comparativeTo ?? prevYear(to);
+
+    const { cur, comp } = await this.db.forTenant(tenantId, async (tx) => {
+      const [cur, comp] = await Promise.all([
+        this.condensedTotals(tx, from, to),
+        this.condensedTotals(tx, cFrom, cTo),
+      ]);
+      return { cur, comp };
+    });
+
+    const curRev = BigInt(cur.incomeTotal);
+    const compRev = BigInt(comp.incomeTotal);
+    const curNet = BigInt(cur.netProfit);
+    const compNet = BigInt(comp.netProfit);
+
+    return {
+      standard: 'IAS 34 (Interim Financial Reporting)',
+      interimPeriod: { from, to },
+      comparativePeriod: { from: cFrom, to: cTo },
+      condensedProfitOrLoss: {
+        currentRevenueKobo: curRev.toString(),
+        comparativeRevenueKobo: compRev.toString(),
+        revenueVarianceKobo: (curRev - compRev).toString(),
+        currentNetProfitKobo: curNet.toString(),
+        comparativeNetProfitKobo: compNet.toString(),
+        netProfitVarianceKobo: (curNet - compNet).toString(),
+      },
+      condensedBalanceSheet: {
+        currentAssetsKobo: cur.assetsTotal,
+        comparativeAssetsKobo: comp.assetsTotal,
+        currentLiabilitiesKobo: cur.liabilitiesTotal,
+        comparativeLiabilitiesKobo: comp.liabilitiesTotal,
+        currentEquityKobo: cur.equityTotal,
+        comparativeEquityKobo: comp.equityTotal,
+      },
+      requiredExplanatoryNotesChecklist: [
+        'Statement of compliance with IAS 34 and consistent accounting policies',
+        'Seasonality or cyclicality of interim operations',
+        'Unusual items affecting assets, liabilities, equity, net income, or cash flows',
+        'Changes in estimates reported in prior periods',
+        'Material events subsequent to the end of the interim period',
+      ],
+    };
+  }
+
+  ifrs7RiskDisclosures(tenantId: string, asOf?: string) {
+    const cut = asOf ?? new Date().toISOString().slice(0, 10);
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [arQ, apQ, cashQ, fxQ] = await Promise.all([
+        tx.query<{ bucket: string; total: string }>(
+          `SELECT CASE
+                    WHEN due_date >= $1::date THEN 'current'
+                    WHEN ($1::date - due_date) <= 30 THEN 'days_1_30'
+                    WHEN ($1::date - due_date) <= 60 THEN 'days_31_60'
+                    WHEN ($1::date - due_date) <= 90 THEN 'days_61_90'
+                    ELSE 'days_90_plus'
+                  END AS bucket,
+                  COALESCE(SUM(GREATEST(total - COALESCE((
+                    SELECT SUM(a.amount) FROM allocations a WHERE a.invoice_id = sales_invoices.id
+                  ), 0), 0)), 0)::text AS total
+             FROM sales_invoices
+            WHERE status = 'issued'
+              AND issue_date <= $1::date
+            GROUP BY 1`,
+          [cut],
+        ),
+        tx.query<{ bucket: string; total: string }>(
+          `SELECT CASE
+                    WHEN (due_date - $1::date) <= 30 THEN 'within_30_days'
+                    WHEN (due_date - $1::date) <= 90 THEN 'days_31_90'
+                    WHEN (due_date - $1::date) <= 365 THEN 'days_91_365'
+                    ELSE 'over_1_year'
+                  END AS bucket,
+                  COALESCE(SUM(GREATEST(total - COALESCE((
+                    SELECT SUM(pa.amount) FROM payables_allocations pa WHERE pa.bill_id = bills.id
+                  ), 0), 0)), 0)::text AS total
+             FROM bills
+            WHERE status = 'posted'
+              AND bill_date <= $1::date
+            GROUP BY 1`,
+          [cut],
+        ),
+        tx.query<{ cash: string }>(
+          `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::text AS cash
+             FROM journal_lines jl
+             JOIN journal_entries je ON je.id = jl.entry_id AND je.tenant_id = jl.tenant_id
+             JOIN accounts a ON a.id = jl.account_id AND a.tenant_id = jl.tenant_id
+            WHERE je.entry_date <= $1::date AND a.code LIKE '11%'`,
+          [cut],
+        ),
+        tx.query<{ currency: string; net_ngn: string }>(
+          `SELECT je.currency AS currency,
+                  COALESCE(SUM(jl.debit - jl.credit), 0)::text AS net_ngn
+             FROM journal_lines jl
+             JOIN journal_entries je ON je.id = jl.entry_id AND je.tenant_id = jl.tenant_id
+            WHERE je.entry_date <= $1::date
+              AND je.currency IS NOT NULL
+              AND je.currency <> 'NGN'
+            GROUP BY je.currency`,
+          [cut],
+        ),
+      ]);
+
+      const arMap = Object.fromEntries(arQ.rows.map((r) => [r.bucket, r.total]));
+      const apMap = Object.fromEntries(apQ.rows.map((r) => [r.bucket, r.total]));
+      const totalAr = arQ.rows.reduce((acc, r) => acc + BigInt(r.total), 0n);
+      const totalAp = apQ.rows.reduce((acc, r) => acc + BigInt(r.total), 0n);
+
+      const fxExposures = fxQ.rows.map((r) => {
+        const net = BigInt(r.net_ngn);
+        const sens10 = net / 10n;
+        return {
+          currency: r.currency,
+          netExposureNgnKobo: net.toString(),
+          plus10PctSensitivityKobo: sens10.toString(),
+          minus10PctSensitivityKobo: (-sens10).toString(),
+        };
+      });
+
+      return {
+        standard: 'IFRS 7 (Financial Instruments: Disclosures)',
+        asOf: cut,
+        creditRisk: {
+          totalReceivablesExposureKobo: totalAr.toString(),
+          ageingBucketsKobo: {
+            current: arMap.current ?? '0',
+            days1To30: arMap.days_1_30 ?? '0',
+            days31To60: arMap.days_31_60 ?? '0',
+            days61To90: arMap.days_61_90 ?? '0',
+            days90Plus: arMap.days_90_plus ?? '0',
+          },
+        },
+        liquidityRisk: {
+          cashAndBankKobo: cashQ.rows[0]?.cash ?? '0',
+          totalPayablesObligationKobo: totalAp.toString(),
+          maturityLadderKobo: {
+            within30Days: apMap.within_30_days ?? '0',
+            days31To90: apMap.days_31_90 ?? '0',
+            days91To365: apMap.days_91_365 ?? '0',
+            over1Year: apMap.over_1_year ?? '0',
+          },
+        },
+        marketCurrencyRisk: {
+          exposures: fxExposures,
+        },
+      };
+    });
+  }
+
+  async ifrs19ReducedDisclosures(tenantId: string, from: string, to: string) {
+    const { totals, meta } = await this.db.forTenant(tenantId, async (tx) => {
+      const [totals, tenantQ, rpQ, memoQ, ias19Q] = await Promise.all([
+        this.condensedTotals(tx, from, to),
+        tx.query(
+          `SELECT t.name, ts.accounting_framework
+             FROM tenants t
+             LEFT JOIN tenant_settings ts ON ts.tenant_id = t.id
+            WHERE t.id = $1`,
+          [tenantId],
+        ),
+        tx.query<{ cnt: string }>(`SELECT count(*)::text AS cnt FROM related_parties`),
+        tx.query<{ cnt: string; total: string }>(
+          `SELECT count(*)::text AS cnt, COALESCE(SUM(amount_minor), 0)::text AS total
+             FROM memorandum_records WHERE status = 'open' AND register_code IN ('M01', 'M02')`,
+        ),
+        tx.query<{ cnt: string; closing: string }>(
+          `SELECT count(*)::text AS cnt, COALESCE(SUM(closing_obligation_kobo), 0)::text AS closing
+             FROM ias19_actuarial_schedules`,
+        ),
+      ]);
+      return {
+        totals,
+        meta: {
+          tenant: tenantQ.rows[0],
+          relatedPartiesCount: Number(rpQ.rows[0]?.cnt ?? '0'),
+          openCommitmentsCount: Number(memoQ.rows[0]?.cnt ?? '0'),
+          openCommitmentsKobo: memoQ.rows[0]?.total ?? '0',
+          definedBenefitPlansCount: Number(ias19Q.rows[0]?.cnt ?? '0'),
+          definedBenefitClosingKobo: ias19Q.rows[0]?.closing ?? '0',
+        },
+      };
+    });
+
+    return {
+      standard: 'IFRS 19 (Subsidiaries without Public Accountability: Disclosures)',
+      period: { from, to },
+      entityName: (meta.tenant?.name as string) ?? '',
+      accountingFramework: (meta.tenant?.accounting_framework as string) ?? 'ifrs_full',
+      eligibleForReducedDisclosures: true,
+      requiredReducedDisclosures: {
+        revenueTotalKobo: totals.incomeTotal,
+        netProfitKobo: totals.netProfit,
+        totalAssetsKobo: totals.assetsTotal,
+        totalLiabilitiesKobo: totals.liabilitiesTotal,
+        totalEquityKobo: totals.equityTotal,
+        relatedPartiesCount: meta.relatedPartiesCount,
+        openFinancingCommitmentsCount: meta.openCommitmentsCount,
+        openFinancingCommitmentsKobo: meta.openCommitmentsKobo,
+        definedBenefitPlansCount: meta.definedBenefitPlansCount,
+        definedBenefitObligationKobo: meta.definedBenefitClosingKobo,
+      },
+      omittedFullIfrsDisclosuresPermitted: [
+        'IFRS 8 Operating Segments',
+        'IAS 33 Earnings per Share',
+        'IFRS 7 Full Maturity Sensitivity Matrices (condensed liquidity & credit retained)',
+        'IAS 19 Detailed Actuarial Sensitivity Ranges',
+        'IFRS 15 Contract Asset/Liability Roll-forward Granularity',
+      ],
+    };
+  }
 }
