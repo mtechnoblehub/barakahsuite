@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import {
   COOP_PAYMENTS,
   type CoopPaymentKind,
@@ -23,6 +23,7 @@ import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { assertSecondPerson } from './adjustments.service.js';
 import { ContactsService } from './contacts.service.js';
+import { PostingRequestsService } from './posting-requests.service.js';
 import { holding, spreadByWeight } from './sales.logic.js';
 import { SalesService, toMilli } from './sales.service.js';
 import {
@@ -67,7 +68,7 @@ const STEP = { week: '7 days', fortnight: '14 days', month: '1 month' } as const
  * and are never a sale; only a membership fee is income.
  */
 @Injectable()
-export class CooperativeService {
+export class CooperativeService implements OnModuleInit {
   constructor(
     @Inject(DbService) private readonly db: DbService,
     @Inject(PostingEngine) private readonly posting: PostingEngine,
@@ -75,7 +76,14 @@ export class CooperativeService {
     @Inject(Clock) private readonly clock: Clock,
     @Inject(ContactsService) private readonly contacts: ContactsService,
     @Inject(SalesService) private readonly sales: SalesService,
+    @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
   ) {}
+
+  onModuleInit() {
+    this.requests.handle<z.infer<typeof coopPaymentSchema>>('cooperative_withdrawal', (tx, a, i) =>
+      this.payIn(tx, a, i),
+    );
+  }
   private today = () => lagosDate(this.clock.now());
   private lock = (tx: Tx, a: Actor) =>
     tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`cooperative:${a.tenantId}`]);
@@ -501,97 +509,110 @@ export class CooperativeService {
     const amount = BigInt(i.amount);
     if (amount <= 0n) throw fail('INVALID_AMOUNT', 422, 'The amount must be above zero');
     if (i.date > this.today()) throw fail('DATE_IN_FUTURE', 422, 'Choose today or an earlier date');
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      await this.lock(tx, a);
-      const m = (await this.members(tx, i.memberId))[0];
-      if (!m) throw fail('MEMBER_NOT_FOUND', 404, 'Member not found');
-      if (m.leftOn) throw fail('MEMBER_LEFT', 409, `${m.name} has left the cooperative`);
-      const settings = await this.settings(tx);
-      if (rule.pot === 'shares') {
-        if (!settings)
-          throw fail(
-            'NO_SHARE_RULES',
-            409,
-            'First say what a share costs and whether it is given back',
-          );
-        if (!i.alreadyInBooks && amount % BigInt(settings.sharePrice) !== 0n)
-          throw fail('PART_SHARE', 422, 'Shares are bought and given back whole');
-      }
-      if (i.groupId) {
-        const g = (await this.groups(tx, i.groupId))[0];
-        if (!g) throw fail('GROUP_NOT_FOUND', 404, 'Ajo group not found');
-        const r = g.rounds[i.round! - 1];
-        if (!r) throw fail('NO_SUCH_ROUND', 422, `${g.name} has ${g.rounds.length} rounds`);
-        if (i.kind === 'ajo_payout' && r.memberId !== m.id)
-          throw fail('NOT_THEIR_TURN', 409, `${r.member} collects round ${r.round}, not ${m.name}`);
-        if (i.kind === 'ajo') {
-          const left = r.unpaid.find((u) => u.memberId === m.id)?.amount ?? '0';
-          if (!g.rounds.some((x) => x.memberId === m.id))
-            throw fail('NOT_IN_GROUP', 409, `${m.name} is not in ${g.name}`);
-          if (amount > BigInt(left))
-            throw fail('TOO_MUCH', 409, `${m.name} owes ${formatNaira(left)} for round ${r.round}`);
-        }
-      }
-      const id = randomUUID();
-      const number = await nextNumber(tx, a.tenantId, 'coop_payment', 'COP-');
-      let entryId: string | null = null;
-      if (!i.alreadyInBooks) {
-        const key: LaterMapping = rule.pot
-          ? this.potKey(rule.pot, settings?.sharesRefundable ?? false)
-          : 'COOP_FEES';
-        await ensureMapped(tx, a.tenantId, [key]);
-        const cash = holding(i.method, await bankCodeFor(tx, i.method, i.bankAccountId));
-        const theirs = { accountKey: key, contactId: m.contactId };
-        const entry = await this.posting.post(tx, a.tenantId, {
-          entryDate: i.date,
-          sourceType: 'coop_payment',
-          sourceId: id,
-          currency: 'NGN',
-          memo: `${rule.label} ${number}, ${m.name}`,
-          postedBy: a.userId,
-          journalType: 'J36',
-          lines: rule.out
-            ? [
-                { ...theirs, debit: amount },
-                { ...cash, credit: amount },
-              ]
-            : [
-                { ...cash, debit: amount },
-                { ...theirs, credit: amount },
-              ],
-        });
-        entryId = entry.id;
-      }
-      await tx.query(
-        `INSERT INTO coop_payments (id, tenant_id, number, member_id, kind, paid_date, amount, group_id, round, method, bank_account_id, reference, note, entry_id, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-        [
-          id,
-          a.tenantId,
-          number,
-          m.id,
-          i.kind,
-          i.date,
-          amount.toString(),
-          i.groupId ?? null,
-          i.round ?? null,
-          i.alreadyInBooks ? null : i.method,
-          i.alreadyInBooks ? null : (i.bankAccountId ?? null),
-          i.reference ?? null,
-          i.note ?? null,
-          entryId,
-          a.userId,
-        ],
-      );
-      if (rule.out)
-        await this.assertHeld(
-          tx,
-          m.id,
-          i.groupId ? { groupId: i.groupId, round: i.round! } : undefined,
+    const isWithdrawal =
+      !i.alreadyInBooks &&
+      (i.kind === 'savings_out' || i.kind === 'shares_back' || i.kind === 'contribution_back');
+    if (isWithdrawal) {
+      return this.requests.submit(a, 'cooperative_withdrawal', i, {
+        title: `${rule.label}`,
+        amount,
+      });
+    }
+    return this.db.forTenant(a.tenantId, (tx) => this.payIn(tx, a, i));
+  }
+
+  private async payIn(tx: Tx, a: Actor, i: z.infer<typeof coopPaymentSchema>) {
+    const rule = COOP_PAYMENTS[i.kind];
+    const amount = BigInt(i.amount);
+    await this.lock(tx, a);
+    const m = (await this.members(tx, i.memberId))[0];
+    if (!m) throw fail('MEMBER_NOT_FOUND', 404, 'Member not found');
+    if (m.leftOn) throw fail('MEMBER_LEFT', 409, `${m.name} has left the cooperative`);
+    const settings = await this.settings(tx);
+    if (rule.pot === 'shares') {
+      if (!settings)
+        throw fail(
+          'NO_SHARE_RULES',
+          409,
+          'First say what a share costs and whether it is given back',
         );
-      await this.log(tx, i.kind, 'payment', id, `${rule.label} ${number} for ${m.name}`);
-      return (await this.payments(tx, 'p.id = $1', [id]))[0]!;
-    });
+      if (!i.alreadyInBooks && amount % BigInt(settings.sharePrice) !== 0n)
+        throw fail('PART_SHARE', 422, 'Shares are bought and given back whole');
+    }
+    if (i.groupId) {
+      const g = (await this.groups(tx, i.groupId))[0];
+      if (!g) throw fail('GROUP_NOT_FOUND', 404, 'Ajo group not found');
+      const r = g.rounds[i.round! - 1];
+      if (!r) throw fail('NO_SUCH_ROUND', 422, `${g.name} has ${g.rounds.length} rounds`);
+      if (i.kind === 'ajo_payout' && r.memberId !== m.id)
+        throw fail('NOT_THEIR_TURN', 409, `${r.member} collects round ${r.round}, not ${m.name}`);
+      if (i.kind === 'ajo') {
+        const left = r.unpaid.find((u) => u.memberId === m.id)?.amount ?? '0';
+        if (!g.rounds.some((x) => x.memberId === m.id))
+          throw fail('NOT_IN_GROUP', 409, `${m.name} is not in ${g.name}`);
+        if (amount > BigInt(left))
+          throw fail('TOO_MUCH', 409, `${m.name} owes ${formatNaira(left)} for round ${r.round}`);
+      }
+    }
+    const id = randomUUID();
+    const number = await nextNumber(tx, a.tenantId, 'coop_payment', 'COP-');
+    let entryId: string | null = null;
+    if (!i.alreadyInBooks) {
+      const key: LaterMapping = rule.pot
+        ? this.potKey(rule.pot, settings?.sharesRefundable ?? false)
+        : 'COOP_FEES';
+      await ensureMapped(tx, a.tenantId, [key]);
+      const cash = holding(i.method, await bankCodeFor(tx, i.method, i.bankAccountId));
+      const theirs = { accountKey: key, contactId: m.contactId };
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: i.date,
+        sourceType: 'coop_payment',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `${rule.label} ${number}, ${m.name}`,
+        postedBy: a.userId,
+        journalType: 'J36',
+        lines: rule.out
+          ? [
+              { ...theirs, debit: amount },
+              { ...cash, credit: amount },
+            ]
+          : [
+              { ...cash, debit: amount },
+              { ...theirs, credit: amount },
+            ],
+      });
+      entryId = entry.id;
+    }
+    await tx.query(
+      `INSERT INTO coop_payments (id, tenant_id, number, member_id, kind, paid_date, amount, group_id, round, method, bank_account_id, reference, note, entry_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+      [
+        id,
+        a.tenantId,
+        number,
+        m.id,
+        i.kind,
+        i.date,
+        amount.toString(),
+        i.groupId ?? null,
+        i.round ?? null,
+        i.alreadyInBooks ? null : i.method,
+        i.alreadyInBooks ? null : (i.bankAccountId ?? null),
+        i.reference ?? null,
+        i.note ?? null,
+        entryId,
+        a.userId,
+      ],
+    );
+    if (rule.out)
+      await this.assertHeld(
+        tx,
+        m.id,
+        i.groupId ? { groupId: i.groupId, round: i.round! } : undefined,
+      );
+    await this.log(tx, i.kind, 'payment', id, `${rule.label} ${number} for ${m.name}`);
+    return (await this.payments(tx, 'p.id = $1', [id]))[0]!;
   }
 
   async reversePayment(a: Actor, id: string, reason: string) {

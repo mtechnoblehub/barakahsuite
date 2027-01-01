@@ -6,6 +6,7 @@ import {
   Inject,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
 } from '@nestjs/common';
 import {
@@ -17,6 +18,8 @@ import {
   poolTransferSchema,
   quasiEquityMovementSchema,
   recordAumFeeSchema,
+  releasePoolReserveSchema,
+  updateAumHoldingSchema,
 } from '@barakah/contracts';
 import type { z } from 'zod';
 import { RequirePermission } from '../access/require.decorators.js';
@@ -110,5 +113,33 @@ export class IslamicInstitutionalController {
     @Body(new ZodValidationPipe(recordAumFeeSchema)) body: z.infer<typeof recordAumFeeSchema>,
   ) {
     return this.svc.recordAumFee(actor(), id, body);
+  }
+
+  @Post('pools/:id/reserves/release')
+  @HttpCode(200)
+  @RequirePermission('islamic:financing:approve')
+  releasePoolReserve(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(releasePoolReserveSchema))
+    body: z.infer<typeof releasePoolReserveSchema>,
+  ) {
+    return this.svc.releasePoolReserve(actor(), id, body);
+  }
+
+  @Post('pools/:id/close')
+  @HttpCode(200)
+  @RequirePermission('islamic:financing:approve')
+  closePool(@Param('id', uuid) id: string) {
+    return this.svc.closePool(actor(), id);
+  }
+
+  @Patch('aum/:id')
+  @RequirePermission('islamic:financing:approve')
+  updateAum(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(updateAumHoldingSchema))
+    body: z.infer<typeof updateAumHoldingSchema>,
+  ) {
+    return this.svc.updateAumHolding(actor(), id, body);
   }
 }

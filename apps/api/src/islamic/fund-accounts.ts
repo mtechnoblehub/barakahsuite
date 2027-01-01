@@ -30,6 +30,14 @@ export const FUND_JOURNAL: Record<IslamicFundType, JournalType> = {
   grant: 'J35',
   qard_hasan: 'J31',
   general_donation: 'J41',
+  commercial: 'J41',
+  owner_capital: 'J26',
+  financier: 'J28',
+  mudarabah: 'J28',
+  musharakah: 'J28',
+  cooperative: 'J36',
+  welfare: 'J41',
+  project: 'J41',
 };
 
 type FundShape = Pick<Fund, 'fund_type' | 'restricted' | 'treatment' | 'posting'>;
@@ -37,17 +45,13 @@ type FundShape = Pick<Fund, 'fund_type' | 'restricted' | 'treatment' | 'posting'
 /** The account that says how much a fund holds. */
 export function fundKey(f: FundShape): LaterMapping | 'FUND_RESTRICTED_NET' {
   if (f.posting === 'shared') return 'FUND_RESTRICTED_NET';
-  if (f.treatment === 'agency')
-    return (
-      {
-        zakah: 'AGENCY_ZAKAH',
-        sadaqah: 'AGENCY_SADAQAH',
-        waqf: 'AGENCY_WAQF',
-        qard_hasan: 'AGENCY_QARD',
-        general_donation: 'AGENCY_OTHER',
-        grant: 'AGENCY_OTHER',
-      } as const
-    )[f.fund_type];
+  if (f.treatment === 'agency') {
+    if (f.fund_type === 'zakah') return 'AGENCY_ZAKAH';
+    if (f.fund_type === 'sadaqah') return 'AGENCY_SADAQAH';
+    if (f.fund_type === 'waqf') return 'AGENCY_WAQF';
+    if (f.fund_type === 'qard_hasan') return 'AGENCY_QARD';
+    return 'AGENCY_OTHER';
+  }
   if (f.fund_type === 'zakah') return 'FUND_ZAKAH';
   if (f.fund_type === 'waqf') return 'WAQF_CORPUS';
   if (f.fund_type === 'qard_hasan') return 'FUND_QARD';

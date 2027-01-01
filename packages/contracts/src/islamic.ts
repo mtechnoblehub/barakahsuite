@@ -13,6 +13,14 @@ export const ISLAMIC_FUND_TYPES = [
   'qard_hasan',
   'general_donation',
   'grant',
+  'commercial',
+  'owner_capital',
+  'financier',
+  'mudarabah',
+  'musharakah',
+  'cooperative',
+  'welfare',
+  'project',
 ] as const;
 export type IslamicFundType = (typeof ISLAMIC_FUND_TYPES)[number];
 
@@ -71,6 +79,14 @@ export const FUND_TYPE_LABEL: Record<IslamicFundType, string> = {
   qard_hasan: 'Qard Hasan',
   general_donation: 'General donation',
   grant: 'Grant',
+  commercial: 'Commercial',
+  owner_capital: 'Owner capital',
+  financier: 'Financier',
+  mudarabah: 'Mudarabah',
+  musharakah: 'Musharakah',
+  cooperative: 'Cooperative',
+  welfare: 'Welfare',
+  project: 'Project',
 };
 
 /** Whose money a fund holds: the organisation's own fund, or money it holds and passes on for others. */
@@ -165,6 +181,16 @@ export const createIslamicFundSchema = z
     administrator: z.string().trim().max(160).optional(),
     /** whose money it is, when it is held for others */
     ownerName: z.string().trim().max(160).optional(),
+    currency: z.string().trim().length(3).default('NGN'),
+  })
+  .strict();
+
+export const updateIslamicFundSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120).optional(),
+    purpose: z.string().trim().min(3).max(500).optional(),
+    administrator: z.string().trim().max(160).optional(),
+    status: z.enum(['active', 'closed', 'archived']).optional(),
   })
   .strict();
 
@@ -406,6 +432,8 @@ export const WAQF_TXN_TYPES = [
   'impairment',
   'valuation_gain',
   'disposal',
+  'corpus_addition',
+  'income_reinvestment',
 ] as const;
 export type WaqfTxnType = (typeof WAQF_TXN_TYPES)[number];
 

@@ -9,6 +9,8 @@ import type {
   poolTransferSchema,
   quasiEquityMovementSchema,
   recordAumFeeSchema,
+  releasePoolReserveSchema,
+  updateAumHoldingSchema,
 } from '@barakah/contracts';
 import type { z } from 'zod';
 import {
@@ -740,6 +742,111 @@ export class IslamicInstitutionalService {
       );
 
       return { feeId, earnedFeesKobo: nextFees.toString(), entryId: entry.id };
+    });
+  }
+
+  /** FAS 47: Release / drawdown PER (3602) or IRR (3603) reserve to smooth returns or absorb losses. */
+  releasePoolReserve(a: Actor, poolId: string, input: z.infer<typeof releasePoolReserveSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      await this.assertAaoifiProfile(tx);
+      const p = (
+        await tx.query(`SELECT * FROM investment_pools WHERE id = $1 FOR UPDATE`, [poolId])
+      ).rows[0];
+      if (!p) throw fail('POOL_NOT_FOUND', 404, 'Investment pool not found');
+      const amount = BigInt(input.amountKobo);
+      const col = input.reserveKind === 'per' ? 'per_balance_kobo' : 'irr_balance_kobo';
+      const avail = BigInt(p[col]);
+      if (amount > avail) {
+        throw fail(
+          'INSUFFICIENT_RESERVE',
+          409,
+          `${input.reserveKind.toUpperCase()} balance is only ${naira(avail)}`,
+        );
+      }
+
+      const reserveCode = (await accountNumbered(tx, input.reserveKind === 'per' ? '3602' : '3603'))
+        .code;
+      const destCode = (await accountNumbered(tx, '4208')).code;
+      const eventId = randomUUID();
+
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: input.date,
+        sourceType: `pool_${input.reserveKind}_release`,
+        sourceId: eventId,
+        currency: 'NGN',
+        memo: `Release ${input.reserveKind.toUpperCase()} from ${p.code}: ${input.description}`,
+        postedBy: a.userId,
+        journalType: 'J45',
+        lines: [
+          { accountCode: reserveCode, debit: amount },
+          { accountCode: destCode, credit: amount },
+        ],
+      });
+
+      const nextBal = avail - amount;
+      await tx.query(`UPDATE investment_pools SET ${col} = $2, updated_at = now() WHERE id = $1`, [
+        poolId,
+        nextBal.toString(),
+      ]);
+
+      return {
+        poolId,
+        reserveKind: input.reserveKind,
+        remainingKobo: nextBal.toString(),
+        entryId: entry.id,
+      };
+    });
+  }
+
+  /** Close an investment pool once its carrying balance is zero. */
+  closePool(a: Actor, poolId: string) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      await this.assertAaoifiProfile(tx);
+      const p = (
+        await tx.query(
+          `SELECT id, number, carrying_kobo FROM investment_pools WHERE id = $1 FOR UPDATE`,
+          [poolId],
+        )
+      ).rows[0];
+      if (!p) throw fail('POOL_NOT_FOUND', 404, 'Investment pool not found');
+      if (BigInt(p.carrying_kobo) !== 0n) {
+        throw fail('POOL_NOT_EMPTY', 409, `Pool ${p.number} still has non-zero carrying value`);
+      }
+      await tx.query(
+        `UPDATE investment_pools SET status = 'closed', updated_at = now() WHERE id = $1`,
+        [poolId],
+      );
+      return { poolId, status: 'closed' as const };
+    });
+  }
+
+  /** FAS 46: Update off-balance-sheet AUM custody valuation or close holding (zero GL lines). */
+  updateAumHolding(a: Actor, holdingId: string, input: z.infer<typeof updateAumHoldingSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      await this.assertAaoifiProfile(tx);
+      const h = (
+        await tx.query(`SELECT id FROM aum_custody_holdings WHERE id = $1 FOR UPDATE`, [holdingId])
+      ).rows[0];
+      if (!h) throw fail('AUM_NOT_FOUND', 404, 'AUM custody holding not found');
+      await tx.query(
+        `UPDATE aum_custody_holdings
+            SET valuation_kobo = COALESCE($2::bigint, valuation_kobo),
+                valuation_date = COALESCE($3::date, valuation_date),
+                units = COALESCE($4, units),
+                status = COALESCE($5, status),
+                notes = COALESCE($6, notes),
+                updated_at = now()
+          WHERE id = $1`,
+        [
+          holdingId,
+          input.valuationKobo ?? null,
+          input.valuationDate ?? null,
+          input.units ?? null,
+          input.status ?? null,
+          input.notes ?? null,
+        ],
+      );
+      return { holdingId, status: input.status ?? 'active', postedGlLines: 0 };
     });
   }
 }

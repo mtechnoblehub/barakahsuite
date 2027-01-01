@@ -967,4 +967,59 @@ export class FundAccountingService {
       return { owedKobo: (owed - amount).toString(), entryId };
     });
   }
+
+  /** Edit fund metadata/restrictions or close/archive a fund once its balance is zero. */
+  async updateFund(
+    tenantId: string,
+    fundId: string,
+    input: {
+      name?: string;
+      purpose?: string;
+      administrator?: string;
+      status?: 'active' | 'closed' | 'archived';
+    },
+  ) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const f = (
+        await tx.query<{ id: string; name: string; current_balance_kobo: string }>(
+          `SELECT id, name, current_balance_kobo::text FROM islamic_funds WHERE id = $1 FOR UPDATE`,
+          [fundId],
+        )
+      ).rows[0];
+      if (!f) throw fail('FUND_NOT_FOUND', 404, 'Fund not found');
+      if (
+        (input.status === 'closed' || input.status === 'archived') &&
+        BigInt(f.current_balance_kobo) !== 0n
+      ) {
+        throw fail(
+          'FUND_NOT_EMPTY',
+          409,
+          `Cannot close or archive ${f.name} while it still holds a non-zero balance`,
+        );
+      }
+      await tx.query(
+        `UPDATE islamic_funds
+            SET name = COALESCE($2, name),
+                purpose = COALESCE($3, purpose),
+                administrator = COALESCE($4, administrator),
+                status = COALESCE($5, status)
+          WHERE id = $1`,
+        [
+          fundId,
+          input.name ?? null,
+          input.purpose ?? null,
+          input.administrator ?? null,
+          input.status ?? null,
+        ],
+      );
+      await this.log(
+        tx,
+        'fund.updated',
+        'islamic_fund',
+        fundId,
+        `Updated fund ${input.name ?? f.name}`,
+      );
+      return { id: fundId, status: input.status ?? 'active' };
+    });
+  }
 }

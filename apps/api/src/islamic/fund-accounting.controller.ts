@@ -21,6 +21,7 @@ import {
   rescheduleQardSchema,
   setUpFundAccountsSchema,
   settleQardReceivedSchema,
+  updateIslamicFundSchema,
   waiveQardSchema,
 } from '@barakah/contracts';
 import { z } from 'zod';
@@ -157,6 +158,12 @@ export class FundAccountingController {
       id,
       check(bringIntoBooksSchema, body).date,
     );
+  }
+
+  @Patch('funds/:id')
+  @RequirePermission('islamic:fund:edit')
+  updateFund(@Param('id', uuid) id: string, @Body() body: unknown) {
+    return this.funds.updateFund(actor().tenantId, id, check(updateIslamicFundSchema, body));
   }
 
   @Get('qard-received')

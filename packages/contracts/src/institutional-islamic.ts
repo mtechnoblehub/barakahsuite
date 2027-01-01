@@ -99,3 +99,22 @@ export const recordAumFeeSchema = z
     description: z.string().trim().min(3).max(300),
   })
   .strict();
+
+export const releasePoolReserveSchema = z
+  .object({
+    reserveKind: z.enum(['per', 'irr']),
+    date,
+    amountKobo: kobo,
+    description: z.string().trim().min(3).max(300),
+  })
+  .strict();
+
+export const updateAumHoldingSchema = z
+  .object({
+    valuationKobo: koboOrZero.optional(),
+    valuationDate: date.optional(),
+    units: z.coerce.number().min(0).optional(),
+    status: z.enum(['active', 'closed']).optional(),
+    notes: z.string().trim().max(1000).optional(),
+  })
+  .strict();

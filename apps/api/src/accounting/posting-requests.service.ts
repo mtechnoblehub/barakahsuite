@@ -35,6 +35,7 @@ export const REQUEST_LABELS = {
   discontinued_operation: 'Part of the business being given up',
   ar_ap_offset: 'Customer/supplier set-off',
   customer_refund: 'Customer refund',
+  cooperative_withdrawal: 'Cooperative member withdrawal',
 } as const;
 export type RequestKind = keyof typeof REQUEST_LABELS;
 
@@ -61,6 +62,7 @@ const PERMISSION: Record<RequestKind, string> = {
   discontinued_operation: 'accounting:period:approve',
   ar_ap_offset: 'accounting:payment:approve',
   customer_refund: 'accounting:payment:approve',
+  cooperative_withdrawal: 'accounting:payment:approve',
 };
 
 type Run = (tx: Tx, a: Actor, payload: never) => Promise<object>;

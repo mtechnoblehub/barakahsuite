@@ -2344,6 +2344,47 @@ export class IslamicService {
       );
     }
 
+    if (input.txnType === 'corpus_addition') {
+      const entryId = await post([
+        { ...money, debit: amount },
+        { accountKey: fundKey(fund), credit: amount },
+      ]);
+      await tx.query(
+        `UPDATE waqf_assets SET book_value_kobo = book_value_kobo + $2::bigint WHERE id = $1`,
+        [w.id, amount.toString()],
+      );
+      await change('waqf_corpus_addition', amount, entryId);
+      return entryId;
+    }
+
+    if (input.txnType === 'income_reinvestment') {
+      if (!own) {
+        throw fail(
+          'OWN_WAQF_ONLY',
+          422,
+          'Income reinvestment into corpus applies only to own governed Waqf funds',
+        );
+      }
+      const left = await waqfIncomeLeft(tx, fund.id);
+      if (amount > left) {
+        throw fail(
+          'INSUFFICIENT_WAQF_INCOME',
+          409,
+          `Only ${formatKoboLabel(left)} of Waqf income is available to reinvest into corpus.`,
+        );
+      }
+      await ensureMapped(tx, tenantId, ['WAQF_INCOME_FUND']);
+      const entryId = await post([
+        { accountKey: 'WAQF_INCOME_FUND', debit: amount },
+        { accountKey: fundKey(fund), credit: amount },
+      ]);
+      await tx.query(
+        `UPDATE waqf_assets SET book_value_kobo = book_value_kobo + $2::bigint WHERE id = $1`,
+        [w.id, amount.toString()],
+      );
+      return entryId;
+    }
+
     if (!own || book === 0n)
       throw fail('NO_BOOK_VALUE', 409, 'The books carry no value for this asset to change.');
     const asset = await this.waqfAssetKey(tx, tenantId, w.asset_type);

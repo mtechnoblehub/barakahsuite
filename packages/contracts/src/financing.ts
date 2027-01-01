@@ -455,6 +455,28 @@ export const FINANCING_TYPES = {
       },
     },
   },
+  non_interest_pension: {
+    label: 'Non-interest pension',
+    received: {
+      label: 'Employer / employee pension obligations',
+      amountLabel: 'Agreed contribution schedule',
+      carry: 'PENSION_PAYABLE',
+      events: {
+        accrue: move('Accrue pension contribution', 'EMPLOYER_PENSION_EXPENSE', 'CARRY', {
+          carry: 1,
+        }),
+        remit: move('Remit to PFA', 'CARRY', 'MONEY', { carry: -1 }),
+      },
+    },
+    provided: {
+      label: 'Pension fund investment / referral',
+      amountLabel: 'Contribution amount',
+      carry: 'FUND_INVESTMENT',
+      events: {
+        ...invest('INVESTMENT_INCOME'),
+      },
+    },
+  },
   takaful: {
     label: 'Takaful cover',
     provided: {
