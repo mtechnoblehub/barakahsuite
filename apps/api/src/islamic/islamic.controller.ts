@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Res,
 } from '@nestjs/common';
 import { z } from 'zod';
@@ -18,17 +19,21 @@ import {
   createIslamicCampaignSchema,
   createIslamicDonorSchema,
   createIslamicFundSchema,
+  createQardApplicationSchema,
   createQardHasanLoanSchema,
   createWaqfAssetSchema,
   createZakahAssessmentSchema,
   decideDisbursementSchema,
   decidePurificationSchema,
+  decideQardApplicationSchema,
+  disburseQardApplicationSchema,
   recordDonationSchema,
   recordPurificationEntrySchema,
   recordQardHasanRepaymentSchema,
   recordWaqfTransactionSchema,
   recordZakahPaymentSchema,
   reverseZakahPaymentSchema,
+  updateQardHardshipSchema,
   updateWaqfAssetSchema,
   updateZakahSettingsSchema,
 } from '@barakah/contracts';
@@ -346,6 +351,49 @@ export class IslamicController {
 
   // ---------------------------------------------------------------- Qard Hasan
 
+  @Get('qard-hasan/applications')
+  @RequirePermission('islamic:qard_hasan:read')
+  listQardApplications() {
+    return this.islamic.listQardApplications(actor().tenantId);
+  }
+
+  @Post('qard-hasan/applications')
+  @RequirePermission('islamic:qard_hasan:create')
+  createQardApplication(@Body() body: unknown) {
+    const data = check(
+      createQardApplicationSchema.safeParse(body ?? {}),
+      'Invalid Qard Hasan application.',
+    );
+    const who = actor();
+    return this.islamic.createQardApplication(who.tenantId, who.userId, data);
+  }
+
+  @Post('qard-hasan/applications/:id/decide')
+  @HttpCode(200)
+  @RequirePermission('islamic:qard_hasan:create')
+  decideQardApplication(@Param('id', uuid) id: string, @Body() body: unknown) {
+    const data = check(decideQardApplicationSchema.safeParse(body ?? {}), 'Invalid decision.');
+    const who = actor();
+    return this.islamic.decideQardApplication(who.tenantId, who.userId, id, data);
+  }
+
+  @Post('qard-hasan/applications/:id/disburse')
+  @RequirePermission('islamic:qard_hasan:create')
+  disburseQardApplication(@Param('id', uuid) id: string, @Body() body: unknown) {
+    const data = check(
+      disburseQardApplicationSchema.safeParse(body ?? {}),
+      'Invalid disbursement details.',
+    );
+    const who = actor();
+    return this.islamic.disburseQardApplication(who.tenantId, who.userId, id, data);
+  }
+
+  @Get('qard-hasan/analytics')
+  @RequirePermission('islamic:qard_hasan:read')
+  qardAnalytics(@Query('asOf') asOf?: string) {
+    return this.islamic.qardAnalytics(actor().tenantId, asOf);
+  }
+
   @Get('qard-hasan')
   @RequirePermission('islamic:qard_hasan:read')
   listQardHasan() {
@@ -360,6 +408,15 @@ export class IslamicController {
     return this.islamic.createQardHasanLoan(who.tenantId, who.userId, data);
   }
 
+  @Post('qard-hasan/:id/hardship')
+  @HttpCode(200)
+  @RequirePermission('islamic:qard_hasan:create')
+  updateQardHardship(@Param('id', uuid) id: string, @Body() body: unknown) {
+    const data = check(updateQardHardshipSchema.safeParse(body ?? {}), 'Invalid hardship update.');
+    const who = actor();
+    return this.islamic.updateQardHardship(who.tenantId, who.userId, id, data);
+  }
+
   @Post('qard-hasan/:id/repayments')
   @RequirePermission('islamic:qard_hasan:create')
   recordQardRepayment(@Param('id', uuid) id: string, @Body() body: unknown) {
@@ -369,6 +426,18 @@ export class IslamicController {
     );
     const who = actor();
     return this.islamic.recordQardHasanRepayment(who.tenantId, who.userId, id, data);
+  }
+
+  @Get('zakah/statement')
+  @RequirePermission('islamic:zakah:read')
+  zakahStatement(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.islamic.zakahStatement(actor().tenantId, from, to);
+  }
+
+  @Get('waqf/statement')
+  @RequirePermission('islamic:waqf:read')
+  waqfStatement(@Query('from') from?: string, @Query('to') to?: string) {
+    return this.islamic.waqfStatement(actor().tenantId, from, to);
   }
 
   // ---------------------------------------------------------------- Zakah Remittances, Takaful & Contracts

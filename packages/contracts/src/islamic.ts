@@ -106,6 +106,9 @@ export const updateZakahSettingsSchema = z
     rateBps: z.coerce.number().int().min(1).max(1000).optional(),
     accrualEnabled: z.boolean().optional(),
     defaultBeneficiaryId: z.string().uuid().nullable().optional(),
+    nisabOverrideKobo: kobo.nullable().optional(),
+    nisabOverrideReason: z.string().trim().max(300).nullable().optional(),
+    hawlStartDate: isoDate.nullable().optional(),
   })
   .strict();
 
@@ -730,3 +733,43 @@ export const settleQardReceivedSchema = z
     message: 'Say how the lender agreed to forgive it',
     path: ['note'],
   });
+
+export const createQardApplicationSchema = z
+  .object({
+    beneficiaryId: z.string().uuid(),
+    fundId: z.string().uuid().optional(),
+    requestedKobo: positive('Requested amount must be greater than zero'),
+    tenureMonths: z.coerce.number().int().min(1).max(120),
+    purpose: z.string().trim().min(3).max(500),
+    eligibilityScore: z.coerce.number().int().min(0).max(100).optional(),
+    eligibilityNotes: z.string().trim().max(500).optional(),
+    guarantorName: z.string().trim().max(150).optional(),
+    guarantorPhone: z.string().trim().max(40).optional(),
+  })
+  .strict();
+
+export const decideQardApplicationSchema = z
+  .object({
+    decision: z.enum(['under_review', 'approved', 'rejected']),
+    eligibilityScore: z.coerce.number().int().min(0).max(100).optional(),
+    decisionNote: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+export const disburseQardApplicationSchema = z
+  .object({
+    disbursedDate: isoDate,
+    firstDueDate: isoDate,
+    method: z.enum(['cash', 'bank_transfer']).default('bank_transfer'),
+    bankAccountId: z.string().uuid().optional(),
+    fundId: z.string().uuid().optional(),
+  })
+  .strict();
+
+export const updateQardHardshipSchema = z
+  .object({
+    hardshipStatus: z.enum(['none', 'requested', 'approved_deferral', 'waived_to_sadaqah']),
+    reason: z.string().trim().min(3).max(500).optional(),
+    deferredUntil: isoDate.nullable().optional(),
+  })
+  .strict();

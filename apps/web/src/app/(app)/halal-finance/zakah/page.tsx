@@ -26,6 +26,7 @@ import { useSession } from '@/lib/session';
 import { ExportRows, nairaCell } from '@/components/list-export';
 import { useBanks } from '@/components/foundation/fund-fields';
 import { Actions, formStyle } from '@/components/foundation/forms';
+import { ZakahHawlAndStatementPanel } from '@/components/islamic/tier3a-panels';
 import { lagosToday } from '@/lib/invoice-form';
 
 interface ZakahOverview {
@@ -44,6 +45,17 @@ interface ZakahOverview {
     hawl_month_hijri: number;
     rate_bps: number;
     accrual_enabled: boolean;
+  };
+  hawlTracker?: {
+    hawlStartDate: string | null;
+    daysElapsed: number;
+    lunarYearDays: number;
+    daysRemaining: number;
+    hawlComplete: boolean;
+    estimatedDueDate: string | null;
+    effectiveNisabKobo: string;
+    nisabSource: 'tenant_override' | 'platform_rate';
+    nisabOverrideReason: string | null;
   };
   assessments: Array<{
     id: string;
@@ -910,6 +922,7 @@ export default function ZakahPage() {
           </div>
         </form>
       </Modal>
+      <ZakahHawlAndStatementPanel hawlTracker={q.data?.hawlTracker} />
     </>
   );
 }

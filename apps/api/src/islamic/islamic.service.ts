@@ -8,12 +8,15 @@ import {
   type createIslamicCampaignSchema,
   type createIslamicDonorSchema,
   type createIslamicFundSchema,
+  type createQardApplicationSchema,
   type createQardHasanLoanSchema,
   type createWaqfAssetSchema,
   type updateWaqfAssetSchema,
   type createZakahAssessmentSchema,
   type decideDisbursementSchema,
   type decidePurificationSchema,
+  type decideQardApplicationSchema,
+  type disburseQardApplicationSchema,
   type recordDonationSchema,
   type recordPurificationEntrySchema,
   type recordQardHasanRepaymentSchema,
@@ -21,6 +24,7 @@ import {
   type FundTreatment,
   type recordZakahPaymentSchema,
   type reverseZakahPaymentSchema,
+  type updateQardHardshipSchema,
   type updateZakahSettingsSchema,
   type IslamicFundType,
   type JournalType,
@@ -774,15 +778,58 @@ export class IslamicService {
         `SELECT id, assessment_id, amount_kobo::text, paid_date::text, method, recipient_name, notes, reversed_at::text, reverse_reason
            FROM zakah_payments ORDER BY paid_date DESC, created_at DESC`,
       );
+      const settingsRow = settingsQ.rows[0] ?? {
+        nisab_standard: 'gold',
+        calculation_method: 'net_zakatable_assets',
+        hawl_day_hijri: 1,
+        hawl_month_hijri: 9,
+        rate_bps: 250,
+        accrual_enabled: true,
+        nisab_override_kobo: null,
+        nisab_override_reason: null,
+        hawl_start_date: null,
+        last_hawl_completed_date: null,
+      };
+      const std = (settingsRow.nisab_standard as string) ?? 'gold';
+      const platformNisab = nisabQ.rows.find((r) => r.standard === std)?.nisab_kobo ?? '892500000';
+      const effectiveNisabKobo =
+        settingsRow.nisab_override_kobo != null
+          ? String(settingsRow.nisab_override_kobo)
+          : platformNisab;
+      const hawlStart =
+        settingsRow.hawl_start_date instanceof Date
+          ? settingsRow.hawl_start_date.toISOString().slice(0, 10)
+          : settingsRow.hawl_start_date
+            ? String(settingsRow.hawl_start_date).slice(0, 10)
+            : null;
+      const todayMs = Date.now();
+      let daysElapsed = 0;
+      let daysRemaining = 354;
+      let hawlComplete = false;
+      let estimatedDueDate: string | null = null;
+      if (hawlStart) {
+        const startMs = Date.parse(`${hawlStart}T00:00:00Z`);
+        daysElapsed = Math.max(0, Math.floor((todayMs - startMs) / 86_400_000));
+        daysRemaining = Math.max(0, 354 - daysElapsed);
+        hawlComplete = daysElapsed >= 354;
+        estimatedDueDate = new Date(startMs + 354 * 86_400_000).toISOString().slice(0, 10);
+      }
       return {
         nisabRates: nisabQ.rows,
-        settings: settingsQ.rows[0] ?? {
-          nisab_standard: 'gold',
-          calculation_method: 'net_zakatable_assets',
-          hawl_day_hijri: 1,
-          hawl_month_hijri: 9,
-          rate_bps: 250,
-          accrual_enabled: true,
+        settings: settingsRow,
+        hawlTracker: {
+          hawlStartDate: hawlStart,
+          daysElapsed,
+          lunarYearDays: 354,
+          daysRemaining,
+          hawlComplete,
+          estimatedDueDate,
+          effectiveNisabKobo,
+          nisabSource:
+            settingsRow.nisab_override_kobo != null
+              ? ('tenant_override' as const)
+              : ('platform_rate' as const),
+          nisabOverrideReason: (settingsRow.nisab_override_reason as string | null) ?? null,
         },
         assessments: assessmentsQ.rows,
         payments: paymentsQ.rows,
@@ -795,10 +842,12 @@ export class IslamicService {
       await tx.query(
         `INSERT INTO zakah_settings (
            tenant_id, nisab_standard, calculation_method, hawl_day_hijri, hawl_month_hijri,
-           rate_bps, accrual_enabled, default_beneficiary_id
+           rate_bps, accrual_enabled, default_beneficiary_id,
+           nisab_override_kobo, nisab_override_reason, hawl_start_date
          ) VALUES (
            $1, COALESCE($2, 'gold'), COALESCE($3, 'net_zakatable_assets'),
-           COALESCE($4, 1), COALESCE($5, 9), COALESCE($6, 250), COALESCE($7, true), $8
+           COALESCE($4, 1), COALESCE($5, 9), COALESCE($6, 250), COALESCE($7, true), $8,
+           $10::bigint, $11, $12::date
          )
          ON CONFLICT (tenant_id) DO UPDATE SET
            nisab_standard = COALESCE($2, zakah_settings.nisab_standard),
@@ -808,6 +857,9 @@ export class IslamicService {
            rate_bps = COALESCE($6, zakah_settings.rate_bps),
            accrual_enabled = COALESCE($7, zakah_settings.accrual_enabled),
            default_beneficiary_id = CASE WHEN $9::boolean THEN $8 ELSE zakah_settings.default_beneficiary_id END,
+           nisab_override_kobo = CASE WHEN $13::boolean THEN $10::bigint ELSE zakah_settings.nisab_override_kobo END,
+           nisab_override_reason = CASE WHEN $14::boolean THEN $11 ELSE zakah_settings.nisab_override_reason END,
+           hawl_start_date = CASE WHEN $15::boolean THEN $12::date ELSE zakah_settings.hawl_start_date END,
            updated_at = now()`,
         [
           tenantId,
@@ -819,6 +871,12 @@ export class IslamicService {
           input.accrualEnabled ?? null,
           input.defaultBeneficiaryId ?? null,
           input.defaultBeneficiaryId !== undefined,
+          input.nisabOverrideKobo ?? null,
+          input.nisabOverrideReason ?? null,
+          input.hawlStartDate ?? null,
+          input.nisabOverrideKobo !== undefined,
+          input.nisabOverrideReason !== undefined,
+          input.hawlStartDate !== undefined,
         ],
       );
       await this.audit.record(tx, {
@@ -838,8 +896,12 @@ export class IslamicService {
     input: z.infer<typeof createZakahAssessmentSchema>,
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
-      const settingsQ = await tx.query<{ rate_bps: number; nisab_standard: string }>(
-        `SELECT rate_bps, nisab_standard FROM zakah_settings WHERE tenant_id = $1`,
+      const settingsQ = await tx.query<{
+        rate_bps: number;
+        nisab_standard: string;
+        nisab_override_kobo: string | null;
+      }>(
+        `SELECT rate_bps, nisab_standard, nisab_override_kobo::text FROM zakah_settings WHERE tenant_id = $1`,
         [tenantId],
       );
       const rateBps = settingsQ.rows[0]?.rate_bps ?? 250;
@@ -850,7 +912,9 @@ export class IslamicService {
           WHERE standard = $1 ORDER BY effective_date DESC, created_at DESC LIMIT 1`,
         [standard],
       );
-      const nisabKobo = BigInt(nisabQ.rows[0]?.nisab_kobo ?? '892500000');
+      const nisabKobo = BigInt(
+        settingsQ.rows[0]?.nisab_override_kobo ?? nisabQ.rows[0]?.nisab_kobo ?? '892500000',
+      );
 
       let cashKobo = BigInt(input.cashAndBankKobo ?? '0');
       let recvKobo = BigInt(input.receivablesKobo ?? '0');
@@ -2634,6 +2698,443 @@ export class IslamicService {
         [loanId, amount.toString(), nextStatus],
       );
       return { id, status: nextStatus, outstandingKobo: left.toString() };
+    });
+  }
+
+  // ---------------------------------------------------------------- Tier 3A: Qard Hasan Intake, Hardship, Ageing & Liquidity
+
+  async listQardApplications(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const rows = (
+        await tx.query(
+          `SELECT a.*, b.name AS beneficiary_name, f.name AS fund_name
+             FROM qard_hasan_applications a
+             JOIN islamic_beneficiaries b ON b.id = a.beneficiary_id AND b.tenant_id = a.tenant_id
+             LEFT JOIN islamic_funds f ON f.id = a.fund_id AND f.tenant_id = a.tenant_id
+            ORDER BY a.created_at DESC`,
+        )
+      ).rows;
+      return {
+        applications: rows.map((r) => ({
+          id: r.id as string,
+          applicationNo: r.application_no as string,
+          beneficiaryId: r.beneficiary_id as string,
+          beneficiaryName: r.beneficiary_name as string,
+          fundId: (r.fund_id as string | null) ?? null,
+          fundName: (r.fund_name as string | null) ?? null,
+          requestedKobo: String(r.requested_kobo),
+          tenureMonths: Number(r.tenure_months),
+          purpose: r.purpose as string,
+          eligibilityScore: r.eligibility_score != null ? Number(r.eligibility_score) : null,
+          eligibilityNotes: (r.eligibility_notes as string | null) ?? null,
+          guarantorName: (r.guarantor_name as string | null) ?? null,
+          guarantorPhone: (r.guarantor_phone as string | null) ?? null,
+          status: r.status as string,
+          decisionNote: (r.decision_note as string | null) ?? null,
+          loanId: (r.loan_id as string | null) ?? null,
+          createdAt: String(r.created_at),
+        })),
+      };
+    });
+  }
+
+  async createQardApplication(
+    tenantId: string,
+    userId: string,
+    input: z.infer<typeof createQardApplicationSchema>,
+  ) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const ben = (
+        await tx.query(`SELECT id FROM islamic_beneficiaries WHERE id = $1`, [input.beneficiaryId])
+      ).rows[0];
+      if (!ben) throw fail('BENEFICIARY_NOT_FOUND', 404, 'Beneficiary not found.');
+      const seq = Number(
+        (await tx.query<{ n: string }>(`SELECT count(*)::text AS n FROM qard_hasan_applications`))
+          .rows[0]!.n,
+      );
+      const applicationNo = `QHA-${String(seq + 1).padStart(4, '0')}`;
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO qard_hasan_applications
+           (id, tenant_id, application_no, beneficiary_id, fund_id, requested_kobo, tenure_months,
+            purpose, eligibility_score, eligibility_notes, guarantor_name, guarantor_phone, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [
+          id,
+          tenantId,
+          applicationNo,
+          input.beneficiaryId,
+          input.fundId ?? null,
+          input.requestedKobo,
+          input.tenureMonths,
+          input.purpose,
+          input.eligibilityScore ?? null,
+          input.eligibilityNotes ?? null,
+          input.guarantorName ?? null,
+          input.guarantorPhone ?? null,
+          userId,
+        ],
+      );
+      return { id, applicationNo, status: 'submitted' as const };
+    });
+  }
+
+  async decideQardApplication(
+    tenantId: string,
+    userId: string,
+    id: string,
+    input: z.infer<typeof decideQardApplicationSchema>,
+  ) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const app = (
+        await tx.query(
+          `SELECT id, status, application_no FROM qard_hasan_applications WHERE id = $1 FOR UPDATE`,
+          [id],
+        )
+      ).rows[0];
+      if (!app) throw fail('NOT_FOUND', 404, 'Qard Hasan application not found.');
+      if (app.status === 'disbursed')
+        throw fail('ALREADY_DISBURSED', 409, 'Disbursed applications cannot be changed.');
+      await tx.query(
+        `UPDATE qard_hasan_applications
+            SET status = $2,
+                eligibility_score = COALESCE($3, eligibility_score),
+                decision_note = COALESCE($4, decision_note),
+                decided_by = $5,
+                decided_at = now(),
+                updated_at = now()
+          WHERE id = $1`,
+        [id, input.decision, input.eligibilityScore ?? null, input.decisionNote ?? null, userId],
+      );
+      await this.audit.record(tx, {
+        module: 'islamic',
+        action: `qard_application.${input.decision}`,
+        category: 'financial',
+        entityType: 'qard_hasan_application',
+        entityId: id,
+        summary: `${app.application_no} marked ${input.decision}`,
+      });
+      return { id, status: input.decision };
+    });
+  }
+
+  async disburseQardApplication(
+    tenantId: string,
+    userId: string,
+    id: string,
+    input: z.infer<typeof disburseQardApplicationSchema>,
+  ) {
+    const app = await this.db.forTenant(tenantId, async (tx) => {
+      const row = (await tx.query(`SELECT * FROM qard_hasan_applications WHERE id = $1`, [id]))
+        .rows[0];
+      if (!row) throw fail('NOT_FOUND', 404, 'Qard Hasan application not found.');
+      if (row.status !== 'approved')
+        throw fail('NOT_APPROVED', 409, 'Only approved Qard Hasan applications can be disbursed.');
+      return row;
+    });
+
+    const loan = await this.createQardHasanLoan(tenantId, userId, {
+      beneficiaryId: app.beneficiary_id as string,
+      fundId: input.fundId ?? ((app.fund_id as string | null) || undefined),
+      principalKobo: String(app.requested_kobo),
+      tenureMonths: Number(app.tenure_months),
+      disbursedDate: input.disbursedDate,
+      firstDueDate: input.firstDueDate,
+      purpose: app.purpose as string,
+      disbursementMethod: input.method,
+    });
+
+    await this.db.forTenant(tenantId, async (tx) => {
+      await tx.query(
+        `UPDATE qard_hasan_applications
+            SET status = 'disbursed', loan_id = $2, updated_at = now()
+          WHERE id = $1`,
+        [id, loan.id],
+      );
+    });
+    return {
+      applicationId: id,
+      loanId: loan.id,
+      loanNo: loan.loanNo,
+      status: 'disbursed' as const,
+    };
+  }
+
+  async updateQardHardship(
+    tenantId: string,
+    userId: string,
+    loanId: string,
+    input: z.infer<typeof updateQardHardshipSchema>,
+  ) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const loan = (
+        await tx.query(
+          `SELECT id, loan_no, status FROM qard_hasan_loans WHERE id = $1 FOR UPDATE`,
+          [loanId],
+        )
+      ).rows[0];
+      if (!loan) throw fail('NOT_FOUND', 404, 'Qard Hasan loan not found.');
+      if (loan.status !== 'active')
+        throw fail('LOAN_NOT_ACTIVE', 409, 'Hardship status can only be changed on active loans.');
+      await tx.query(
+        `UPDATE qard_hasan_loans
+            SET hardship_status = $2,
+                hardship_reason = $3,
+                hardship_deferred_until = $4::date,
+                hardship_updated_at = now()
+          WHERE id = $1`,
+        [loanId, input.hardshipStatus, input.reason ?? null, input.deferredUntil ?? null],
+      );
+      await this.audit.record(tx, {
+        module: 'islamic',
+        action: 'qard_loan.hardship_updated',
+        category: 'financial',
+        entityType: 'qard_hasan_loan',
+        entityId: loanId,
+        summary: `${loan.loan_no} hardship -> ${input.hardshipStatus}`,
+      });
+      return {
+        loanId,
+        hardshipStatus: input.hardshipStatus,
+        deferredUntil: input.deferredUntil ?? null,
+      };
+    });
+  }
+
+  async qardAnalytics(tenantId: string, asOf?: string) {
+    const refDate = asOf ?? new Date().toISOString().slice(0, 10);
+    const refMs = Date.parse(`${refDate}T00:00:00Z`);
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [loansQ, fundsQ, pendingAppsQ] = await Promise.all([
+        tx.query(
+          `SELECT id, loan_no, principal_kobo::text, repaid_kobo::text, status,
+                  schedule, hardship_status, hardship_deferred_until::text
+             FROM qard_hasan_loans`,
+        ),
+        tx.query<{ bal: string }>(
+          `SELECT COALESCE(SUM(current_balance_kobo), 0)::text AS bal
+             FROM islamic_funds
+            WHERE fund_type = 'qard_hasan' AND status = 'active'`,
+        ),
+        tx.query<{ pending: string; cnt: string }>(
+          `SELECT COALESCE(SUM(requested_kobo), 0)::text AS pending, count(*)::text AS cnt
+             FROM qard_hasan_applications
+            WHERE status = 'approved'`,
+        ),
+      ]);
+
+      let totalDisbursed = 0n;
+      let totalRepaid = 0n;
+      let activeOutstanding = 0n;
+      let current = 0n;
+      let days1To30 = 0n;
+      let days31To60 = 0n;
+      let days61To90 = 0n;
+      let days90Plus = 0n;
+      let hardshipLoansCount = 0;
+
+      for (const l of loansQ.rows) {
+        const principal = BigInt(l.principal_kobo as string);
+        const repaid = BigInt(l.repaid_kobo as string);
+        totalDisbursed += principal;
+        totalRepaid += repaid;
+        if (l.status !== 'active') continue;
+
+        const outstanding = principal > repaid ? principal - repaid : 0n;
+        activeOutstanding += outstanding;
+        if (l.hardship_status && l.hardship_status !== 'none') hardshipLoansCount += 1;
+
+        const deferredUntil = l.hardship_deferred_until as string | null;
+        if (deferredUntil && deferredUntil >= refDate) {
+          current += outstanding;
+          continue;
+        }
+
+        const sched = Array.isArray(l.schedule)
+          ? (l.schedule as Array<{ dueDate?: string; amountDueKobo?: string; amountKobo?: string }>)
+          : [];
+        let remainingRepaid = repaid;
+        for (const inst of sched) {
+          const amt = BigInt(inst.amountDueKobo ?? inst.amountKobo ?? '0');
+          if (remainingRepaid >= amt) {
+            remainingRepaid -= amt;
+            continue;
+          }
+          const unpaidPart = amt - remainingRepaid;
+          remainingRepaid = 0n;
+          const due = inst.dueDate;
+          if (!due || due >= refDate) {
+            current += unpaidPart;
+          } else {
+            const daysLate = Math.floor((refMs - Date.parse(`${due}T00:00:00Z`)) / 86_400_000);
+            if (daysLate <= 30) days1To30 += unpaidPart;
+            else if (daysLate <= 60) days31To60 += unpaidPart;
+            else if (daysLate <= 90) days61To90 += unpaidPart;
+            else days90Plus += unpaidPart;
+          }
+        }
+      }
+
+      const fundBalance = BigInt(fundsQ.rows[0]?.bal ?? '0');
+      const pendingCommitments = BigInt(pendingAppsQ.rows[0]?.pending ?? '0');
+      const availableCapacity =
+        fundBalance > pendingCommitments ? fundBalance - pendingCommitments : 0n;
+      const overdueTotal = days1To30 + days31To60 + days61To90 + days90Plus;
+
+      return {
+        asOf: refDate,
+        ageing: {
+          currentKobo: current.toString(),
+          days1To30Kobo: days1To30.toString(),
+          days31To60Kobo: days31To60.toString(),
+          days61To90Kobo: days61To90.toString(),
+          days90PlusKobo: days90Plus.toString(),
+          overdueTotalKobo: overdueTotal.toString(),
+        },
+        liquidity: {
+          fundBalanceKobo: fundBalance.toString(),
+          totalDisbursedKobo: totalDisbursed.toString(),
+          totalRepaidKobo: totalRepaid.toString(),
+          activeOutstandingKobo: activeOutstanding.toString(),
+          hardshipLoansCount,
+          approvedPendingApplicationsCount: Number(pendingAppsQ.rows[0]?.cnt ?? '0'),
+          pendingApprovedCommitmentsKobo: pendingCommitments.toString(),
+          availableCapacityKobo: availableCapacity.toString(),
+        },
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------- Tier 3A: Dedicated Zakah & Waqf Financial Statements
+
+  async zakahStatement(tenantId: string, from?: string, to?: string) {
+    const start = from ?? `${new Date().getUTCFullYear()}-01-01`;
+    const end = to ?? new Date().toISOString().slice(0, 10);
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [assessmentsQ, paymentsQ, disbQ, fundQ] = await Promise.all([
+        tx.query(
+          `SELECT id, assessment_no, assessment_date::text, hijri_year, zakatable_base_kobo::text,
+                  zakah_due_kobo::text, paid_kobo::text, status, payer
+             FROM zakah_assessments
+            WHERE assessment_date BETWEEN $1::date AND $2::date
+            ORDER BY assessment_date DESC`,
+          [start, end],
+        ),
+        tx.query<{ paid: string }>(
+          `SELECT COALESCE(SUM(amount_kobo), 0)::text AS paid
+             FROM zakah_payments
+            WHERE reversed_at IS NULL AND paid_date BETWEEN $1::date AND $2::date`,
+          [start, end],
+        ),
+        tx.query<{ asnaf: string; total: string }>(
+          `SELECT COALESCE(b.category, 'general_welfare') AS asnaf,
+                  COALESCE(SUM(d.amount_kobo), 0)::text AS total
+             FROM islamic_disbursements d
+             JOIN islamic_funds f ON f.id = d.fund_id AND f.tenant_id = d.tenant_id
+             LEFT JOIN islamic_beneficiaries b ON b.id = d.beneficiary_id AND b.tenant_id = d.tenant_id
+            WHERE f.fund_type = 'zakah'
+              AND d.status = 'paid'
+              AND d.disbursement_date BETWEEN $1::date AND $2::date
+            GROUP BY 1`,
+          [start, end],
+        ),
+        tx.query<{ bal: string }>(
+          `SELECT COALESCE(SUM(current_balance_kobo), 0)::text AS bal
+             FROM islamic_funds
+            WHERE fund_type = 'zakah'`,
+        ),
+      ]);
+
+      const byAsnaf: Record<string, string> = Object.fromEntries(ZAKAH_ASNAF.map((a) => [a, '0']));
+      let totalAsnafDisbursed = 0n;
+      for (const r of disbQ.rows) {
+        const amt = BigInt(r.total);
+        if (r.asnaf in byAsnaf) byAsnaf[r.asnaf] = (BigInt(byAsnaf[r.asnaf]!) + amt).toString();
+        totalAsnafDisbursed += amt;
+      }
+      const amilKobo = BigInt(byAsnaf.amil ?? '0');
+      const amilShareBp =
+        totalAsnafDisbursed > 0n ? Number((amilKobo * 10_000n) / totalAsnafDisbursed) : 0;
+
+      const totalAssessed = assessmentsQ.rows.reduce(
+        (acc, a) => acc + BigInt(a.zakah_due_kobo as string),
+        0n,
+      );
+      const totalPaid = BigInt(paymentsQ.rows[0]?.paid ?? '0');
+
+      return {
+        period: { from: start, to: end },
+        standard: 'AAOIFI FAS 9 (Zakah)',
+        totalAssessedKobo: totalAssessed.toString(),
+        totalPaymentsKobo: totalPaid.toString(),
+        totalFundDisbursedKobo: totalAsnafDisbursed.toString(),
+        closingZakahFundBalanceKobo: fundQ.rows[0]?.bal ?? '0',
+        asnafBreakdown: byAsnaf,
+        amilShareBp,
+        amilWithinCap: amilShareBp <= 1250,
+        assessments: assessmentsQ.rows,
+      };
+    });
+  }
+
+  async waqfStatement(tenantId: string, from?: string, to?: string) {
+    const start = from ?? `${new Date().getUTCFullYear()}-01-01`;
+    const end = to ?? new Date().toISOString().slice(0, 10);
+    return this.db.forTenant(tenantId, async (tx) => {
+      const [assetsQ, txnsQ] = await Promise.all([
+        tx.query(
+          `SELECT id, asset_code, name, asset_type, capital_value_kobo::text,
+                  purpose, acquired_date::text, status
+             FROM waqf_assets
+            ORDER BY created_at DESC`,
+        ),
+        tx.query<{ txn_type: string; total: string }>(
+          `SELECT txn_type, COALESCE(SUM(amount_kobo), 0)::text AS total
+             FROM waqf_transactions
+            WHERE txn_date BETWEEN $1::date AND $2::date
+            GROUP BY txn_type`,
+          [start, end],
+        ),
+      ]);
+
+      const sumBy = (k: string) => BigInt(txnsQ.rows.find((r) => r.txn_type === k)?.total ?? '0');
+
+      const corpusAdditions = sumBy('corpus_addition');
+      const incomeReinvested = sumBy('income_reinvestment');
+      const incomeEarned = sumBy('income');
+      const maintenance = sumBy('expense') + sumBy('maintenance');
+      const managementFee = sumBy('management_fee');
+      const distributions = sumBy('distribution');
+      const closingCorpus = assetsQ.rows.reduce(
+        (acc, a) => acc + BigInt(a.capital_value_kobo as string),
+        0n,
+      );
+      const openingCorpus =
+        closingCorpus > corpusAdditions + incomeReinvested
+          ? closingCorpus - corpusAdditions - incomeReinvested
+          : 0n;
+      const netDistributableSurplus =
+        incomeEarned - maintenance - managementFee - distributions - incomeReinvested;
+
+      return {
+        period: { from: start, to: end },
+        standard: 'AAOIFI FAS 37 (Waqf)',
+        corpus: {
+          openingCorpusKobo: openingCorpus.toString(),
+          corpusAdditionsKobo: corpusAdditions.toString(),
+          incomeReinvestedKobo: incomeReinvested.toString(),
+          closingCorpusKobo: closingCorpus.toString(),
+        },
+        incomeStatement: {
+          incomeEarnedKobo: incomeEarned.toString(),
+          maintenanceKobo: maintenance.toString(),
+          managementFeeKobo: managementFee.toString(),
+          distributionsKobo: distributions.toString(),
+          incomeReinvestedKobo: incomeReinvested.toString(),
+          netDistributableSurplusKobo: netDistributableSurplus.toString(),
+        },
+        assets: assetsQ.rows,
+      };
     });
   }
 }

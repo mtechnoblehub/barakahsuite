@@ -30,6 +30,7 @@ import {
   QardReceived,
   stillOwed,
 } from '@/components/islamic/qard-dialogs';
+import { QardLiquidityAndIntakePanel } from '@/components/islamic/tier3a-panels';
 import type { FundsData } from '@/lib/foundation';
 import { lagosToday } from '@/lib/invoice-form';
 
@@ -540,6 +541,7 @@ export default function QardHasanPage() {
           </div>
         </form>
       </Modal>
+      <QardLiquidityAndIntakePanel />
     </>
   );
 }
