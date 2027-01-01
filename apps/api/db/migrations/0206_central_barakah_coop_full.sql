@@ -95,7 +95,8 @@ ALTER TABLE barakah_coop_distribution_lines FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS platform_all ON barakah_coop_distribution_lines;
 CREATE POLICY platform_all ON barakah_coop_distribution_lines FOR ALL TO barakah_platform USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS member_read ON barakah_coop_distribution_lines;
-CREATE POLICY member_read ON barakah_coop_distribution_lines FOR SELECT TO barakah_app
+DROP POLICY IF EXISTS tenant_isolation ON barakah_coop_distribution_lines;
+CREATE POLICY tenant_isolation ON barakah_coop_distribution_lines FOR SELECT TO barakah_app
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 GRANT SELECT, INSERT, UPDATE, DELETE ON barakah_coop_distribution_lines TO barakah_platform;
 GRANT SELECT ON barakah_coop_distribution_lines TO barakah_app;

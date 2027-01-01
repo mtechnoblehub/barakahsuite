@@ -58,7 +58,8 @@ ALTER TABLE barakah_coop_ajo_members FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS platform_all ON barakah_coop_ajo_members;
 CREATE POLICY platform_all ON barakah_coop_ajo_members FOR ALL TO barakah_platform USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS member_read ON barakah_coop_ajo_members;
-CREATE POLICY member_read ON barakah_coop_ajo_members FOR SELECT TO barakah_app
+DROP POLICY IF EXISTS tenant_isolation ON barakah_coop_ajo_members;
+CREATE POLICY tenant_isolation ON barakah_coop_ajo_members FOR SELECT TO barakah_app
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 GRANT SELECT, INSERT, UPDATE, DELETE ON barakah_coop_ajo_members TO barakah_platform;
 GRANT SELECT ON barakah_coop_ajo_members TO barakah_app;
@@ -68,7 +69,8 @@ ALTER TABLE barakah_coop_ajo_payments FORCE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS platform_all ON barakah_coop_ajo_payments;
 CREATE POLICY platform_all ON barakah_coop_ajo_payments FOR ALL TO barakah_platform USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS member_read ON barakah_coop_ajo_payments;
-CREATE POLICY member_read ON barakah_coop_ajo_payments FOR SELECT TO barakah_app
+DROP POLICY IF EXISTS tenant_isolation ON barakah_coop_ajo_payments;
+CREATE POLICY tenant_isolation ON barakah_coop_ajo_payments FOR SELECT TO barakah_app
   USING (tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid);
 GRANT SELECT, INSERT, UPDATE, DELETE ON barakah_coop_ajo_payments TO barakah_platform;
 GRANT SELECT ON barakah_coop_ajo_payments TO barakah_app;
