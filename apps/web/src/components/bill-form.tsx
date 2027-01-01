@@ -453,11 +453,16 @@ export function BillForm({ bill, initialContactId }: { bill?: Bill; initialConta
                         aria-invalid={noAccount || undefined}
                       >
                         <option value="">Choose…</option>
-                        {accounts.data?.accounts.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.code} {a.name}
-                          </option>
-                        ))}
+                        {accounts.data?.accounts
+                          .filter(
+                            (a) =>
+                              a.type === 'expense' || Boolean(l.itemId) || a.id === l.accountId,
+                          )
+                          .map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.code} {a.name}
+                            </option>
+                          ))}
                       </select>
                       {noAccount && (
                         <small role="alert" style={{ color: 'var(--danger-text)' }}>
