@@ -81,6 +81,9 @@ import { RefinementsService } from './refinements.service.js';
 import { AssetsModule } from '../assets/assets.module.js';
 import { PostingRequestsController } from './posting-requests.controller.js';
 import { PostingRequestsService } from './posting-requests.service.js';
+import { ENV } from '../config/env.js';
+import { EInvoiceProvider, eInvoiceProviderFor } from './e-invoice.provider.js';
+import { EInvoiceJobs, EInvoicesService } from './e-invoices.service.js';
 import { PostingExceptionsController } from './posting-exceptions.controller.js';
 import { PostingExceptionsService } from './posting-exceptions.service.js';
 import { LeaseTermsService } from './lease-terms.service.js';
@@ -163,6 +166,9 @@ import { ReportingRecordsService } from './reporting-records.service.js';
     PettyCashService,
     SchedulesService,
     TaxComplianceService,
+    EInvoicesService,
+    EInvoiceJobs,
+    { provide: EInvoiceProvider, useFactory: eInvoiceProviderFor, inject: [ENV] },
     TreasuryExtrasService,
     ManagementAccountingService,
     V2ExtrasService,
@@ -194,6 +200,8 @@ import { ReportingRecordsService } from './reporting-records.service.js';
     PostingExceptionsService,
     PostingRequestsService,
     TaxCalendarService,
+    EInvoicesService,
+    EInvoiceJobs,
   ],
 })
 export class AccountingModule {}

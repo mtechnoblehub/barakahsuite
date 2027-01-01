@@ -175,3 +175,23 @@ export const stockItem = async (c: Co, name: string) =>
       trackStock: true,
     }).expect(201)
   ).body.id as string;
+
+/** What NRS asks of a business before it takes e-invoices, apart from its tax number. */
+export async function enrol(c: Co) {
+  await P.asBusiness(c.id, (tx) =>
+    tx.query(
+      `UPDATE tenants SET address = '1 Broad Street, Lagos', phone = '08030000000', email = 'books@example.ng' WHERE id = $1`,
+      [c.id],
+    ),
+  );
+  await P.http
+    .put('/accounting/tax-compliance/e-invoices/setup')
+    .set(auth(c.token))
+    .send({
+      businessId: '1c6eaf77-d0bd-455c-9c5c-500a3f1dbfb2',
+      serviceId: '6af0bd',
+      city: 'Lagos',
+      productCode: '1006.30',
+    })
+    .expect(200);
+}

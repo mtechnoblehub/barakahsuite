@@ -91,7 +91,7 @@ export default function CreditNotePage({ params }: { params: Promise<{ id: strin
                       body: { sourceType: 'credit_note', sourceId: c.id },
                     });
                     await qc.invalidateQueries();
-                    toast('E-invoice prepared. It is kept under Tax compliance, not sent to NRS.');
+                    toast('E-invoice prepared. Send it to NRS from Tax compliance.');
                   })
                 }
               >

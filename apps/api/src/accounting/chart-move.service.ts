@@ -30,8 +30,8 @@ const FRAMEWORK = new Map(DEFAULT_CHART.map((a) => [a.code, a]));
 const CLASSIC = new Map(CLASSIC_CHART.map((a) => [a.code, a]));
 /** Accounts the old code added on first use, by what they are. */
 const BY_CLASS: Record<string, string> = {
-  wht_receivable: '1209.2',
-  vat_withheld: '1209.3',
+  wht_receivable: '1222',
+  vat_withheld: '1222.1',
   qard_staff_receivable: '1707.1',
 };
 /** An account of the business's own whose number the framework needs is numbered under the nearest "other" account. */

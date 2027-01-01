@@ -110,7 +110,7 @@ describe('default chart', () => {
       '3406', // Qard Hasan
       '4203', // Musharakah income
       '4202', // Mudarabah income
-      '6217', // Takaful contributions
+      '6218', // Takaful contributions
       '2406.1', // non-compliant income
       '2406.2', // purification
       '8201', // Zakah distribution

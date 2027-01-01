@@ -827,6 +827,7 @@ export interface Item {
   name: string;
   description: string | null;
   sku: string | null;
+  nrsCode?: string | null;
   unit: string | null;
   unitPrice: string;
 

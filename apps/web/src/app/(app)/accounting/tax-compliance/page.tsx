@@ -68,6 +68,10 @@ interface TaxComplianceOverview {
       status: string;
     }>;
   };
+  eInvoicing: {
+    canSend: boolean;
+    setup: { businessId: string; serviceId: string; city: string; productCode: string } | null;
+  };
   fiscalInvoices: Array<{
     id: string;
     sourceType: string;
@@ -78,6 +82,8 @@ interface TaxComplianceOverview {
     attemptCount: number;
     authorityReference: string | null;
     rejectionReason: string | null;
+    waiting: boolean;
+    lastError: string | null;
   }>;
 }
 
@@ -709,19 +715,53 @@ export default function TaxCompliancePage() {
             )}
           </Card>
 
-          <Card title="E-invoices prepared for NRS">
+          <Card title="E-invoices for NRS">
+            <p className="muted small">
+              {q.data.eInvoicing.canSend
+                ? 'Prepared in the layout NRS asks for, then sent through our access point provider. Once NRS accepts one, its reference number and QR code are printed on the invoice.'
+                : 'Prepared in the layout NRS asks for and kept here. They cannot be sent from here yet: no access point provider is connected.'}
+            </p>
             {can('accounting:invoice:approve') && (
               <div className="actions">
                 <Button small onClick={() => setPreparing(true)}>
                   Prepare an e-invoice
                 </Button>
+                <Button
+                  small
+                  variant="secondary"
+                  onClick={() => {
+                    const e = q.data!.eInvoicing.setup;
+                    setAction({
+                      title: 'NRS e-invoice details',
+                      intro:
+                        'NRS gives you the business ID and service ID when you enrol for e-invoicing on its portal.',
+                      path: '/accounting/tax-compliance/e-invoices/setup',
+                      method: 'PUT',
+                      submit: 'Save details',
+                      done: 'NRS details saved',
+                      fields: [
+                        { name: 'businessId', label: 'Business ID', value: e?.businessId, min: 36 },
+                        { name: 'serviceId', label: 'Service ID', value: e?.serviceId, min: 4 },
+                        { name: 'city', label: 'Town or city', value: e?.city, min: 2 },
+                        {
+                          name: 'productCode',
+                          label: 'Usual product code',
+                          value: e?.productCode,
+                          min: 4,
+                          hint: 'For lines whose item has no NRS code. An HS code for goods, such as 2523.10, or a four-digit ISIC code for a service, such as 6201',
+                        },
+                      ],
+                    });
+                  }}
+                >
+                  NRS details
+                </Button>
               </div>
             )}
             {q.data.fiscalInvoices.length === 0 ? (
               <p className="muted small">
-                No e-invoices prepared yet. Issued invoices and credit notes can be prepared in the
-                NRS layout and kept here. They are not sent to NRS: that needs an approved access
-                point provider, which is not connected yet.
+                No e-invoices prepared yet. Issued invoices, debit notes and credit notes can be
+                prepared.
               </p>
             ) : (
               <div className="table-wrap" tabIndex={0} role="region" aria-label="Fiscal invoices">
@@ -764,8 +804,9 @@ export default function TaxCompliancePage() {
                                   : 'warning'
                             }
                           >
-                            {plainLabel(e.status)}
+                            {e.waiting ? 'Waiting to be sent' : plainLabel(e.status)}
                           </Badge>
+                          {e.lastError && <div className="muted small">{e.lastError}</div>}
                           {e.authorityReference && (
                             <div className="muted small">Ref: {e.authorityReference}</div>
                           )}
@@ -774,6 +815,31 @@ export default function TaxCompliancePage() {
                           )}
                         </td>
                         <td>
+                          {q.data!.eInvoicing.canSend &&
+                            e.status === 'pending' &&
+                            !e.waiting &&
+                            can('accounting:invoice:approve') && (
+                              <Button
+                                small
+                                loading={submit.pending}
+                                onClick={() =>
+                                  void submit.run(async () => {
+                                    const r = await api<{ status: string; reason: string | null }>(
+                                      `/accounting/tax-compliance/e-invoices/${e.id}/send`,
+                                      { method: 'POST' },
+                                    );
+                                    await qc.invalidateQueries();
+                                    if (r.status === 'accepted')
+                                      toast('NRS accepted it', 'success');
+                                    else if (r.status === 'rejected')
+                                      toast(`NRS refused it: ${r.reason}`, 'danger');
+                                    else toast('Not sent yet. It is tried again by itself');
+                                  })
+                                }
+                              >
+                                Send to NRS
+                              </Button>
+                            )}
                           {e.status !== 'accepted' && can('accounting:invoice:approve') && (
                             <Button
                               small

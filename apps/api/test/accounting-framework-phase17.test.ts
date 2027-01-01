@@ -5,6 +5,7 @@ import {
   agrees,
   company,
   customer,
+  enrol,
   P,
   postJournal,
   sale,
@@ -157,6 +158,7 @@ describe('Nigeria tax compliance & NRS e-invoicing (phase 17)', () => {
       .set({ Authorization: `Bearer ${c.token}` })
       .send({ companyTaxId: '12345678-0001' })
       .expect(204);
+    await enrol(c);
 
     // 1. Prepare the structured invoice
     const sub1 = (
@@ -174,9 +176,9 @@ describe('Nigeria tax compliance & NRS e-invoicing (phase 17)', () => {
         (await tx.query(`SELECT payload FROM fiscal_invoice_submissions WHERE id = $1`, [sub1.id]))
           .rows[0].payload,
     );
-    expect(payload.supplier.tin).toBe('12345678-0001');
-    expect(payload.lines).toHaveLength(1);
-    expect(payload.lines[0].totalKobo).toBe(payload.totalsKobo.total);
+    expect(payload.accounting_supplier_party.tin).toBe('12345678-0001');
+    expect(payload.invoice_line).toHaveLength(1);
+    expect(payload.legal_monetary_total.payable_amount).toBe(100_000);
 
     // 2. NRS rejects first attempt
     const rej = (

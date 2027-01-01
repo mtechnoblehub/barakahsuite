@@ -116,5 +116,5 @@ test('a production batch takes materials out of stock and puts the finished item
     await expect(page.getByRole('navigation', { name: 'Accounting sections' })).toBeVisible();
     await expectNoHorizontalScroll(page);
   }
-  await expect(page.getByText(/They are not sent to NRS/)).toBeVisible();
+  await expect(page.getByText(/sent through our access point provider/)).toBeVisible();
 });

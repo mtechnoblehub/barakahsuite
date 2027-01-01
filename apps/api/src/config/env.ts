@@ -80,6 +80,11 @@ const base = z.object({
   MTECH_BANK_KEYS: z.string().max(4000).optional(),
   // The signing secret(s) of the webhook endpoint registered in the Mtech dashboard, comma separated.
   MTECH_WEBHOOK_SECRETS: z.string().max(4000).optional(),
+  // NRS e-invoices, sent through an access point provider. 'fake' is for development only (production treats it as 'off').
+  EINVOICE_PROVIDER: z.enum(['interswitch', 'fake', 'off']).default('off'),
+  EINVOICE_BASE_URL: z.string().url().optional(),
+  EINVOICE_CLIENT_ID: z.string().min(2).optional(),
+  EINVOICE_CLIENT_SECRET: z.string().min(8).optional(),
   // Bills filled in by AI. 'fake' is for development only (production treats it as 'off'). Each company also has to turn it on.
   AI_PROVIDER: z.enum(['claude', 'fake', 'off']).default('off'),
   ANTHROPIC_API_KEY: z.string().min(8).optional(),
@@ -259,6 +264,18 @@ const schema = base.superRefine((v, ctx) => {
       path: ['PAYSTACK_SECRET_KEY'],
       message: 'required when PAYMENT_PROVIDER=paystack',
     });
+  if (v.EINVOICE_PROVIDER === 'interswitch')
+    for (const key of [
+      'EINVOICE_BASE_URL',
+      'EINVOICE_CLIENT_ID',
+      'EINVOICE_CLIENT_SECRET',
+    ] as const)
+      if (!v[key])
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: 'required when EINVOICE_PROVIDER=interswitch',
+        });
   if (v.AI_PROVIDER === 'claude' && !v.ANTHROPIC_API_KEY)
     ctx.addIssue({
       code: 'custom',

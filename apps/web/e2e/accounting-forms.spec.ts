@@ -315,12 +315,36 @@ test('petty cash, tax filings, e-invoices and a supplier advance can be finished
   await expect(page.getByText(/tax identification number in Company settings/)).toBeVisible();
   await b.patch('/org/settings', { companyTaxId: '12345678-0001' });
   await form.getByRole('button', { name: 'Prepare', exact: true }).click();
+  await expect(page.getByText(/Add your NRS e-invoice details first/)).toBeVisible();
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await button(page, 'NRS details').click();
+  await form.getByLabel('Business ID').fill('1c6eaf77-d0bd-455c-9c5c-500a3f1dbfb2');
+  await form.getByLabel('Service ID').fill('6AF0BD');
+  await form.getByLabel('Town or city').fill('Lagos');
+  await form.getByLabel('Usual product code').fill('1006.30');
+  await form.getByRole('button', { name: 'Save details' }).click();
+  await expect(page.getByText('NRS details saved')).toBeVisible();
+  await b.patch('/org/profile', {
+    address: '1 Broad Street, Lagos',
+    phone: '08030000000',
+    email: 'books@finishers.example',
+  });
+  await button(page, 'Prepare an e-invoice').click();
+  await form.getByLabel('Invoice', { exact: true }).selectOption({ index: 1 });
+  await form.getByRole('button', { name: 'Prepare', exact: true }).click();
   await expect(page.getByText('E-invoice prepared', { exact: true })).toBeVisible();
   await button(page, 'Record answer').click();
   await form.getByLabel('Answer').selectOption('rejected');
   await form.getByLabel('Reason given').fill('Buyer number is missing');
   await form.getByRole('button', { name: 'Save answer' }).click();
   await expect(page.getByText('Buyer number is missing')).toBeVisible();
+  // prepared again under the same number, and sent this time
+  await button(page, 'Prepare an e-invoice').click();
+  await form.getByLabel('Invoice', { exact: true }).selectOption({ index: 1 });
+  await form.getByRole('button', { name: 'Prepare', exact: true }).click();
+  await button(page, 'Send to NRS').click();
+  await expect(page.getByText('NRS accepted it')).toBeVisible();
+  await expect(page.getByText(/Ref: TEST-/)).toBeVisible();
   await expectAccessible(page);
 
   // an advance to a supplier, used on a bill that came later

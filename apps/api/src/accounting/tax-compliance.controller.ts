@@ -7,6 +7,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Put,
 } from '@nestjs/common';
 import {
   accrueTaxFilingSchema,
@@ -15,12 +16,14 @@ import {
   createTaxFilingSchema,
   markTaxFiledSchema,
   recordFiscalResponseSchema,
+  eInvoiceSetupSchema,
   submitFiscalInvoiceSchema,
 } from '@barakah/contracts';
 import type { z } from 'zod';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
+import { EInvoicesService } from './e-invoices.service.js';
 import { TaxComplianceService } from './tax-compliance.service.js';
 
 const uuid = new ParseUUIDPipe();
@@ -29,7 +32,10 @@ const uuid = new ParseUUIDPipe();
 @Controller('accounting/tax-compliance')
 @RequireModule('accounting')
 export class TaxComplianceController {
-  constructor(@Inject(TaxComplianceService) private readonly svc: TaxComplianceService) {}
+  constructor(
+    @Inject(TaxComplianceService) private readonly svc: TaxComplianceService,
+    @Inject(EInvoicesService) private readonly eInvoices: EInvoicesService,
+  ) {}
 
   @Get()
   @RequirePermission('accounting:payment:read')
@@ -98,7 +104,22 @@ export class TaxComplianceController {
     @Body(new ZodValidationPipe(submitFiscalInvoiceSchema))
     body: z.infer<typeof submitFiscalInvoiceSchema>,
   ) {
-    return this.svc.submitFiscalInvoice(actor(), body);
+    return this.eInvoices.prepare(actor(), body);
+  }
+
+  @Put('e-invoices/setup')
+  @RequirePermission('accounting:invoice:approve')
+  saveEInvoiceSetup(
+    @Body(new ZodValidationPipe(eInvoiceSetupSchema)) body: z.infer<typeof eInvoiceSetupSchema>,
+  ) {
+    return this.eInvoices.saveSetup(actor(), body);
+  }
+
+  @Post('e-invoices/:id/send')
+  @HttpCode(200)
+  @RequirePermission('accounting:invoice:approve')
+  sendEInvoice(@Param('id', uuid) id: string) {
+    return this.eInvoices.send(actor(), id);
   }
 
   @Post('e-invoices/:id/response')
@@ -109,6 +130,6 @@ export class TaxComplianceController {
     @Body(new ZodValidationPipe(recordFiscalResponseSchema))
     body: z.infer<typeof recordFiscalResponseSchema>,
   ) {
-    return this.svc.recordFiscalResponse(actor(), id, body);
+    return this.eInvoices.recordAnswer(actor(), id, body);
   }
 }

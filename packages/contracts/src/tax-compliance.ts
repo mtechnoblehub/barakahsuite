@@ -117,6 +117,27 @@ export const createDeferredTaxSchema = z
   })
   .strict();
 
+/** What NRS gave the business when it enrolled for e-invoicing. */
+export const eInvoiceSetupSchema = z
+  .object({
+    businessId: z
+      .string()
+      .trim()
+      .uuid('The business ID from the NRS portal is a long code with dashes'),
+    serviceId: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z0-9]{4,12}$/, 'The service ID is 4 to 12 letters and numbers'),
+    city: z.string().trim().min(2).max(100),
+    /** used for lines whose item has no code of its own */
+    productCode: z
+      .string()
+      .trim()
+      .regex(/^\d{4}(\.\d{2,6})?$/, 'A code such as 2523.10 for goods, or 6201 for a service'),
+  })
+  .strict();
+
 export const submitFiscalInvoiceSchema = z
   .object({
     sourceType: z.enum(['sales_invoice', 'credit_note', 'debit_note']),

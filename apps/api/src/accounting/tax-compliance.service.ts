@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import {
   DEFERRED_TAX_CATEGORIES,
@@ -9,8 +9,6 @@ import {
   type createDeferredTaxSchema,
   type createTaxFilingSchema,
   type markTaxFiledSchema,
-  type recordFiscalResponseSchema,
-  type submitFiscalInvoiceSchema,
   computeDeferredTax,
   computeTaxFromRateBp,
   computeTaxableProfit,
@@ -21,6 +19,7 @@ import { Clock } from '../common/clock.js';
 import { EntryUndoRegistry, freshSource, type UndoEntry } from '../core/ledger/entry-undo.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
+import { EInvoicesService } from './e-invoices.service.js';
 import { PostingRequestsService } from './posting-requests.service.js';
 import { accountNumbered, fail, lagosDate, nextNumber, onFramework } from './shared.js';
 import { formatNaira } from '../notifications/format.js';
@@ -39,6 +38,7 @@ export class TaxComplianceService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
     @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
+    @Inject(EInvoicesService) private readonly eInvoices: EInvoicesService,
     @Inject(EntryUndoRegistry) undo: EntryUndoRegistry,
   ) {
     undo.handle('tax_filing_accrual', { undo: (tx, _a, e) => this.undoAccrual(tx, e) });
@@ -161,6 +161,7 @@ export class TaxComplianceService {
             };
           }),
         },
+        eInvoicing: await this.eInvoices.setup(tx),
         fiscalInvoices: eInvoices.rows.map((e) => ({
           id: e.id as string,
           sourceType: e.source_type as 'sales_invoice' | 'credit_note' | 'debit_note',
@@ -172,6 +173,9 @@ export class TaxComplianceService {
           attemptCount: Number(e.attempt_count),
           authorityReference: (e.authority_reference as string | null) ?? null,
           rejectionReason: (e.rejection_reason as string | null) ?? null,
+          /** in line to be sent, or tried again */
+          waiting: e.next_attempt_at !== null,
+          lastError: (e.last_error as string | null) ?? null,
           submittedAt: new Date(e.submitted_at as string).toISOString(),
           acceptedAt: e.accepted_at ? new Date(e.accepted_at as string).toISOString() : null,
         })),
@@ -544,269 +548,6 @@ export class TaxComplianceService {
       );
 
       return { id, status: 'reversed' as const, reversalEntryId: rev?.id ?? null };
-    });
-  }
-
-  // ------------------------------------------------------------------ NRS structured e-invoicing (AT53)
-
-  /**
-   * Prepares the structured invoice and keeps it. Nothing is sent: that needs an NRS access point provider, which the
-   * platform does not have yet. What the authority answers is recorded by hand with recordFiscalResponse.
-   */
-  submitFiscalInvoice(a: Actor, input: z.infer<typeof submitFiscalInvoiceSchema>) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      // Load source document (sales_invoice or credit_note)
-      let doc: {
-        number: string;
-        status: string;
-        issue_d: string;
-        subtotal: string;
-        tax_total: string;
-        total: string;
-        contact_name: string;
-        contact_tin: string | null;
-      } | null = null;
-
-      if (input.sourceType === 'sales_invoice' || input.sourceType === 'debit_note') {
-        const r = await tx.query(
-          `SELECT i.number, i.status, i.issue_date::text AS issue_d,
-                  i.net_total AS subtotal, i.vat_total AS tax_total, i.total,
-                  c.name AS contact_name, c.tax_id AS contact_tin
-             FROM sales_invoices i
-             JOIN contacts c ON c.id = i.contact_id AND c.tenant_id = i.tenant_id
-            WHERE i.id = $1`,
-          [input.sourceId],
-        );
-        doc = r.rows[0] ?? null;
-      } else {
-        const r = await tx.query(
-          `SELECT n.number, n.status, n.issue_date::text AS issue_d,
-                  n.net_total AS subtotal, n.vat_total AS tax_total, n.total,
-                  c.name AS contact_name, c.tax_id AS contact_tin
-             FROM credit_notes n
-             JOIN contacts c ON c.id = n.contact_id AND c.tenant_id = n.tenant_id
-            WHERE n.id = $1`,
-          [input.sourceId],
-        );
-        doc = r.rows[0] ?? null;
-      }
-
-      if (!doc) throw fail('SOURCE_DOCUMENT_NOT_FOUND', 404, 'Source invoice or note not found');
-      if (doc.status !== 'issued') {
-        throw fail(
-          'DOCUMENT_NOT_ISSUED',
-          409,
-          'Only an issued invoice or credit/debit note can be submitted to NRS e-invoicing',
-        );
-      }
-
-      const tenant = (
-        await tx.query(
-          `SELECT t.name, s.tax_id FROM tenants t JOIN tenant_settings s ON s.tenant_id = t.id WHERE t.id = $1`,
-          [a.tenantId],
-        )
-      ).rows[0];
-      if (!tenant?.tax_id)
-        throw fail(
-          'COMPANY_TAX_ID_REQUIRED',
-          422,
-          'Add the company’s tax identification number in Company settings first. An e-invoice is not valid without it',
-        );
-      const lines =
-        input.sourceType === 'credit_note'
-          ? ((await tx.query(`SELECT lines FROM credit_notes WHERE id = $1`, [input.sourceId]))
-              .rows[0]?.lines as Array<Record<string, unknown>>)
-          : (
-              await tx.query(
-                `SELECT description, quantity_milli AS "quantityMilli", unit_price AS "unitPrice", tax_rate_bp AS "taxRateBp", net, vat, total
-                   FROM sales_invoice_lines WHERE invoice_id = $1 ORDER BY line_no`,
-                [input.sourceId],
-              )
-            ).rows;
-
-      // Deterministic IRN tied to (tenantId, sourceType, sourceId) so retries never duplicate fiscal invoices (AT53)
-      const hash = createHash('sha256')
-        .update(`${a.tenantId}:${input.sourceType}:${input.sourceId}`)
-        .digest('hex')
-        .slice(0, 10)
-        .toUpperCase();
-      const irn = `${doc.number.replace(/[^A-Z0-9-]/gi, '')}-${hash}`;
-
-      const payload = {
-        schemaVersion: 'NRS-EINVOICE-2025-1.0',
-        irn,
-        documentType: input.sourceType,
-        documentNumber: doc.number,
-        issueDate: doc.issue_d,
-        currency: 'NGN',
-        supplier: {
-          name: tenant.name as string,
-          tin: tenant.tax_id as string,
-        },
-        customer: {
-          name: doc.contact_name,
-          tin: doc.contact_tin ?? null,
-        },
-        lines: (lines ?? []).map((l) => ({
-          description: String(l.description ?? ''),
-          quantityMilli: String(l.quantityMilli),
-          unitPriceKobo: String(l.unitPrice),
-          taxRateBp: Number(l.taxRateBp ?? 0),
-          netKobo: String(l.net),
-          taxKobo: String(l.vat),
-          totalKobo: String(l.total),
-        })),
-        totalsKobo: {
-          subtotal: String(doc.subtotal),
-          tax: String(doc.tax_total),
-          total: String(doc.total),
-        },
-      };
-
-      const existing = (
-        await tx.query(
-          `SELECT * FROM fiscal_invoice_submissions
-            WHERE source_type = $1 AND source_id = $2 FOR UPDATE`,
-          [input.sourceType, input.sourceId],
-        )
-      ).rows[0];
-
-      if (existing) {
-        if (existing.status === 'accepted') {
-          // Idempotent replay: return existing accepted submission without duplicating
-          return {
-            id: existing.id as string,
-            irn: existing.irn as string,
-            status: 'accepted' as const,
-            attemptCount: Number(existing.attempt_count),
-            authorityReference: existing.authority_reference as string | null,
-            replayed: true,
-          };
-        }
-        if (existing.status === 'pending') {
-          return {
-            id: existing.id as string,
-            irn: existing.irn as string,
-            status: 'pending' as const,
-            attemptCount: Number(existing.attempt_count),
-            authorityReference: null,
-            replayed: true,
-          };
-        }
-        // Retry a previously rejected submission in-place, preserving IRN and source ID (AT53)
-        const nextAttempt = Number(existing.attempt_count) + 1;
-        await tx.query(
-          `UPDATE fiscal_invoice_submissions
-              SET status = 'pending',
-                  attempt_count = $2,
-                  access_point = $3,
-                  payload = $4::jsonb,
-                  rejection_reason = NULL,
-                  submitted_at = now(),
-                  updated_at = now()
-            WHERE id = $1`,
-          [existing.id, nextAttempt, input.accessPoint, JSON.stringify(payload)],
-        );
-
-        await this.audit.record(tx, {
-          module: 'accounting',
-          action: 'fiscal_invoice_retried',
-          category: 'financial',
-          entityType: 'fiscal_invoice_submission',
-          entityId: existing.id as string,
-          summary: `NRS e-invoice ${existing.irn} retried (attempt #${nextAttempt})`,
-        });
-
-        return {
-          id: existing.id as string,
-          irn: existing.irn as string,
-          status: 'pending' as const,
-          attemptCount: nextAttempt,
-          authorityReference: null,
-          replayed: false,
-        };
-      }
-
-      const id = randomUUID();
-      await tx.query(
-        `INSERT INTO fiscal_invoice_submissions
-           (id, tenant_id, source_type, source_id, source_number, irn, access_point, payload, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9)`,
-        [
-          id,
-          a.tenantId,
-          input.sourceType,
-          input.sourceId,
-          doc.number,
-          irn,
-          input.accessPoint,
-          JSON.stringify(payload),
-          a.userId,
-        ],
-      );
-
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: 'fiscal_invoice_prepared',
-        category: 'financial',
-        entityType: 'fiscal_invoice_submission',
-        entityId: id,
-        summary: `E-invoice ${irn} prepared for ${doc.number}`,
-      });
-
-      return {
-        id,
-        irn,
-        status: 'pending' as const,
-        attemptCount: 1,
-        authorityReference: null,
-        replayed: false,
-      };
-    });
-  }
-
-  recordFiscalResponse(a: Actor, id: string, input: z.infer<typeof recordFiscalResponseSchema>) {
-    return this.db.forTenant(a.tenantId, async (tx) => {
-      const cur = (
-        await tx.query(`SELECT * FROM fiscal_invoice_submissions WHERE id = $1 FOR UPDATE`, [id])
-      ).rows[0];
-      if (!cur)
-        throw fail('FISCAL_SUBMISSION_NOT_FOUND', 404, 'Fiscal invoice submission not found');
-      if (cur.status === 'accepted') {
-        throw fail('ALREADY_ACCEPTED', 409, 'This fiscal invoice has already been accepted');
-      }
-
-      await tx.query(
-        `UPDATE fiscal_invoice_submissions
-            SET status = $2,
-                authority_reference = $3,
-                rejection_reason = $4,
-                accepted_at = CASE WHEN $2 = 'accepted' THEN now() ELSE NULL END,
-                updated_at = now()
-          WHERE id = $1`,
-        [id, input.status, input.authorityReference ?? null, input.rejectionReason ?? null],
-      );
-
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: `fiscal_invoice_${input.status}`,
-        category: 'financial',
-        entityType: 'fiscal_invoice_submission',
-        entityId: id,
-        summary:
-          input.status === 'accepted'
-            ? `NRS e-invoice ${cur.irn} accepted (${input.authorityReference})`
-            : `NRS e-invoice ${cur.irn} rejected: ${input.rejectionReason}`,
-      });
-
-      return {
-        id,
-        irn: cur.irn as string,
-        status: input.status,
-        attemptCount: Number(cur.attempt_count),
-        authorityReference: input.authorityReference ?? null,
-        rejectionReason: input.rejectionReason ?? null,
-      };
     });
   }
 

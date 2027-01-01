@@ -120,7 +120,7 @@ The specification asks each of these to approve its own controls before release.
 
 | Who | What to approve |
 |---|---|
-| Finance | The 15 accounts added to the specification's list, including Waqf income and upkeep, 1713 "Murabaha goods awaiting sale" and 1215 "Exchange differences on open balances" |
+| Finance | The 12 accounts added to the specification's list, including 1225 "Exchange differences on open balances", 1716 "Murabaha goods awaiting sale", 1809 "Dedicated Waqf cash", 4305 "Waqf income" and 6611 "Waqf maintenance and repairs" |
 | Finance | How commission, marketplace sales and exchange differences are recorded, and what is taken out of the group statements |
 | Finance | A difference between the order price and the bill price goes to cost of sales |
 | Finance | A card dispute that is lost goes to 6703 "Other operating expenses", and a bad debt recovered lowers 6504 "Receivable impairment" |
@@ -158,7 +158,7 @@ Built and verified on 30 December 2026 against *Barakah Suite Accounting Module*
 |---|---|---|---|---|
 | P15 | `J43–J52` journal types, Appendix A8 COA (432 accounts), Entity Profile & Framework, 6-year tax retention & legal hold, off-ledger Memorandum Registers (`M01–M09`), Petty Cash Imprest | AT45, AT54, TX043–TX045 | `accounting-framework-phase15.test.ts` | **Pass** |
 | P16 | Automated Schedules (prepayments, deferred revenue, accruals, deferred grants) & Provisions/Warranties roll-forwards | AT55–AT58, TX051–TX058, TX068–TX072, TX080–TX081 | `accounting-framework-phase16.test.ts` | **Pass** |
-| P17 | Nigeria Tax Act 2025 compliance: CIT & Development Levy filings/accruals/remittance, IAS 12 Deferred Tax schedules, NRS structured e-invoices prepared with IRN idempotency (not sent: no access point provider is connected) | AT53, AT65, TX116–TX122 | `accounting-framework-phase17.test.ts`, `accounting-framework-phase23.test.ts` | **Part**: AT53 waits for a provider |
+| P17 | Nigeria Tax Act 2025 compliance: CIT & Development Levy filings/accruals/remittance, IAS 12 Deferred Tax schedules, NRS structured e-invoices prepared with IRN idempotency (not sent: no access point provider is connected) | AT53, AT65, TX116–TX122 | `accounting-framework-phase17.test.ts`, `accounting-framework-phase23.test.ts` | **Part**: sending is built (Phase 32), and AT53 waits for a provider's login details and a test with NRS |
 | P18 | Group Cash Flow statement, Equity-Method Associates (20%–50%), Cash-in-Transit clearing (`1107`), legally-permitted AR/AP set-off | AT72–AT73, TX028, TX041–TX042 | `accounting-framework-phase18.test.ts` | **Pass** |
 | P19 | Zero-net analytical cost allocation profiles, IFRS 16 Lease schedules (ROU/liability/depreciation), Capital WIP commissioning, PPE upward OCI revaluation & impairment, Working Capital / Break-Even / Cash Forecast | AT62, AT64, AT74, AT98, TX091–TX095, TX101–TX103 | `accounting-framework-phase19.test.ts` | **Pass** |
 | P20 | Institutional Islamic Finance (AAOIFI FAS 45 Quasi-Equity `3601`, FAS 47 Investment Pools & PER/IRR `3602–3603`, FAS 46 Off-BS AUM Custody Register) | AT84–AT86, TX201–TX205 | `accounting-framework-phase20.test.ts` | **Pass** |
@@ -182,7 +182,7 @@ A check of the code against both PDFs found v2.0 items that passed their tests b
 
 The screens that were missing are also built: capital projects, revaluations and impairments, lease payments and depreciation, sharing costs between departments, investment pools and investor accounts, custody fees, marking a tax return as filed, preparing e-invoices, reversing schedule periods, petty cash vouchers, deferred tax and set-offs, cancelling a transfer in transit, and using a supplier advance or credit note on another bill. Most are tested in the browser by `accounting-corrections.spec.ts` and `accounting-forms.spec.ts`.
 
-Still open: sending e-invoices to NRS; the Free plan's yearly reset, which can remove books younger than the retention period when there is no legal hold. "Pass" in the table above means the named tests pass, not that every line of the PDF is built.
+Still open: the Free plan's yearly reset, which can remove books younger than the retention period when there is no legal hold. "Pass" in the table above means the named tests pass, not that every line of the PDF is built.
 
 ### Corrections to things that gave wrong results (Phase 24)
 
@@ -229,6 +229,19 @@ Limits:
 ### Businesses still on the old chart of accounts (Phase 31)
 
 Leases, valuations, capital projects, production, development costs, tax accruals, deferred tax, petty cash, cash in transit and investors' accounts used to stop with "account is not active" for these businesses. The app now uses the account that already stands for the same thing, or adds it the first time it is needed (migration `0191_old_chart_accounts.sql`). An account of the business's own that has the same number is left alone. Moving to the new chart afterwards keeps every balance and gives these accounts their new numbers. Tested in `accounting-framework-phase31.test.ts`.
+
+### Account numbers and NRS sending (Phase 32)
+
+- **Account numbers** (migration `0192_prd_account_numbers.sql`): version 2 of the specification numbers some accounts the app had numbered itself, and uses some of the app's numbers for other accounts. Businesses on the new chart now have the specification's numbers: input VAT 1221, withholding tax 1222, retention 1215, assets held for disposal 1514, other fixed assets 1516, and accumulated right-of-use depreciation 1608. The accounts that had those numbers moved to 1225, 1611, 1716, 1809, 4305, 6218 and 6611. Balances and entries do not change, and signed-off reports keep the numbers they were signed with. Where retention was already recorded, it stays in 1212.
+- **NRS e-invoices** (migration `0193_nrs_e_invoice_sending.sql`): written in the published layout and number format, and sent through Interswitch as access point provider once its login details are set on the server. An e-invoice that does not get through is tried again by itself. One that NRS may already have is held until someone checks the NRS portal. The reference number and QR code are printed on accepted invoices. Tested in `e-invoice-sending.test.ts`.
+
+Limits of sending:
+
+- It has been tested against a stand-in for Interswitch built from its public documentation, not against Interswitch or NRS.
+- A line without VAT is sent as zero-rated, because the app does not record which lines are exempt.
+- NRS is not told when an invoice that was already sent is paid later.
+- Every amount is sent in naira, also for an invoice in another currency.
+- Each business enrols on the NRS portal itself, chooses the provider there, and types its business ID and service ID under Tax compliance.
 
 Run all v2.0 suites together once the test database is running:
 

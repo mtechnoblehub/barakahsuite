@@ -37,13 +37,14 @@ const view = (r: Record<string, unknown>, stock?: bigint) => {
     otherCostsTotal,
     taxRateBp: r.tax_rate_bp as number,
     isActive: r.is_active as boolean,
+    nrsCode: (r.nrs_code as string | null) ?? null,
     trackStock: r.track_stock as boolean,
 
     stockMilli: r.track_stock ? (stock ?? 0n).toString() : null,
   };
 };
 const COLS =
-  'id, name, description, sku, unit, unit_price, cost_price, other_costs, tax_rate_bp, is_active, track_stock';
+  'id, name, description, sku, unit, unit_price, cost_price, other_costs, tax_rate_bp, is_active, track_stock, nrs_code';
 const isNameClash = (e: unknown) =>
   (e as { code?: string; constraint?: string })?.code === '23505' &&
   (e as { constraint?: string }).constraint === 'items_name_live';
@@ -111,8 +112,8 @@ export class ItemsService {
         const id = randomUUID();
         const trackStock = i.trackStock ?? false;
         const r = await tx.query(
-          `INSERT INTO items (id, tenant_id, name, description, sku, unit, unit_price, cost_price, other_costs, tax_rate_bp, created_by, track_stock, item_type)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$10,$13::jsonb,$8,$9,$11,$12) RETURNING ${COLS}`,
+          `INSERT INTO items (id, tenant_id, name, description, sku, unit, unit_price, cost_price, other_costs, tax_rate_bp, created_by, track_stock, item_type, nrs_code)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$10,$13::jsonb,$8,$9,$11,$12,$14) RETURNING ${COLS}`,
           [
             id,
             tenantId,
@@ -127,6 +128,7 @@ export class ItemsService {
             trackStock,
             trackStock ? 'stock' : 'service',
             JSON.stringify(i.otherCosts ?? []),
+            i.nrsCode || null,
           ],
         );
         await this.audit.record(tx, {
@@ -167,9 +169,10 @@ export class ItemsService {
           tax_rate_bp: i.taxRateBp ?? cur.tax_rate_bp,
           is_active: i.isActive ?? cur.is_active,
           track_stock: i.trackStock ?? cur.track_stock,
+          nrs_code: i.nrsCode !== undefined ? i.nrsCode || null : cur.nrs_code,
         };
         const r = await tx.query(
-          `UPDATE items SET name=$2, description=$3, sku=$4, unit=$5, unit_price=$6, tax_rate_bp=$7, is_active=$8, cost_price=$9, track_stock=$10, other_costs=$11::jsonb,
+          `UPDATE items SET name=$2, description=$3, sku=$4, unit=$5, unit_price=$6, tax_rate_bp=$7, is_active=$8, cost_price=$9, track_stock=$10, other_costs=$11::jsonb, nrs_code=$12,
                             item_type = CASE WHEN $10 THEN (CASE WHEN item_type = 'consumable' THEN 'consumable' ELSE 'stock' END) WHEN item_type <> 'service' THEN 'service' ELSE item_type END,
                             updated_at=now()
             WHERE id=$1 RETURNING ${COLS}`,
@@ -185,6 +188,7 @@ export class ItemsService {
             next.cost_price,
             next.track_stock,
             JSON.stringify(next.other_costs),
+            next.nrs_code,
           ],
         );
         const retired = i.isActive === false && cur.is_active;

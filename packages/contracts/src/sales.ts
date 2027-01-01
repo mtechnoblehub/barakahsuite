@@ -59,6 +59,12 @@ export const itemSchema = z
     name: text(200).min(2),
     description: optText(300),
     sku: optText(60),
+    /** the HS code of goods (2523.10) or the ISIC code of a service (6201), for NRS e-invoices */
+    nrsCode: z
+      .string()
+      .trim()
+      .regex(/^(\d{4}(\.\d{2,6})?)?$/, 'A code such as 2523.10, or 6201 for a service')
+      .optional(),
 
     unit: optText(30),
     unitPrice: kobo,

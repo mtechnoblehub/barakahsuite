@@ -41,6 +41,8 @@ export interface DocLayout {
   branding?: boolean;
 
   qr?: string | null;
+  /** a QR code already drawn, used instead */
+  qrImage?: Buffer;
   /** The words under the QR code. */
   qrCaption?: string;
   /** a Code 128 barcode of this value under the document number (a waybill's number, for scanners) */
@@ -79,7 +81,7 @@ async function qrPng(text: string): Promise<Buffer | null> {
 
 export async function renderDocument(d: DocLayout, generatedAt: Date): Promise<Buffer> {
   const template: DocTemplate = d.template ?? 'classic';
-  const qr = d.qr ? await qrPng(d.qr) : null;
+  const qr = d.qrImage ?? (d.qr ? await qrPng(d.qr) : null);
   const doc = new PDFDocument({
     size: 'A4',
     margin: 40,

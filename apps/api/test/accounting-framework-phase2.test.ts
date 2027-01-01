@@ -370,7 +370,7 @@ describe('4. moving an existing business to the framework chart', () => {
     for (const a of plan.accounts as Array<{ id: string; to: string }>)
       expect(accounts.find((x) => x.id === a.id)!.code).toBe(a.to);
     expect(by('1201')).toMatchObject({ formerCode: '1200', isControl: true });
-    expect(by('1209.2')).toBeTruthy();
+    expect(by('1222')).toBeTruthy();
     expect(by('1101').name).toBe('Cash in hand');
     expect(accounts.find((a) => a.id === till)).toMatchObject({
       name: 'Shop till',

@@ -46,6 +46,7 @@ export default defineConfig({
         EMAIL_TRANSPORT: 'file',
         EMAIL_FILE: MAIL_FILE,
         PAYMENT_PROVIDER: 'fake',
+        EINVOICE_PROVIDER: 'fake', // says yes to every e-invoice and sends nothing
         AI_PROVIDER: 'fake', // bills are "read" without sending anything anywhere
         RATE_LIMIT_SCALE: '1000',
         RATE_LIMIT_PREFIX: `rl:e2e:${Date.now()}:`,

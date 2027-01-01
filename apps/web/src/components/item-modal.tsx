@@ -50,6 +50,7 @@ function ItemForm({ item, onClose }: { item?: Item; onClose: () => void }) {
     name: item?.name ?? '',
     description: item?.description ?? '',
     sku: item?.sku ?? '',
+    nrs: item?.nrsCode ?? '',
     unit: item?.unit ?? '',
     price: item ? formatNaira(item.unitPrice, { symbol: false }) : '',
     cost: item?.costPrice ? formatNaira(item.costPrice, { symbol: false }) : '',
@@ -80,6 +81,7 @@ function ItemForm({ item, onClose }: { item?: Item; onClose: () => void }) {
         name: f.name.trim(),
         description: f.description.trim(),
         sku: f.sku.trim(),
+        nrsCode: f.nrs.trim(),
         unit: f.unit.trim(),
         unitPrice: String(kobo),
         costPrice: costKobo === null ? null : String(costKobo),
@@ -211,6 +213,12 @@ function ItemForm({ item, onClose }: { item?: Item; onClose: () => void }) {
             value={f.sku}
             onChange={set('sku')}
             hint="Your own reference, if you use one"
+          />
+          <TextField
+            label="NRS product code"
+            value={f.nrs}
+            onChange={set('nrs')}
+            hint="For e-invoices: the HS code of goods, such as 2523.10, or the ISIC code of a service, such as 6201"
           />
           <TextField label="Description" value={f.description} onChange={set('description')} />
         </div>

@@ -75,7 +75,7 @@ describe('cost allocation, leases, CWIP & revaluations (phase 19)', () => {
     const bank = await accountId(c, `code = '1103'`);
     const capital = await accountId(c, `code = '3101'`);
     const rou = await accountId(c, `code = '1606'`);
-    const rouDep = await accountId(c, `code = '1611'`);
+    const rouDep = await accountId(c, `code = '1608'`);
     const liab = await accountId(c, `code = '2303'`);
 
     await postJournal(c, {

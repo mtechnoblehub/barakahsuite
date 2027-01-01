@@ -130,7 +130,7 @@ describe('leases', () => {
     ).body;
     expect(end.resultKobo).toBe('15000000');
     expect(await balance(c, 'RIGHT_OF_USE')).toBe(0n);
-    expect(await accBalance(c, await accountId(c, `code = '1611'`))).toBe(0n);
+    expect(await accBalance(c, await accountId(c, `code = '1608'`))).toBe(0n);
     expect(await balance(c, 'ASSET_DISPOSAL_GAIN')).toBe(-15_000_000n);
     await agrees(c);
     expect(

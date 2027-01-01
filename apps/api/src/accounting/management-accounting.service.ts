@@ -398,7 +398,7 @@ export class ManagementAccountingService {
 
   private async createLeaseIn(tx: Tx, a: Actor, input: z.infer<typeof createLeaseSchema>) {
     const rouAcc = await accountNumbered(tx, '1606');
-    const rouDepAcc = await accountNumbered(tx, '1611');
+    const rouDepAcc = await accountNumbered(tx, '1608');
     const liabAcc = await accountNumbered(tx, '2303');
     const costAcc = await accountNumbered(tx, '7304');
 
@@ -561,7 +561,7 @@ export class ManagementAccountingService {
       const depExp = await accountNumbered(tx, '6501');
       const evId = randomUUID();
 
-      // TX103: Dr 6501 Depreciation / Cr 1611 Accumulated ROU depreciation
+      // TX103: Dr 6501 Depreciation / Cr 1608 Accumulated ROU depreciation
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: input.date,
         sourceType: 'lease_depreciation',

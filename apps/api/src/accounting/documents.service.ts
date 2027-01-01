@@ -173,10 +173,30 @@ export class DocumentsService {
     };
   }
 
+  /** NRS's own reference number and QR code, which a printed invoice has to show once NRS accepts it. */
+  private async nrsMark(tx: Tx, sourceId: string) {
+    const f = (
+      await tx.query(
+        `SELECT irn, qr_code FROM fiscal_invoice_submissions WHERE source_id = $1 AND status = 'accepted' AND qr_code IS NOT NULL`,
+        [sourceId],
+      )
+    ).rows[0];
+    if (!f) return { meta: [] as Array<[string, string]>, mark: {} };
+    const code = f.qr_code as string;
+    const image = Buffer.from(code.replace(/^data:image\/png;base64,/, ''), 'base64');
+    const png = image.subarray(0, 4).toString('hex') === '89504e47';
+    const mark: Partial<DocLayout> = {
+      ...(png ? { qrImage: image } : { qr: code }),
+      qrCaption: 'NRS e-invoice',
+    };
+    return { meta: [['NRS reference', f.irn]] as Array<[string, string]>, mark };
+  }
+
   async invoiceLayout(tenantId: string, id: string): Promise<DocLayout> {
     const inv = asCustomerSees(await this.sales.get(tenantId, id));
     return this.db.forTenant(tenantId, async (tx) => {
       const co = await this.company(tx, inv.branchId);
+      const nrs = await this.nrsMark(tx, inv.id);
       const { settings, base } = await this.look(tx);
       const debitNote = inv.kind === 'debit_note';
       const discount = BigInt(inv.totals.discount);
@@ -214,6 +234,7 @@ export class DocumentsService {
             ? ([['On invoice', inv.relatedInvoice.number]] as Array<[string, string]>)
             : []),
           ['Due date', inv.dueDate],
+          ...nrs.meta,
           ['Currency', inv.currency],
           ...(inv.salesPerson
             ? ([['Sales person', inv.salesPerson.name]] as Array<[string, string]>)
@@ -293,6 +314,7 @@ export class DocumentsService {
                 inv.currency,
               )
             : null,
+        ...nrs.mark,
       };
     });
   }
@@ -343,6 +365,7 @@ export class DocumentsService {
     const c = await this.sales.getCreditNote(tenantId, id);
     return this.db.forTenant(tenantId, async (tx) => {
       const co = await this.company(tx);
+      const nrs = await this.nrsMark(tx, c.id);
       const { settings, base } = await this.look(tx);
       const lines = c.lines as Array<Record<string, any>>;
       return {
@@ -351,15 +374,13 @@ export class DocumentsService {
           settings.showQrCode && c.status !== 'draft'
             ? qrText(co.name, 'Credit note', c.number, c.date, BigInt(c.totals.total), {})
             : null,
+        ...nrs.mark,
         company: { name: co.name, lines: co.lines, logo: co.logo },
         kind: 'CREDIT NOTE',
         number: c.number,
         status: c.status,
         watermark: c.status === 'draft' ? 'DRAFT' : undefined,
-        meta: [
-          ['Date', c.date],
-          ['Against invoice', c.invoice.number ?? '-'],
-        ],
+        meta: [['Date', c.date], ['Against invoice', c.invoice.number ?? '-'], ...nrs.meta],
         party: { label: 'Credit to', lines: await this.party(tx, c.contact.id) },
         columns: [
           { label: '#', weight: 0.6 },

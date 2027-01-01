@@ -7,7 +7,7 @@ import { useApi } from '@/lib/queries';
 import type { InvoiceRow } from '@/lib/types';
 import { useSubmit } from '@/lib/use-submit';
 
-/** Prepares an issued invoice in the NRS layout. It is kept here and not sent anywhere. */
+/** Prepares an issued invoice in the NRS layout. Sending it is a step of its own. */
 export function EInvoiceModal({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
@@ -36,7 +36,8 @@ export function EInvoiceModal({ onClose }: { onClose: () => void }) {
         }}
       >
         <p className="small muted">
-          The document is written in the NRS layout and kept here. It is not sent to NRS.
+          The document is written in the layout NRS asks for and kept under Tax compliance. Nothing
+          is sent until you choose Send to NRS there.
         </p>
         {q.isError && <Alert tone="danger">Could not load your invoices.</Alert>}
         <SelectField
