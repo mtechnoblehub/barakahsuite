@@ -8,7 +8,7 @@ import { lagosDate } from '../src/accounting/sales.service.js';
 import { EmailSender, MemoryEmailSender } from '../src/auth/email-sender.js';
 import { TokenService } from '../src/auth/token.service.js';
 import { DbService } from '../src/db/db.service.js';
-import { testEnv, liveSession } from './helpers.js';
+import { testEnv, liveSession, openYearsFrom } from './helpers.js';
 
 const mail = new MemoryEmailSender();
 let app: INestApplication;
@@ -42,6 +42,8 @@ interface Co {
   token: string;
 }
 const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
+const openOldYears = (c: Co) =>
+  openYearsFrom(2026, (b) => http.post('/accounting/fiscal-years').set(bearer(c.token)).send(b));
 const get = (c: Co, p: string) => http.get(p).set(bearer(c.token));
 const post = (c: Co, p: string, b: object) => http.post(p).set(bearer(c.token)).send(b);
 const patch = (c: Co, p: string, b: object) => http.patch(p).set(bearer(c.token)).send(b);
@@ -120,6 +122,7 @@ describe('accounting imports', () => {
 
   it('imports invoices grouped by ref, as drafts or issued, and never twice', async () => {
     const c = await company();
+    await openOldYears(c);
     await post(c, '/accounting/contacts', { name: 'Ade Stores', isCustomer: true }).expect(201);
     const file = csv([
       [
@@ -180,6 +183,7 @@ describe('accounting imports', () => {
 
   it('imports receipts after a preview, applies a named invoice, and never twice', async () => {
     const c = await company();
+    await openOldYears(c);
     await post(c, '/accounting/contacts', { name: 'Ade Stores', isCustomer: true }).expect(201);
     const issued = (
       await post(c, '/accounting/imports/invoices', {
@@ -223,6 +227,7 @@ describe('accounting imports', () => {
 
   it('imports bills against chart codes, and balanced opening journals as drafts', async () => {
     const c = await company();
+    await openOldYears(c);
     await post(c, '/accounting/contacts', { name: 'Adeola Properties', isSupplier: true }).expect(
       201,
     );

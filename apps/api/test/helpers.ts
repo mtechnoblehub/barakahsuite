@@ -88,3 +88,18 @@ export async function liveSession(userId: string): Promise<string> {
   }
   return familyId;
 }
+
+/**
+ * Opens the financial years from `first` up to last year. A new business has only the current year open, so a test that
+ * records something older needs this to pass on any day, 1 January included.
+ */
+export async function openYearsFrom(
+  first: number,
+  open: (body: object) => PromiseLike<{ status: number; body: unknown }>,
+) {
+  const now = Number(new Date(Date.now() + 3_600_000).toISOString().slice(0, 4));
+  for (let y = first; y < now; y++) {
+    const r = await open({ name: `Year ${y}`, startDate: `${y}-01-01`, endDate: `${y}-12-31` });
+    if (r.status !== 201) throw new Error(`Year ${y} was not opened: ${JSON.stringify(r.body)}`);
+  }
+}

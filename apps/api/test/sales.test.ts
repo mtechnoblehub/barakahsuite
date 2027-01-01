@@ -8,7 +8,7 @@ import { lagosDate } from '../src/accounting/sales.service.js';
 import { EmailSender, MemoryEmailSender } from '../src/auth/email-sender.js';
 import { TokenService } from '../src/auth/token.service.js';
 import { DbService } from '../src/db/db.service.js';
-import { testEnv, liveSession } from './helpers.js';
+import { testEnv, liveSession, openYearsFrom } from './helpers.js';
 
 const mail = new MemoryEmailSender();
 let app: INestApplication;
@@ -37,6 +37,10 @@ afterAll(async () => {
 });
 
 const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
+const openOldYears = (c: Co) =>
+  openYearsFrom(Number(TODAY.slice(0, 4)) - 1, (b) =>
+    http.post('/accounting/fiscal-years').set(bearer(c.token)).send(b),
+  );
 interface Co {
   tenantId: string;
   userId: string;
@@ -799,6 +803,7 @@ describe('cancelling', () => {
 describe('status, list and reports', () => {
   it('derives overdue from the due date, and the list filter agrees with the invoice itself', async () => {
     const c = await company();
+    await openOldYears(c);
     const k = await customer(c);
     const open = await invoice(c, k.id, 1000, { dueDate: plusDays(10) });
     const late = await invoice(c, k.id, 1000, { issueDate: plusDays(-40), dueDate: plusDays(-10) });
@@ -866,6 +871,7 @@ describe('status, list and reports', () => {
 
   it('the ageing report buckets by days late and its net total equals the ledger receivable', async () => {
     const c = await company();
+    await openOldYears(c);
     const a = await customer(c, { name: 'Alpha Ltd' });
     const b = await customer(c, { name: 'Beta Ltd' });
     await invoice(c, a.id, 1000, { dueDate: plusDays(5) }); // current

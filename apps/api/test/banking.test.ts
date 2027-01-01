@@ -8,7 +8,7 @@ import { lagosDate } from '../src/accounting/shared.js';
 import { EmailSender, MemoryEmailSender } from '../src/auth/email-sender.js';
 import { TokenService } from '../src/auth/token.service.js';
 import { DbService } from '../src/db/db.service.js';
-import { testEnv, liveSession } from './helpers.js';
+import { testEnv, liveSession, openYearsFrom } from './helpers.js';
 
 const mail = new MemoryEmailSender();
 let app: INestApplication;
@@ -37,6 +37,10 @@ afterAll(async () => {
 });
 
 const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
+const openOldYears = (c: Co) =>
+  openYearsFrom(Number(TODAY.slice(0, 4)) - 1, (b) =>
+    http.post('/accounting/fiscal-years').set(bearer(c.token)).send(b),
+  );
 interface Co {
   tenantId: string;
   userId: string;
@@ -1189,6 +1193,7 @@ describe('correcting a bank account’s opening balance', () => {
 
   it('reverses the old opening entry and posts the new one, keeping who changed it and why', async () => {
     const c = await company();
+    await openOldYears(c);
     const acct = await accountWithOpening(c, '5000000');
     expect(acct.ledgerBalance).toBe('5000000');
 
@@ -1245,6 +1250,7 @@ describe('correcting a bank account’s opening balance', () => {
 
   it('refuses a future date, no reason, and a change a finished reconciliation relies on', async () => {
     const c = await company();
+    await openOldYears(c);
     const acct = await accountWithOpening(c, '1000000');
     const tomorrow = lagosDate(new Date(Date.now() + 86_400_000));
     await put(c, acct.id, {

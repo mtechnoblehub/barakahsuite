@@ -8,7 +8,7 @@ import { lagosDate } from '../src/accounting/sales.service.js';
 import { EmailSender, MemoryEmailSender } from '../src/auth/email-sender.js';
 import { TokenService } from '../src/auth/token.service.js';
 import { DbService } from '../src/db/db.service.js';
-import { testEnv, liveSession } from './helpers.js';
+import { testEnv, liveSession, openYearsFrom } from './helpers.js';
 
 const mail = new MemoryEmailSender();
 let app: INestApplication;
@@ -19,16 +19,6 @@ let n = 0;
 const PASSWORD = 'Harmattan-wind-2026';
 const TODAY = lagosDate(new Date());
 const plusDays = (d: number) => lagosDate(new Date(Date.now() + d * 86_400_000));
-/** Early in January the older bills of a test fall in last year, which a new business has not opened. */
-const openLastYear = (c: Co) => {
-  const y = Number(TODAY.slice(0, 4)) - 1;
-  return http
-    .post('/accounting/fiscal-years')
-    .set(bearer(c.token))
-    .send({ name: `Year ${y}`, startDate: `${y}-01-01`, endDate: `${y}-12-31` })
-    .expect(201);
-};
-
 beforeAll(async () => {
   Object.assign(process.env, testEnv());
   const mod = await Test.createTestingModule({ imports: [AppModule] })
@@ -46,6 +36,10 @@ afterAll(async () => {
 });
 
 const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
+const openOldYears = (c: Co) =>
+  openYearsFrom(Number(TODAY.slice(0, 4)) - 1, (b) =>
+    http.post('/accounting/fiscal-years').set(bearer(c.token)).send(b),
+  );
 interface Co {
   tenantId: string;
   userId: string;
@@ -397,7 +391,7 @@ describe('bills', () => {
 
   it('the list filter agrees with each bill’s own status, including due today', async () => {
     const c = await company();
-    await openLastYear(c);
+    await openOldYears(c);
     const s = await supplier(c);
     const open = await bill(c, s.id, 1000, { dueDate: plusDays(10) });
     const today = await bill(c, s.id, 1000, { dueDate: TODAY });
@@ -718,7 +712,7 @@ describe('supplier credit notes', () => {
 describe('payables ageing', () => {
   it('buckets open bills by days late, shows prepayments apart, and agrees with the payable in the ledger', async () => {
     const c = await company();
-    await openLastYear(c);
+    await openOldYears(c);
     const approver = await person(c, 'accountant');
     const a = await supplier(c, { name: 'Alpha Supplies' });
     const b = await supplier(c, { name: 'Beta Supplies' });

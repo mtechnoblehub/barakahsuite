@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { openYearsFrom } from './helpers.js';
 import { bootPlatform, PASSWORD, type Platform } from './platform-helpers.js';
 
 let P: Platform;
@@ -170,6 +171,7 @@ describe('Comprehensive PRD — Admin Parity, Zakah Remittances, Takaful, Halal 
     const foundations = fRes.body.foundations as Array<{ id: string; name: string }>;
     expect(foundations.length).toBeGreaterThanOrEqual(2);
 
+    await openYearsFrom(2026, (b) => P.post(token, '/accounting/fiscal-years', b));
     // Non-cash remittance without evidence cannot be approved
     const remNoEvidence = await P.post(token, '/islamic/zakah/remittances', {
       assessmentNo: `ZAK-${P.stamp.slice(-4)}`,

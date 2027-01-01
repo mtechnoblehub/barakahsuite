@@ -107,7 +107,7 @@ test('a financier, a Mudarabah with shared profit, and a Murabaha sale, through 
   await page.getByRole('link', { name: 'Trading capital' }).click();
   await record('Profit paid', '40000');
   await expect(dialog).toBeHidden();
-  const owed = page.locator('dt', { hasText: 'Profit owed to them' }).locator('+ dd');
+  const owed = page.locator('dt', { hasText: 'Profit or rent owed to them' }).locator('+ dd');
   await expect(owed).toContainText('20,000.00');
   await fits(page, 'contract');
   await page.getByRole('link', { name: 'Musa Investor' }).click();

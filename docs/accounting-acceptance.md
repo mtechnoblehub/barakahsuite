@@ -131,7 +131,9 @@ The specification asks each of these to approve its own controls before release.
 | Finance and Shariah | Whether a cooperative's shares are owed back to members or are part ownership, chosen by each cooperative |
 | Shariah | Surplus is shared by shares, purchases or equally, never by savings, because a return on savings would be interest |
 | Shariah | Non-halal income is held as money to give away, not as income |
-| Shariah | The accounting for Kafala, Rahn and Hawala, which are records only until approved |
+| Finance and Shariah | **The accounting for Kafala, Rahn and Hawala. It is built and can be used now, before this approval.** Each contract still needs its own Shariah approver and reference before anything is recorded on it |
+| Finance and Shariah | Counting rent when it is due, and investment profit once it is declared, before the money arrives |
+| Finance | The framework layouts, earnings per share, associates and translation into another currency (see Phase 25–30) |
 | Compliance | Who may record goods received, and whether staff limited to one branch may see whole-company reports |
 | Compliance | Sending supplier bills to Anthropic to be read, what the Privacy Policy says about it, and the cost |
 | Finance | What to do about each record on the list of older records missing from the books |
@@ -180,7 +182,7 @@ A check of the code against both PDFs found v2.0 items that passed their tests b
 
 The screens that were missing are also built: capital projects, revaluations and impairments, lease payments and depreciation, sharing costs between departments, investment pools and investor accounts, custody fees, marking a tax return as filed, preparing e-invoices, reversing schedule periods, petty cash vouchers, deferred tax and set-offs, cancelling a transfer in transit, and using a supplier advance or credit note on another bill. Most are tested in the browser by `accounting-corrections.spec.ts` and `accounting-forms.spec.ts`.
 
-Still open: sending e-invoices to NRS; associates' profit in the group totals; the Free plan's yearly reset, which can remove books younger than the retention period when there is no legal hold. "Pass" in the table above means the named tests pass, not that every line of the PDF is built.
+Still open: sending e-invoices to NRS; the Free plan's yearly reset, which can remove books younger than the retention period when there is no legal hold. "Pass" in the table above means the named tests pass, not that every line of the PDF is built.
 
 ### Corrections to things that gave wrong results (Phase 24)
 
@@ -201,8 +203,31 @@ A third comparison, on 31 December 2026, found ten things that were built but ga
 
 Points for Finance to confirm: when a revalued asset is sold, what is left of its revaluation reserve moves to retained earnings, not to profit; reversing a valuation keeps the depreciation already recorded; spending with no department counts in no department's budget. Valuations recorded before this change against an account, not an asset, do not reach the register until they are reversed and recorded again.
 
+### Features that were missing (Phases 25–30)
+
+Finished on 1 January 2027 in migrations `0185` to `0190`.
+
+| Phase | What was added | Tests |
+|---|---|---|
+| 25 | Due schedule periods post by themselves where allowed; schedules end early or are spread again; petty cash counts; tax reminders; VAT, WHT, PAYE and pension set beside the books; Auditor and Shariah reviewer roles | `accounting-framework-phase25.test.ts` |
+| 26 | Bank lines matched in parts or to several records; ageing by chosen bands, currency and branch; a worked-out allowance for bad debts; moving a receipt to another invoice; security deposits | `accounting-framework-phase26.test.ts` |
+| 27 | Lease present value, payment schedule, changes and early end; stock written down and taken back; parts of an asset; leave and gratuity | `accounting-framework-phase27.test.ts` |
+| 28 | Posting rules with start dates; dimensions an account cannot go without; the books through the public API | `accounting-framework-phase28.test.ts` |
+| 29 | Statement layouts for each framework; going concern; segments; parts being given up; earnings per share; associates; group statements in another currency; budget commitments; a dated cash forecast with what-ifs | `accounting-framework-phase29.test.ts` |
+| 30 | Rent and investment profit counted when due; Kafala, Rahn and Hawala; regular donations; donor statements | `accounting-framework-phase30.test.ts` |
+
+In the browser: `accounting-planning.spec.ts`.
+
+Limits:
+
+- An associate's losses are not stopped when they pass what the investment cost, and unrealised profit with an associate is taken out by hand.
+- Group statements in another currency translate all equity at the opening rate, including capital added in the year.
+- When a guarantee, pledge or transfer of debt settles what a customer owes or a supplier is owed, the balance of that person goes down but the invoice or bill itself still shows as unpaid. Set-offs already worked this way.
+- Goods pledged to us or by us are a record with a value, and are not linked to stock or the asset register.
+- A new business now starts with the current year open. An existing business still opens each new year itself.
+
 Run all v2.0 suites together once the test database is running:
 
 ```bash
-pnpm --filter @barakah/api test -- test/accounting-framework-phase15.test.ts test/accounting-framework-phase16.test.ts test/accounting-framework-phase17.test.ts test/accounting-framework-phase18.test.ts test/accounting-framework-phase19.test.ts test/accounting-framework-phase20.test.ts test/accounting-framework-phase21.test.ts test/accounting-framework-phase22.test.ts test/accounting-framework-phase23.test.ts test/accounting-framework-phase24.test.ts
+pnpm --filter @barakah/api test -- test/accounting-framework-phase15.test.ts test/accounting-framework-phase16.test.ts test/accounting-framework-phase17.test.ts test/accounting-framework-phase18.test.ts test/accounting-framework-phase19.test.ts test/accounting-framework-phase20.test.ts test/accounting-framework-phase21.test.ts test/accounting-framework-phase22.test.ts test/accounting-framework-phase23.test.ts test/accounting-framework-phase24.test.ts test/accounting-framework-phase25.test.ts test/accounting-framework-phase26.test.ts test/accounting-framework-phase27.test.ts test/accounting-framework-phase28.test.ts test/accounting-framework-phase29.test.ts test/accounting-framework-phase30.test.ts
 ```

@@ -291,6 +291,9 @@ export default function CashForecastPage() {
             )}
           </Card>
           <Card title="Where it comes from">
+            {d.sources.every((s) => s.inKobo === '0' && s.outKobo === '0') && (
+              <p className="small muted">Nothing is due to come in or go out in this time.</p>
+            )}
             <ul className="list">
               {d.sources
                 .filter((s) => s.inKobo !== '0' || s.outKobo !== '0')

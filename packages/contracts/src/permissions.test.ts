@@ -114,7 +114,10 @@ describe('default roles follow the PRD matrix', () => {
           expect(p).not.toMatch(
             role === 'hr_officer'
               ? /^(org:(role|settings|branch|audit_log)|org:user:(delete|approve)|billing):/
-              : /^(org:(user|role|settings|branch|audit_log)|billing):/,
+              : role === 'auditor'
+                ? // an auditor reads and exports the log, and changes nothing
+                  /^(org:(user|role|settings|branch)|org:audit_log:(?!(read|export)$)|billing):?/
+                : /^(org:(user|role|settings|branch|audit_log)|billing):/,
           ),
         );
       }
