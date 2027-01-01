@@ -40,6 +40,32 @@ const otherBranches = (own: string | null | undefined, lines: Array<string | nul
   return more.length ? more : null;
 };
 
+/** The account a mapping `m` goes to on a day, when its rule has ever changed. */
+export const ruleOn = (day: string) =>
+  `(SELECT v.account_id FROM posting_rule_versions v
+     WHERE v.tenant_id = m.tenant_id AND v.key = m.key AND v.cancelled_at IS NULL AND v.effective_from <= ${day}::date
+     ORDER BY v.effective_from DESC, v.created_at DESC LIMIT 1)`;
+
+const DIMENSION_FIELDS = {
+  contact: ['contactId', 'customer or supplier'],
+  project: ['projectId', 'project'],
+  fund: ['fundId', 'fund'],
+  branch: ['branchId', 'branch'],
+  department: ['departmentId', 'department'],
+} as const;
+type Dimensions = Partial<
+  Record<(typeof DIMENSION_FIELDS)[keyof typeof DIMENSION_FIELDS][0], string | null>
+>;
+/** What a line on an account still has to name, in words; null when nothing is missing. */
+export function missingDimension(required: readonly string[], line: Dimensions): string | null {
+  for (const [k, [field, label]] of Object.entries(DIMENSION_FIELDS))
+    if (required.includes(k) && !line[field]) return label;
+  return null;
+}
+/** Only what the line names itself, so a blank does not hide what the entry says. */
+const given = (l: Dimensions): Dimensions =>
+  Object.fromEntries(Object.values(DIMENSION_FIELDS).flatMap(([f]) => (l[f] ? [[f, l[f]]] : [])));
+
 @Injectable()
 export class PostingEngine {
   async post(tx: Tx, tenantId: string, req: PostingRequest): Promise<PostedEntry> {
@@ -49,7 +75,7 @@ export class PostingEngine {
     if (existing) return toPosted(existing, true);
 
     const period = await this.periodFor(tx, tenantId, req.entryDate);
-    const accounts = await this.resolveAccounts(tx, tenantId, lines, req.entryDate);
+    const accounts = await this.resolveAccounts(tx, tenantId, lines, req);
 
     await tx.query('SAVEPOINT posting');
     const entryNo = await this.nextEntryNo(tx, tenantId);
@@ -214,19 +240,24 @@ export class PostingEngine {
     tx: Tx,
     tenantId: string,
     lines: ReturnType<typeof validatePosting>,
-    date: string,
+    req: PostingRequest,
   ): Promise<Map<string, string>> {
+    const date = req.entryDate;
     const keys = [...new Set(lines.map((l) => l.accountKey).filter((x): x is string => !!x))];
     const codes = [...new Set(lines.map((l) => l.accountCode).filter((x): x is string => !!x))];
     const out = new Map<string, string>();
 
     const rows = await tx.query(
-      `SELECT 'code:' || a.code AS ref, a.id, a.is_active, a.flags, a.currency, a.fund_id, a.valid_from::text, a.valid_to::text FROM accounts a WHERE a.tenant_id=$1 AND a.code = ANY($2)
+      `SELECT 'code:' || a.code AS ref, a.id, a.is_active, a.flags, a.currency, a.fund_id, a.valid_from::text, a.valid_to::text, a.required_dimensions FROM accounts a WHERE a.tenant_id=$1 AND a.code = ANY($2)
        UNION ALL
-       SELECT 'key:' || m.key, a.id, a.is_active, a.flags, a.currency, a.fund_id, a.valid_from::text, a.valid_to::text FROM account_mappings m JOIN accounts a ON a.tenant_id=m.tenant_id AND a.id=m.account_id
+       SELECT 'key:' || m.key, a.id, a.is_active, a.flags, a.currency, a.fund_id, a.valid_from::text, a.valid_to::text, a.required_dimensions
+         FROM account_mappings m JOIN accounts a ON a.tenant_id=m.tenant_id AND a.id=COALESCE(${ruleOn('$4')}, m.account_id)
         WHERE m.tenant_id=$1 AND m.key = ANY($3)`,
-      [tenantId, codes, keys],
+      [tenantId, codes, keys, date],
     );
+    const whole = rows.rows.some((r) => r.required_dimensions.length)
+      ? await this.namedByEntry(tx, tenantId, req, lines)
+      : {};
     for (const r of rows.rows) {
       const label = String(r.ref).slice(r.ref.indexOf(':') + 1);
       if (r.flags?.header)
@@ -257,6 +288,13 @@ export class PostingEngine {
             422,
             `Account ${label} is kept for one fund, so choose that fund on the line`,
           );
+        const missing = missingDimension(r.required_dimensions, { ...whole, ...given(l) });
+        if (missing)
+          throw fail(
+            'DIMENSION_REQUIRED',
+            422,
+            `Account ${label} needs a ${missing} on every line`,
+          );
       }
       out.set(r.ref, r.id);
     }
@@ -267,6 +305,28 @@ export class PostingEngine {
       if (!out.has('key:' + k))
         throw fail('ACCOUNT_NOT_MAPPED', 422, `No account is mapped for ${k}`);
     return out;
+  }
+
+  /** What the entry as a whole names: a bill keeps its project and department itself, and its supplier on one line. */
+  private async namedByEntry(
+    tx: Tx,
+    tenantId: string,
+    req: PostingRequest,
+    lines: ReturnType<typeof validatePosting>,
+  ): Promise<Dimensions> {
+    const r = (
+      await tx.query(
+        `SELECT (SELECT project_id FROM entry_projects WHERE tenant_id=$1 AND source_type=$2 AND source_id::text=$3::text LIMIT 1) AS project,
+                (SELECT department_id FROM entry_departments WHERE tenant_id=$1 AND source_type=$2 AND source_id::text=$3::text LIMIT 1) AS department`,
+        [tenantId, req.sourceType, req.sourceId],
+      )
+    ).rows[0];
+    return {
+      branchId: req.branchId,
+      contactId: lines.find((l) => l.contactId)?.contactId,
+      projectId: r.project,
+      departmentId: r.department,
+    };
   }
 
   private async insertLines(

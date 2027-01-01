@@ -39,7 +39,7 @@ export class QuickSaleService {
         if (idempotencyKey) {
           const again = (
             await tx.query(
-              `SELECT r.id AS receipt_id, al.invoice_id FROM receipts r JOIN allocations al ON al.source_type='receipt' AND al.source_id=r.id WHERE r.idempotency_key=$1`,
+              `SELECT r.id AS receipt_id, al.invoice_id FROM receipts r JOIN allocations al ON al.source_type='receipt' AND al.source_id=r.id AND al.amount > 0 WHERE r.idempotency_key=$1 ORDER BY al.created_at, al.id LIMIT 1`,
               [idempotencyKey],
             )
           ).rows[0];
@@ -140,7 +140,7 @@ export class QuickSaleService {
       const d = date ?? lagosDate(this.clock.now());
       const r = await tx.query(
         `SELECT r.method, COUNT(*)::int AS sales, SUM(r.amount) AS total
-           FROM sales_invoices i JOIN allocations al ON al.invoice_id = i.id AND al.source_type = 'receipt' JOIN receipts r ON r.id = al.source_id
+           FROM sales_invoices i JOIN LATERAL (SELECT source_id FROM allocations WHERE invoice_id = i.id AND source_type = 'receipt' GROUP BY source_id HAVING SUM(amount) > 0) al ON true JOIN receipts r ON r.id = al.source_id
           WHERE i.source = 'quick_sale' AND i.status = 'issued' AND i.issue_date = $1::date GROUP BY r.method ORDER BY r.method`,
         [d],
       );
@@ -227,7 +227,7 @@ export class QuickSaleService {
       const r = await tx.query(
         `SELECT i.id, i.number, i.total, i.status, i.issue_date::text AS d, c.name AS customer, r.number AS receipt, r.method
            FROM sales_invoices i JOIN contacts c ON c.id = i.contact_id AND c.tenant_id = i.tenant_id
-           LEFT JOIN allocations al ON al.invoice_id = i.id AND al.source_type = 'receipt' LEFT JOIN receipts r ON r.id = al.source_id
+           LEFT JOIN LATERAL (SELECT source_id FROM allocations WHERE invoice_id = i.id AND source_type = 'receipt' GROUP BY source_id HAVING SUM(amount) > 0) al ON true LEFT JOIN receipts r ON r.id = al.source_id
           WHERE i.source = 'quick_sale' AND ($1::date IS NULL OR i.issue_date = $1::date) ORDER BY i.issued_at DESC NULLS LAST, i.id LIMIT $2 OFFSET $3`,
         [q.date ?? null, Math.min(q.limit ?? 50, 200), q.offset ?? 0],
       );

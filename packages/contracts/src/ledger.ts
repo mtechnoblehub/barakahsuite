@@ -259,6 +259,9 @@ export const ACCOUNT_MAPPING_KEYS = {
   DEFERRED_GRANT_LIABILITY: m('Deferred or conditional grant liability', 'liability'),
   DIVIDEND_PAYABLE: m('Approved dividend payable', 'liability'),
   SECURITY_DEPOSIT_RECEIVED: m('Refundable security deposits received', 'liability'),
+  SECURITY_DEPOSIT_PAID: m('Refundable security deposits paid', 'asset'),
+  INVENTORY_ALLOWANCE: m('Stock written down', 'asset'),
+  INVENTORY_WRITE_DOWN: m('Cost of writing stock down', 'expense'),
   EMPLOYEE_BENEFIT_PAYABLE: m('Accrued employee leave and termination benefits', 'liability'),
   EMPLOYEE_BENEFIT_EXPENSE: m('Employee benefit expense', 'expense'),
   ROUNDING_DIFFERENCE: m('Approved currency rounding difference', 'expense'),
@@ -267,6 +270,16 @@ export const ACCOUNT_MAPPING_KEYS = {
   INVESTMENT_RISK_RESERVE: m('Investment risk reserve (AAOIFI)', 'equity'),
   TRANSLATION_RESERVE: m('Foreign operation translation reserve', 'equity'),
   NCI_EQUITY: m('Non-controlling interests (group)', 'equity'),
+  RENT_RECEIVABLE: m('Rent due to us, not yet received', 'asset'),
+  INVESTMENT_INCOME_DUE: m('Investment profit due to us, not yet received', 'asset'),
+  GUARANTEE_OBLIGATION: m('Guarantees we expect to pay', 'liability'),
+  GUARANTEE_RECEIVABLE: m('To collect from people we paid for', 'asset'),
+  GUARANTEE_COST: m('Cost of guarantees called on', 'expense'),
+  GUARANTOR_OWED: m('Owed to guarantors who paid for us', 'liability'),
+  PLEDGE_RECEIVED: m('Pledged money held for others', 'liability'),
+  PLEDGE_PAID: m('Our money held as a pledge', 'asset'),
+  HAWALA_PAYABLE: m('Debts taken over, still to pay (Hawala)', 'liability'),
+  HAWALA_RECEIVABLE: m('Debts taken over, to collect (Hawala)', 'asset'),
 } satisfies Record<string, MappingDef>;
 export type AccountMappingKey = keyof typeof ACCOUNT_MAPPING_KEYS;
 

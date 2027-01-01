@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import type { closeTillSchema, decisionSchema, openTillSchema } from '@barakah/contracts';
+import type {
+  classifySurplusSchema,
+  closeTillSchema,
+  decisionSchema,
+  openTillSchema,
+} from '@barakah/contracts';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
@@ -51,6 +56,8 @@ export class TillService {
       entryId: x.variance_entry_id as string | null,
       decidedBy: x.decided_name as string | null,
       decisionNote: x.decision_note as string | null,
+      /** extra cash nobody has explained yet */
+      surplusHeld: String(x.surplus_held),
     }));
   }
 
@@ -140,7 +147,7 @@ export class TillService {
     const r = await tx.query(
       `SELECT COALESCE(SUM(l.debit - l.credit), 0) AS net FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
         WHERE l.account_id = (SELECT account_id FROM account_mappings WHERE key='CASH')
-          AND e.posted_by = $1 AND e.posted_at > $2 AND e.source_type NOT IN ('till_float','till_difference')`,
+          AND e.posted_by = $1 AND e.posted_at > $2 AND e.source_type NOT IN ('till_float','till_difference','till_surplus')`,
       [s.user_id, s.opened_at],
     );
     return BigInt(s.opening_float) + BigInt(r.rows[0].net);
@@ -218,7 +225,8 @@ export class TillService {
       await assertSecondPerson(tx, a.userId, s.user_id);
       const diff = BigInt(s.counted) - BigInt(s.expected);
       const size = diff < 0n ? -diff : diff;
-      await ensureMapped(tx, a.tenantId, ['CASH_VARIANCE']);
+      // Money short is a cost. Money over belongs to someone: it waits as money of unknown origin until that is known.
+      await ensureMapped(tx, a.tenantId, [diff < 0n ? 'CASH_VARIANCE' : 'UNIDENTIFIED_RECEIPTS']);
       const branchId = (s.branch_id as string | null) ?? undefined;
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: lagosDate(new Date(s.closed_at)),
@@ -237,17 +245,72 @@ export class TillService {
               ]
             : [
                 { accountKey: 'CASH', debit: size, branchId },
-                { accountKey: 'CASH_VARIANCE', credit: size, branchId },
+                { accountKey: 'UNIDENTIFIED_RECEIPTS', credit: size, branchId },
               ],
       });
       await tx.query(
-        `UPDATE till_sessions SET status='closed', variance_entry_id=$2, decided_by=$3, decided_at=$4, decision_note=$5 WHERE id=$1`,
-        [id, entry.id, a.userId, now, i.note ?? null],
+        `UPDATE till_sessions SET status='closed', variance_entry_id=$2, decided_by=$3, decided_at=$4, decision_note=$5, surplus_held=$6 WHERE id=$1`,
+        [id, entry.id, a.userId, now, i.note ?? null, (diff > 0n ? diff : 0n).toString()],
       );
       await this.log(tx, 'till_difference_agreed', id, `Difference at till ${s.number} agreed`, {
         from: String(s.expected),
         to: String(s.counted),
       });
+      return (await this.view(tx, 's.id=$1', [id]))[0]!;
+    });
+  }
+
+  /** Someone found out what the extra cash was: a sale not rung up, or money owed back to a customer. */
+  async classify(a: Actor, id: string, i: z.infer<typeof classifySurplusSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const s = (
+        await tx.query(
+          `SELECT *, (closed_at AT TIME ZONE 'Africa/Lagos')::date::text AS day FROM till_sessions WHERE id=$1 FOR UPDATE`,
+          [id],
+        )
+      ).rows[0];
+      if (!s) throw fail('TILL_NOT_FOUND', 404, 'Till not found');
+      const held = BigInt(s.surplus_held);
+      if (held === 0n)
+        throw fail('NOTHING_HELD', 409, 'No extra cash from this till is waiting to be explained');
+      const today = lagosDate(this.clock.now());
+      const date = i.date ?? today;
+      if (date > today) throw fail('FUTURE_DATE', 422, 'Choose today or an earlier date');
+      if (date < s.day) throw fail('INVALID_DATE', 422, `The till was closed on ${s.day}`);
+      const to = (
+        await tx.query(
+          `SELECT id, code, name FROM accounts WHERE id=$1 AND type IN ('income','liability') AND is_active AND NOT is_control
+              AND subtype IS DISTINCT FROM 'header' AND id IS DISTINCT FROM (SELECT account_id FROM account_mappings WHERE key='UNIDENTIFIED_RECEIPTS')`,
+          [i.accountId],
+        )
+      ).rows[0];
+      if (!to)
+        throw fail('INVALID_ACCOUNT', 422, 'Choose an income account, or one for money you owe');
+      const branchId = (s.branch_id as string | null) ?? undefined;
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: date,
+        sourceType: 'till_surplus',
+        sourceId: id,
+        branchId,
+        currency: 'NGN',
+        memo: `Extra cash at ${s.number}: ${i.note}`,
+        postedBy: a.userId,
+        journalType: 'J21',
+        lines: [
+          { accountKey: 'UNIDENTIFIED_RECEIPTS', debit: held, branchId },
+          { accountCode: to.code, credit: held, branchId },
+        ],
+      });
+      await tx.query(
+        `UPDATE till_sessions SET surplus_held=0, surplus_entry_id=$2, surplus_account_id=$3 WHERE id=$1`,
+        [id, entry.id, to.id],
+      );
+      await this.log(
+        tx,
+        'till_surplus_explained',
+        id,
+        `Extra cash at till ${s.number} moved to ${to.code} ${to.name}: ${i.note}`,
+      );
       return (await this.view(tx, 's.id=$1', [id]))[0]!;
     });
   }

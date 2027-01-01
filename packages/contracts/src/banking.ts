@@ -109,6 +109,20 @@ export const importStatementSchema = z
 
 export const matchSchema = z.object({ journalLineId: z.string().uuid() }).strict();
 
+/** One statement line against several entries, or several against one. */
+export const matchSeveralSchema = z
+  .object({
+    statementLineIds: z.array(z.string().uuid()).min(1).max(100),
+    journalLineIds: z.array(z.string().uuid()).min(1).max(100),
+    /** the two sides differ on purpose: the rest of the larger one stays open */
+    partial: z.boolean().optional(),
+  })
+  .strict()
+  .refine((v) => v.statementLineIds.length === 1 || v.journalLineIds.length === 1, {
+    message: 'Choose one line on one of the two sides',
+    path: ['journalLineIds'],
+  });
+
 /** Who is finding out about a line the books do not explain; null hands it back. */
 export const assignLineSchema = z
   .object({

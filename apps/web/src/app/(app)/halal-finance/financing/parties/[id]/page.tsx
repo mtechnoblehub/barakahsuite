@@ -21,6 +21,7 @@ import {
   PARTY_KIND_LABEL,
   type PartyRow,
   typeLabel,
+  unpaidProfitLabel,
 } from '@/lib/financing';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -89,7 +90,10 @@ export default function FinancierPage() {
                   { title: 'What', value: what },
                   { title: 'Amount', value: (r) => nairaCell(r.amount_kobo) },
                   { title: 'Change in capital or debt', value: (r) => nairaCell(r.carry_delta) },
-                  { title: 'Change in profit owed', value: (r) => nairaCell(r.profit_delta) },
+                  {
+                    title: 'Change in profit or rent unpaid',
+                    value: (r) => nairaCell(r.profit_delta),
+                  },
                   { title: 'Reference', value: (r) => r.reference ?? '' },
                 ]}
               />
@@ -113,7 +117,7 @@ export default function FinancierPage() {
                 <tr>
                   <th>Contract</th>
                   <th className="num-col">Outstanding</th>
-                  <th className="num-col">Profit owed</th>
+                  <th className="num-col">Profit or rent unpaid</th>
                   <th>Status</th>
                 </tr>
               </thead>
@@ -133,6 +137,9 @@ export default function FinancierPage() {
                     </td>
                     <td className="num num-col">
                       <Money kobo={c.profit_owed_kobo} />
+                      {c.profit_owed_kobo !== '0' && (
+                        <div className="small muted">{unpaidProfitLabel(c.side)}</div>
+                      )}
                     </td>
                     <td>
                       <StatusBadge status={c.status} />

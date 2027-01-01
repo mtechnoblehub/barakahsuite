@@ -12,6 +12,7 @@ import {
 } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { ActionForm, type FormAction } from '@/components/action-form';
 import { ReasonModal } from '@/components/credit-refund';
 import { type TillSession, tillTime } from '@/components/till-card';
 import { api } from '@/lib/api';
@@ -31,6 +32,7 @@ export default function TillCountsPage() {
   });
   const [back, setBack] = useState<TillSession | null>(null);
   const [reason, setReason] = useState('');
+  const [action, setAction] = useState<FormAction | null>(null);
   if (!allowed) return <Alert tone="warning">You do not have permission to see till counts.</Alert>;
   const decide = (t: TillSession, body: object, done: string) =>
     void s.run(async () => {
@@ -102,6 +104,11 @@ export default function TillCountsPage() {
                           Agreed by {t.decidedBy}
                         </span>
                       )}
+                      {t.surplusHeld !== '0' && (
+                        <span className="muted small" style={{ display: 'block' }}>
+                          Extra cash not explained yet
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td className="num-col">{t.expected ? <Money kobo={t.expected} /> : '—'}</td>
@@ -139,6 +146,35 @@ export default function TillCountsPage() {
                         </Button>
                       </div>
                     )}
+                    {t.surplusHeld !== '0' && mayDecide && (
+                      <Button
+                        small
+                        variant="secondary"
+                        aria-label={`Explain the extra cash of ${t.number}`}
+                        onClick={() =>
+                          setAction({
+                            title: `Extra cash at ${t.number}`,
+                            intro: `${formatNaira(t.surplusHeld)} more than expected is held as money of unknown origin. Say what it was once you know.`,
+                            path: `/accounting/till/${t.id}/classify`,
+                            submit: 'Move it',
+                            done: 'Extra cash explained',
+                            fields: [
+                              {
+                                name: 'accountId',
+                                label: 'Where it belongs',
+                                kind: 'account',
+                                types: ['income', 'liability'],
+                                hint: 'An income account for a sale that was not rung up, or what you owe a customer who overpaid.',
+                              },
+                              { name: 'note', label: 'What happened', min: 3 },
+                              { name: 'date', label: 'Date', kind: 'date' },
+                            ],
+                          })
+                        }
+                      >
+                        Explain
+                      </Button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -146,6 +182,7 @@ export default function TillCountsPage() {
           </table>
         </div>
       )}
+      {action && <ActionForm key={action.path} action={action} onClose={() => setAction(null)} />}
       <ReasonModal
         open={back !== null}
         title={`Send ${back?.number ?? ''} back`}

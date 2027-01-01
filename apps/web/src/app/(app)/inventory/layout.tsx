@@ -27,6 +27,12 @@ const TABS = [
     exact: false,
   },
   {
+    href: '/inventory/value',
+    label: 'Stock value',
+    permission: 'inventory:stock_entry:read',
+    exact: false,
+  },
+  {
     href: '/inventory/setup',
     label: 'Groups and units',
     permission: 'inventory:item:read',

@@ -7,25 +7,31 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
 } from '@nestjs/common';
 import {
   assetRevaluationSchema,
   createAllocationProfileSchema,
   createCwipSchema,
+  changeLeaseSchema,
   createLeaseSchema,
+  endLeaseSchema,
   cwipCommissionSchema,
   cwipSpendSchema,
   leaseDepreciationSchema,
   leasePaymentSchema,
   runAllocationSchema,
 } from '@barakah/contracts';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
+import { LeaseTermsService } from './lease-terms.service.js';
 import { ManagementAccountingService } from './management-accounting.service.js';
 
 const uuid = new ParseUUIDPipe();
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const overviewQuery = z.object({ from: date.optional(), to: date.optional() }).strict();
 
 /** Cost allocation profiles (AT74), IFRS 16 leases (AT64), CWIP (AT62), PPE revaluations (AT98) & analytics. */
 @Controller('accounting/management')
@@ -33,12 +39,13 @@ const uuid = new ParseUUIDPipe();
 export class ManagementAccountingController {
   constructor(
     @Inject(ManagementAccountingService) private readonly svc: ManagementAccountingService,
+    @Inject(LeaseTermsService) private readonly leases: LeaseTermsService,
   ) {}
 
   @Get()
   @RequirePermission('reports:report:read')
-  overview() {
-    return this.svc.overview(actor().tenantId);
+  overview(@Query(new ZodValidationPipe(overviewQuery)) q: z.infer<typeof overviewQuery>) {
+    return this.svc.overview(actor().tenantId, q);
   }
 
   @Post('allocations/profiles')
@@ -85,6 +92,30 @@ export class ManagementAccountingController {
     body: z.infer<typeof leaseDepreciationSchema>,
   ) {
     return this.svc.recordLeaseDepreciation(actor(), id, body);
+  }
+
+  @Get('leases/:id/schedule')
+  @RequirePermission('reports:report:read')
+  leaseSchedule(@Param('id', uuid) id: string) {
+    return this.leases.schedule(actor().tenantId, id);
+  }
+
+  @Post('leases/:id/change')
+  @RequirePermission('accounting:journal:approve')
+  changeLease(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(changeLeaseSchema)) body: z.infer<typeof changeLeaseSchema>,
+  ) {
+    return this.leases.change(actor(), id, body);
+  }
+
+  @Post('leases/:id/end')
+  @RequirePermission('accounting:journal:approve')
+  endLease(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(endLeaseSchema)) body: z.infer<typeof endLeaseSchema>,
+  ) {
+    return this.leases.end(actor(), id, body);
   }
 
   @Post('cwip')

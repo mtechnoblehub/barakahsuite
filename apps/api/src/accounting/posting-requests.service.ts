@@ -15,6 +15,9 @@ interface Actor {
 
 export const REQUEST_LABELS = {
   lease: 'Lease',
+  lease_change: 'Change to a lease',
+  lease_end: 'Lease ended early',
+  employee_benefits: 'Leave and gratuity earned by staff',
   revaluation: 'Asset revaluation or impairment',
   provision: 'Provision',
   provision_movement: 'Change to a provision',
@@ -25,12 +28,20 @@ export const REQUEST_LABELS = {
   owner_money_out: 'Money taken out by an owner',
   dividend: 'Dividend',
   dividend_payment: 'Dividend payment',
+  entry_reversal: 'Reversal of an entry',
+  petty_cash_count: 'Petty cash difference',
+  posting_rule: 'Change of posting account',
+  going_concern: 'Going concern assessment',
+  discontinued_operation: 'Part of the business being given up',
 } as const;
 export type RequestKind = keyof typeof REQUEST_LABELS;
 
 /** Who may agree to each kind: the same permission it takes to ask. */
 const PERMISSION: Record<RequestKind, string> = {
   lease: 'accounting:journal:approve',
+  lease_change: 'accounting:journal:approve',
+  lease_end: 'accounting:journal:approve',
+  employee_benefits: 'payroll:run:approve',
   revaluation: 'accounting:journal:approve',
   provision: 'accounting:journal:approve',
   provision_movement: 'accounting:journal:approve',
@@ -41,6 +52,11 @@ const PERMISSION: Record<RequestKind, string> = {
   owner_money_out: 'accounting:journal:approve',
   dividend: 'accounting:journal:approve',
   dividend_payment: 'accounting:journal:approve',
+  entry_reversal: 'accounting:journal:approve',
+  petty_cash_count: 'accounting:payment:approve',
+  posting_rule: 'accounting:account:edit',
+  going_concern: 'accounting:period:approve',
+  discontinued_operation: 'accounting:period:approve',
 };
 
 type Run = (tx: Tx, a: Actor, payload: never) => Promise<object>;

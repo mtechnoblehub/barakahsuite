@@ -74,6 +74,36 @@ export const createScheduleSchema = z
     initialDate: date.optional(),
     bankAccountId: z.string().uuid().optional(),
     notes: z.string().trim().max(1000).optional(),
+    /** post each period by itself on its day; needs someone who may approve journals */
+    postByItself: z.boolean().optional(),
+  })
+  .strict();
+
+export const scheduleAutoSchema = z.object({ allow: z.boolean() }).strict();
+
+/** Ends a schedule early. What is left is money back, and the rest is income or cost now. */
+export const cancelScheduleSchema = z
+  .object({
+    date,
+    reason: z.string().trim().min(3).max(300),
+    /** given back by the supplier, or paid back to the customer or donor */
+    refundKobo: z
+      .string()
+      .regex(/^\d{1,15}$/, 'Amount in kobo, digits only')
+      .optional(),
+    bankAccountId: z.string().uuid().optional(),
+  })
+  .strict();
+
+/** Spreads what is left over a new number of months. */
+export const changeScheduleSchema = z
+  .object({
+    /** the day of the first of the new periods */
+    startDate: date,
+    periods: z.number().int().min(1).max(120),
+    /** only while no opening payment was recorded: the new total */
+    totalKobo: kobo.optional(),
+    reason: z.string().trim().min(3).max(300),
   })
   .strict();
 

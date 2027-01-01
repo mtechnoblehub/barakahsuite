@@ -9,19 +9,31 @@ type AccountType = (typeof ACCOUNT_TYPES)[number];
 export const FINANCING_SIDES = ['received', 'provided'] as const;
 export type FinancingSide = (typeof FINANCING_SIDES)[number];
 
-/** MONEY: cash or a bank. CHOSEN: an account the person picks. CARRY and ASSET: what the contract itself is held in. */
-export type PostTo = 'MONEY' | 'CHOSEN' | 'CARRY' | 'ASSET' | AccountMappingKey;
+/**
+ * MONEY: cash or a bank. CHOSEN: an account the person picks. CARRY and ASSET: what the contract itself is held in.
+ * CUSTOMER: lowers what a customer owes. SUPPLIER: lowers what a supplier is owed.
+ */
+export type PostTo =
+  | 'MONEY'
+  | 'CHOSEN'
+  | 'CARRY'
+  | 'ASSET'
+  | 'CUSTOMER'
+  | 'SUPPLIER'
+  | AccountMappingKey;
 
 export interface FinancingEventRule {
   label: string;
   /**
    * 'move': one debit, one credit. 'payment': shared between cost and agreed profit. 'accrue' and 'rebate': agreed
    * profit earned before it is paid, or given up. 'sell': something carried is sold for more or less than its value.
+   * 'memo': goods are handed over as a pledge, which changes no account. 'pledge_sale': pledged goods are sold, and the
+   * money is held for the person who pledged them until it settles their debt.
    */
-  how: 'move' | 'payment' | 'accrue' | 'rebate' | 'sell';
+  how: 'move' | 'payment' | 'accrue' | 'rebate' | 'sell' | 'memo' | 'pledge_sale';
   dr?: PostTo;
   cr?: PostTo;
-  /** how the event changes what is outstanding, the asset held for the contract, and profit owed to the financier */
+  /** how the event changes what is outstanding, the asset held for the contract, and profit or rent due but not yet paid */
   carry?: 1 | -1;
   asset?: 1 | -1;
   profit?: 1 | -1;
@@ -33,6 +45,10 @@ export interface FinancingEventRule {
   whole?: boolean;
   /** cannot pass what was agreed */
   withinAgreed?: boolean;
+  /** in total, never more than these other events of the contract */
+  upTo?: { kinds: string[]; what: string };
+  /** the customer or supplier is the other party to the contract, and is not picked */
+  ofParty?: 'CUSTOMER' | 'SUPPLIER';
   journal?: JournalType;
 }
 export interface FinancingSideRule {
@@ -50,8 +66,6 @@ export interface FinancingSideRule {
 }
 export interface FinancingTypeRule {
   label: string;
-  /** kept as a record only: its accounting has not been approved */
-  recordOnly?: boolean;
   received?: FinancingSideRule;
   provided?: FinancingSideRule;
 }
@@ -90,9 +104,38 @@ const PARTNER_EVENTS: Record<string, FinancingEventRule> = {
   }),
 };
 
+/** Rent or profit counted when it is due, then collected or given up. */
+const due = (
+  name: 'rent' | 'income',
+  owed: AccountMappingKey,
+  income: AccountMappingKey,
+): Record<string, FinancingEventRule> => {
+  const what = name === 'rent' ? 'Rent' : 'Profit';
+  return {
+    [`${name}_due`]: move(`${what} due to us, not yet received`, owed, income, {
+      profit: 1,
+      // profit is never counted because it is hoped for, only once it has been worked out from real results
+      proof:
+        name === 'rent'
+          ? 'The period, and that the asset could be used in it'
+          : 'The statement that declared this profit from actual results',
+    }),
+    [`${name}_collected`]: move(`${what} that was due, now received`, 'MONEY', owed, {
+      profit: -1,
+    }),
+    [`${name}_written_off`]: move(
+      `${what} that was due, and will not be paid`,
+      'INVESTMENT_LOSS',
+      owed,
+      { profit: -1, proof: 'Why it will not be paid', journal: 'J40' },
+    ),
+  };
+};
+
 const invest = (income: AccountMappingKey): Record<string, FinancingEventRule> => ({
   invested: move('Money invested', 'CARRY', 'MONEY', { carry: 1, withinAgreed: true }),
   income: move('Profit received', 'MONEY', income),
+  ...due('income', 'INVESTMENT_INCOME_DUE', income),
   returned: {
     label: 'Capital returned, or sold',
     how: 'sell',
@@ -105,6 +148,10 @@ const ASSET_CHOICE = {
   label: 'Account for what you received',
   types: ['asset', 'expense'] as AccountType[],
 };
+
+/** Nothing may be charged for the guarantee itself, only for real work on it. */
+const FEE_PROOF = 'The approval that this is for real work, not for the guarantee itself';
+const HAWALA_PROOF = 'Agreement of everyone involved, in writing';
 
 export const FINANCING_TYPES = {
   mudarabah: {
@@ -162,6 +209,13 @@ export const FINANCING_TYPES = {
           journal: 'J27',
         }),
         rent_paid: move('Rent paid for using their share', 'FINANCING_COST', 'MONEY'),
+        rent_due: move('Rent we owe, not yet paid', 'FINANCING_COST', 'FINANCIER_PROFIT', {
+          profit: 1,
+          proof: 'The period the rent is for',
+        }),
+        rent_due_paid: move('Rent that was owed, now paid', 'FINANCIER_PROFIT', 'MONEY', {
+          profit: -1,
+        }),
       },
     },
     provided: {
@@ -175,6 +229,7 @@ export const FINANCING_TYPES = {
           proof: 'Proof of joint ownership',
         }),
         rent_received: move('Rent received for our share', 'MONEY', 'IJARAH_INCOME'),
+        ...due('rent', 'RENT_RECEIVABLE', 'IJARAH_INCOME'),
         share_sold: { label: 'Sold part of our share', how: 'sell', carry: -1 },
         loss: LOSS,
       },
@@ -261,6 +316,7 @@ export const FINANCING_TYPES = {
           proof: 'Proof that we own the asset',
         }),
         rent_received: move('Rent received', 'MONEY', 'IJARAH_INCOME'),
+        ...due('rent', 'RENT_RECEIVABLE', 'IJARAH_INCOME'),
         upkeep: move('Major repairs and Takaful we pay', 'IJARAH_COSTS', 'MONEY'),
         use_charge: move('Wear of the asset for the period', 'IJARAH_COSTS', 'ASSET', {
           asset: -1,
@@ -442,21 +498,196 @@ export const FINANCING_TYPES = {
   },
   kafala: {
     label: 'Kafala (guarantee)',
-    recordOnly: true,
-    received: { label: 'Someone guarantees us', amountLabel: 'Amount guaranteed', events: {} },
-    provided: { label: 'We guarantee someone', amountLabel: 'Amount guaranteed', events: {} },
+    received: {
+      label: 'Someone guarantees us',
+      amountLabel: 'Amount guaranteed',
+      carry: 'GUARANTOR_OWED',
+      events: {
+        fee_paid: move('Paid for their work on the guarantee', 'FINANCING_COST', 'MONEY', {
+          proof: FEE_PROOF,
+        }),
+        paid_supplier: move('They paid a supplier for us', 'SUPPLIER', 'CARRY', {
+          carry: 1,
+          withinAgreed: true,
+          proof: 'Proof that they paid',
+          journal: 'J21',
+        }),
+        paid_other: move('They paid another debt for us', 'CHOSEN', 'CARRY', {
+          carry: 1,
+          withinAgreed: true,
+          choose: { label: 'Account of the debt they paid', types: ['liability', 'expense'] },
+          proof: 'Proof that they paid',
+        }),
+        repaid: move('We paid them back', 'CARRY', 'MONEY', { carry: -1 }),
+        given_up: move('They gave up what we owe them', 'CARRY', 'OTHER_INCOME', {
+          carry: -1,
+          proof: 'How they agreed',
+        }),
+      },
+    },
+    provided: {
+      label: 'We guarantee someone',
+      amountLabel: 'Amount guaranteed',
+      carry: 'GUARANTEE_OBLIGATION',
+      asset: 'GUARANTEE_RECEIVABLE',
+      events: {
+        fee_in: move('Received for our work on the guarantee', 'MONEY', 'CHOSEN', {
+          choose: { label: 'Income account', types: ['income'] },
+          proof: FEE_PROOF,
+        }),
+        call_expected: move('We now expect to have to pay', 'GUARANTEE_COST', 'CARRY', {
+          carry: 1,
+          withinAgreed: true,
+          proof: 'Why we expect to pay',
+        }),
+        not_needed: move('We no longer expect to pay', 'CARRY', 'GUARANTEE_COST', {
+          carry: -1,
+          proof: 'What changed',
+        }),
+        expected_paid: move('Paid what we expected to pay', 'CARRY', 'MONEY', { carry: -1 }),
+        claim_back: move('They will pay back what we expected to lose', 'ASSET', 'GUARANTEE_COST', {
+          asset: 1,
+          upTo: { kinds: ['expected_paid'], what: 'was paid after we expected to' },
+          proof: 'Their promise to pay it back',
+        }),
+        paid_for_them: move('Paid for them, to be paid back', 'ASSET', 'MONEY', {
+          asset: 1,
+          withinAgreed: true,
+          proof: 'The demand, and our payment',
+        }),
+        paid_back: move('They paid us back', 'MONEY', 'ASSET', { asset: -1 }),
+        loss: move('They will not pay us back', 'GUARANTEE_COST', 'ASSET', {
+          asset: -1,
+          proof: 'Why it will not be paid',
+          journal: 'J40',
+        }),
+      },
+    },
   },
   rahn: {
     label: 'Rahn (pledge)',
-    recordOnly: true,
-    received: { label: 'We hold their pledge', amountLabel: 'Value of the pledge', events: {} },
-    provided: { label: 'They hold our pledge', amountLabel: 'Value of the pledge', events: {} },
+    received: {
+      label: 'We hold their pledge',
+      amountLabel: 'Value of the pledge',
+      carry: 'PLEDGE_RECEIVED',
+      events: {
+        goods_in: {
+          label: 'Pledged goods handed to us',
+          how: 'memo',
+          asset: 1,
+          withinAgreed: true,
+          proof: 'What was handed over, and where it is kept',
+        },
+        goods_back: { label: 'Pledged goods given back', how: 'memo', asset: -1 },
+        goods_sold: {
+          label: 'Pledged goods sold, because the debt was not paid',
+          how: 'pledge_sale',
+          carry: 1,
+          asset: -1,
+          proof: 'The unpaid debt, and the notice we gave',
+        },
+        cash_in: move('Pledged money received', 'MONEY', 'CARRY', {
+          carry: 1,
+          withinAgreed: true,
+        }),
+        cash_back: move('Money given back', 'CARRY', 'MONEY', { carry: -1 }),
+        applied: move('Money kept to settle what a customer owes', 'CARRY', 'CUSTOMER', {
+          carry: -1,
+          proof: 'The debt that was due and not paid',
+          journal: 'J21',
+        }),
+      },
+    },
+    provided: {
+      label: 'They hold our pledge',
+      amountLabel: 'Value of the pledge',
+      carry: 'PLEDGE_PAID',
+      events: {
+        goods_out: {
+          label: 'Our goods handed over as a pledge',
+          how: 'memo',
+          asset: 1,
+          withinAgreed: true,
+          proof: 'What was handed over, and who holds it',
+        },
+        goods_returned: {
+          label: 'Our goods returned, or no longer pledged',
+          how: 'memo',
+          asset: -1,
+        },
+        cash_out: move('Our money handed over as a pledge', 'CARRY', 'MONEY', {
+          carry: 1,
+          withinAgreed: true,
+        }),
+        cash_returned: move('Our money given back', 'MONEY', 'CARRY', { carry: -1 }),
+        taken: move('Our money kept to settle what we owe a supplier', 'SUPPLIER', 'CARRY', {
+          carry: -1,
+          proof: 'The debt it settled',
+          journal: 'J21',
+        }),
+        lost: move('Our money kept, and not owed', 'INVESTMENT_LOSS', 'CARRY', {
+          carry: -1,
+          proof: 'Why it will not be given back',
+          journal: 'J40',
+        }),
+      },
+    },
   },
   hawala: {
     label: 'Hawala (transfer of debt)',
-    recordOnly: true,
-    received: { label: 'A debt was passed to us', amountLabel: 'Amount of the debt', events: {} },
-    provided: { label: 'We passed on a debt', amountLabel: 'Amount of the debt', events: {} },
+    received: {
+      label: 'A debt was passed to us',
+      amountLabel: 'Amount of the debt',
+      carry: 'HAWALA_PAYABLE',
+      asset: 'HAWALA_RECEIVABLE',
+      events: {
+        took_over_owed: move('We pay them instead of a supplier we owe', 'SUPPLIER', 'CARRY', {
+          carry: 1,
+          withinAgreed: true,
+          proof: HAWALA_PROOF,
+          journal: 'J21',
+        }),
+        took_over_claim: move('We pay them, and collect it from the debtor', 'ASSET', 'CARRY', {
+          carry: 1,
+          asset: 1,
+          withinAgreed: true,
+          proof: HAWALA_PROOF,
+        }),
+        payer_changed: move('They will pay us instead of a customer', 'ASSET', 'CUSTOMER', {
+          asset: 1,
+          withinAgreed: true,
+          proof: HAWALA_PROOF,
+          journal: 'J21',
+        }),
+        paid: move('We paid what we took over', 'CARRY', 'MONEY', { carry: -1 }),
+        collected: move('We collected it', 'MONEY', 'ASSET', { asset: -1 }),
+        loss: move('It will not be collected', 'INVESTMENT_LOSS', 'ASSET', {
+          asset: -1,
+          proof: 'Why it will not be paid',
+          journal: 'J40',
+        }),
+      },
+    },
+    provided: {
+      label: 'We passed on a debt',
+      amountLabel: 'Amount of the debt',
+      carry: 'HAWALA_PAYABLE',
+      events: {
+        passed_to_debtor: move(
+          'They pay our supplier, from what they owe us',
+          'SUPPLIER',
+          'CUSTOMER',
+          { withinAgreed: true, ofParty: 'CUSTOMER', proof: HAWALA_PROOF, journal: 'J21' },
+        ),
+        passed_on: move('They pay our supplier, and we owe them', 'SUPPLIER', 'CARRY', {
+          carry: 1,
+          withinAgreed: true,
+          proof: HAWALA_PROOF,
+          journal: 'J21',
+        }),
+        paid: move('We paid them', 'CARRY', 'MONEY', { carry: -1 }),
+      },
+    },
   },
 } as const satisfies Record<string, FinancingTypeRule>;
 
@@ -604,6 +835,8 @@ export const recordFinancingEventSchema = z
     method: z.enum(['cash', 'bank_transfer']).default('bank_transfer'),
     bankAccountId: z.string().uuid().optional(),
     accountId: z.string().uuid().optional(),
+    /** the customer or supplier whose balance this settles */
+    contactId: z.string().uuid().optional(),
     /** a sale: how much of what is carried was given up */
     valueKobo: more0().optional(),
     reference: text(120),

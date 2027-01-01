@@ -262,7 +262,7 @@ describe('3. posting accounts', () => {
       });
     await sell();
     const service = await account(c, '4102');
-    await setMapping(c, 'SALES_REVENUE', service.id).expect(204);
+    await setMapping(c, 'SALES_REVENUE', service.id).expect(200);
     await sell();
     expect((await account(c, '4101')).balance).toBe('70000');
     expect((await account(c, '4102')).balance).toBe('70000');
@@ -290,7 +290,7 @@ describe('3. posting accounts', () => {
   it('carries the control rule to the new account when a register moves before it is used', async () => {
     const c = await company('Mapping control');
     const next = await account(c, '1202');
-    await setMapping(c, 'AR_CONTROL', next.id).expect(204);
+    await setMapping(c, 'AR_CONTROL', next.id).expect(200);
     expect(await account(c, '1202')).toMatchObject({ isControl: true, accountClass: 'receivable' });
     expect((await account(c, '1201')).isControl).toBe(false);
   });

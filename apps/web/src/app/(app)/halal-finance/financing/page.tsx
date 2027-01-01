@@ -61,7 +61,7 @@ export default function FinancingPage() {
                   { title: 'Ends', value: (r) => r.end_date ?? '' },
                   { title: 'Agreed', value: (r) => nairaCell(r.amount_kobo) },
                   { title: 'Outstanding', value: (r) => nairaCell(r.outstanding_kobo) },
-                  { title: 'Profit owed', value: (r) => nairaCell(r.profit_owed_kobo) },
+                  { title: 'Profit or rent unpaid', value: (r) => nairaCell(r.profit_owed_kobo) },
                   { title: 'Status', value: (r) => r.status },
                 ]}
               />
@@ -150,6 +150,7 @@ export default function FinancingPage() {
                       <th className="num-col">Their money with us</th>
                       <th className="num-col">Profit owed to them</th>
                       <th className="num-col">Our money with them</th>
+                      <th className="num-col">Profit due to us</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -169,6 +170,9 @@ export default function FinancingPage() {
                         </td>
                         <td className="num num-col">
                           <Money kobo={x.provided_kobo} />
+                        </td>
+                        <td className="num num-col">
+                          <Money kobo={x.profit_due_kobo} />
                         </td>
                       </tr>
                     ))}

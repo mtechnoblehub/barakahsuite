@@ -151,3 +151,14 @@ export const inventoryImportSchema = z
     openingDate: date.optional(),
   })
   .strict();
+
+/** What an item will bring in now. Stock is kept at that when it cost more. */
+export const stockValueReviewSchema = z
+  .object({
+    itemId: z.string().uuid(),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD'),
+    /** for one unit, after the cost of selling it */
+    unitValueKobo: z.string().regex(/^\d{1,15}$/, 'Amount in kobo, digits only'),
+    reason: z.string().trim().min(3).max(500),
+  })
+  .strict();

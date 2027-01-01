@@ -192,7 +192,7 @@ export class ReportsController {
     @Param('key', new ZodValidationPipe(noteKey)) key: z.infer<typeof noteKey>,
     @Body(new ZodValidationPipe(statementNoteSchema)) b: z.infer<typeof statementNoteSchema>,
   ) {
-    return this.statements.saveNote(actor(), key, b.body);
+    return this.statements.saveNote(actor(), key, b.body, b.to);
   }
 
   @Get('filters')

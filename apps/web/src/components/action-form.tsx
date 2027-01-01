@@ -43,7 +43,7 @@ export interface FormAction {
   fields: ActionField[];
   submit: string;
   path: string;
-  method?: 'POST' | 'PATCH';
+  method?: 'POST' | 'PATCH' | 'PUT';
   /** sent along with the fields */
   extra?: object;
   /** changes the field values just before they are sent */

@@ -9,6 +9,9 @@ import { useSubmit } from '@/lib/use-submit';
 
 export type PostingRequestKind =
   | 'lease'
+  | 'lease_change'
+  | 'lease_end'
+  | 'employee_benefits'
   | 'revaluation'
   | 'provision'
   | 'provision_movement'
@@ -18,7 +21,12 @@ export type PostingRequestKind =
   | 'acquisition_link'
   | 'owner_money_out'
   | 'dividend'
-  | 'dividend_payment';
+  | 'dividend_payment'
+  | 'entry_reversal'
+  | 'petty_cash_count'
+  | 'posting_rule'
+  | 'going_concern'
+  | 'discontinued_operation';
 
 interface PostingRequest {
   id: string;

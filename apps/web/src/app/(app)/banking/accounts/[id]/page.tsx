@@ -30,6 +30,7 @@ import Link from 'next/link';
 import { use, useState } from 'react';
 import { EditBankAccount } from '@/components/bank-account-edit';
 import { BankOpeningBalance } from '@/components/bank-opening-balance';
+import { MatchSeveral } from '@/components/match-several';
 import { SignedTextField } from '@/components/signed-input';
 import { api } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
@@ -190,6 +191,7 @@ function StatementSection({
   const [open, setOpen] = useState<string | null>(null);
   const [booking, setBooking] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [several, setSeveral] = useState(false);
   const lines = useApi<{ lines: StatementLine[] }>(
     `/accounting/bank-accounts/${id}/statement-lines`,
     { status, limit: 200 },
@@ -290,6 +292,14 @@ function StatementSection({
           </button>
         ))}
       </div>
+      {canWrite && (
+        <p>
+          <Button small variant="secondary" onClick={() => setSeveral(true)}>
+            Match several together
+          </Button>
+        </p>
+      )}
+      {several && <MatchSeveral accountId={id} onClose={() => setSeveral(false)} />}
       {lines.isPending ? (
         <Skeleton lines={5} />
       ) : lines.isError ? (
@@ -389,10 +399,20 @@ function LineRow({
           {l.matched ? (
             <Badge tone="success">
               {l.matched.booked ? 'Booked' : 'Matched'}
-              {l.matched.entryNo ? ` · entry ${l.matched.entryNo}` : ''}
+              {l.matched.entryNo
+                ? ` · entry ${l.matched.entryNo}`
+                : l.parts.length > 0
+                  ? ` · ${l.parts.length === 1 ? `entry ${l.parts[0]!.entryNo}` : `${l.parts.length} entries`}`
+                  : ''}
             </Badge>
           ) : (
             <>
+              {l.parts.length > 0 && (
+                <div>
+                  <Badge tone="warning">Partly matched</Badge>{' '}
+                  <span className="small">{money.show(l.open)} left</span>
+                </div>
+              )}
               <span className="muted">
                 {l.waiting ? `Waiting ${l.waiting} ${l.waiting === 1 ? 'day' : 'days'}` : 'Not yet'}
               </span>
@@ -406,7 +426,7 @@ function LineRow({
           )}
         </td>
         <td>
-          {canWrite && l.matched && !l.matched.booked && (
+          {canWrite && (l.matched ? !l.matched.booked : l.parts.length > 0) && (
             <Button
               small
               variant="ghost"
@@ -482,7 +502,7 @@ function LineRow({
                     ))}
                   </ul>
                 ))}
-              {open && canBook && !booking && (
+              {open && canBook && !booking && l.parts.length === 0 && (
                 <div className="match-foot">
                   <span className="muted small">
                     Nothing right? It may be missing from your books.

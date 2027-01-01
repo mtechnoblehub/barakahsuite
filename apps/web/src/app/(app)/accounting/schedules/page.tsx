@@ -14,6 +14,7 @@ import {
   Button,
   Card,
   EmptyState,
+  formatNaira,
   Modal,
   Money,
   PageHead,
@@ -56,6 +57,12 @@ interface Schedule {
   endDate: string;
   periods: number;
   status: 'active' | 'completed' | 'cancelled';
+  initialEntryId: string | null;
+  postsItself: boolean;
+  allowedBy: string | null;
+  cancelledOn: string | null;
+  cancelReason: string | null;
+  mayRefund: boolean;
   lines: ScheduleLine[];
 }
 
@@ -122,6 +129,8 @@ export default function AccountingSchedulesPage() {
   const [schedStart, setSchedStart] = useState(today());
   const [schedPeriods, setSchedPeriods] = useState('12');
   const [postInitial, setPostInitial] = useState(true);
+  const [byItself, setByItself] = useState(false);
+  const [allLines, setAllLines] = useState<string | null>(null);
 
   const [showNewProv, setShowNewProv] = useState(false);
   const [provKind, setProvKind] = useState<ProvisionKind>('warranty');
@@ -242,6 +251,114 @@ export default function AccountingSchedulesPage() {
                         {s.periods} periods ({s.startDate} to {s.endDate})
                       </span>
                     </div>
+                    {s.status === 'cancelled' && s.cancelledOn && (
+                      <p className="muted small">
+                        Ended early on {s.cancelledOn}: {s.cancelReason}
+                      </p>
+                    )}
+                    {s.status === 'active' && (
+                      <p className="muted small">
+                        {s.postsItself
+                          ? `Each period posts by itself on its day${s.allowedBy ? `, allowed by ${s.allowedBy}` : ''}.`
+                          : 'Someone has to post each period.'}
+                      </p>
+                    )}
+                    {canApprove && s.status !== 'cancelled' && s.remainingKobo !== '0' && (
+                      <div className="actions">
+                        <Button
+                          small
+                          variant="secondary"
+                          onClick={() =>
+                            void submit.run(async () => {
+                              await api(`/accounting/schedules/${s.id}/auto`, {
+                                method: 'POST',
+                                body: { allow: !s.postsItself },
+                              });
+                              await qc.invalidateQueries();
+                              toast(
+                                s.postsItself
+                                  ? 'Someone now has to post each period'
+                                  : 'Each period will post by itself on its day',
+                                'success',
+                              );
+                            })
+                          }
+                        >
+                          {s.postsItself ? 'Stop posting by itself' : 'Post by itself'}
+                        </Button>
+                        <Button
+                          small
+                          variant="secondary"
+                          onClick={() =>
+                            setAction({
+                              title: `Change ${s.number}`,
+                              intro: `${formatNaira(s.remainingKobo)} is left. It is spread evenly over the new months. Periods already posted stay as they are.`,
+                              path: `/accounting/schedules/${s.id}/change`,
+                              submit: 'Change schedule',
+                              done: 'Schedule changed',
+                              fields: [
+                                { name: 'startDate', label: 'First new period', kind: 'date' },
+                                { name: 'periods', label: 'Number of months', kind: 'number' },
+                                ...(s.initialEntryId
+                                  ? []
+                                  : [
+                                      {
+                                        name: 'totalKobo',
+                                        label: 'New total, with what is already posted (₦)',
+                                        kind: 'money' as const,
+                                        optional: true,
+                                        hint: 'Leave empty to keep the total.',
+                                      },
+                                    ]),
+                                { name: 'reason', label: 'Reason', min: 3 },
+                              ],
+                            })
+                          }
+                        >
+                          Change
+                        </Button>
+                        <Button
+                          small
+                          variant="ghost"
+                          onClick={() =>
+                            setAction({
+                              title: `End ${s.number} early`,
+                              intro: s.mayRefund
+                                ? `${formatNaira(s.remainingKobo)} is left. What is not given back becomes ${s.kind === 'prepayment' ? 'a cost' : 'income'} on this day.`
+                                : 'The periods left will not be posted. Those already posted stay as they are.',
+                              path: `/accounting/schedules/${s.id}/cancel`,
+                              submit: 'End schedule',
+                              done: 'Schedule ended',
+                              danger: true,
+                              fields: [
+                                { name: 'date', label: 'Date', kind: 'date' },
+                                ...(s.mayRefund
+                                  ? [
+                                      {
+                                        name: 'refundKobo',
+                                        label:
+                                          s.kind === 'prepayment'
+                                            ? 'Money you got back (₦)'
+                                            : 'Money you gave back (₦)',
+                                        kind: 'money' as const,
+                                        optional: true,
+                                      },
+                                      {
+                                        name: 'bankAccountId',
+                                        label: 'Bank account',
+                                        kind: 'bank' as const,
+                                      },
+                                    ]
+                                  : []),
+                                { name: 'reason', label: 'Reason', min: 3 },
+                              ],
+                            })
+                          }
+                        >
+                          End early
+                        </Button>
+                      </div>
+                    )}
                     <div className="table-wrap" style={{ marginTop: '0.75rem' }}>
                       <table className="table">
                         <thead>
@@ -256,7 +373,7 @@ export default function AccountingSchedulesPage() {
                           </tr>
                         </thead>
                         <tbody>
-                          {s.lines.slice(0, 12).map((l) => (
+                          {(allLines === s.id ? s.lines : s.lines.slice(0, 12)).map((l) => (
                             <tr key={l.id}>
                               <td>#{l.periodIndex}</td>
                               <td>{l.dueDate}</td>
@@ -323,6 +440,17 @@ export default function AccountingSchedulesPage() {
                         </tbody>
                       </table>
                     </div>
+                    {s.lines.length > 12 && (
+                      <Button
+                        small
+                        variant="ghost"
+                        onClick={() => setAllLines(allLines === s.id ? null : s.id)}
+                      >
+                        {allLines === s.id
+                          ? 'Show the first 12 periods'
+                          : `Show all ${s.lines.length} periods`}
+                      </Button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -419,6 +547,7 @@ export default function AccountingSchedulesPage() {
                     postInitial:
                       ['prepayment', 'deferred_revenue', 'deferred_grant'].includes(schedKind) &&
                       postInitial,
+                    ...(canApprove && byItself ? { postByItself: true } : {}),
                   },
                 });
                 await qc.invalidateQueries();
@@ -541,6 +670,16 @@ export default function AccountingSchedulesPage() {
                   onChange={(e) => setPostInitial(e.target.checked)}
                 />
                 <span>Also post initial cash/bank receipt or payment now</span>
+              </label>
+            )}
+            {canApprove && (
+              <label className="row" style={{ gap: '0.5rem', alignItems: 'center' }}>
+                <input
+                  type="checkbox"
+                  checked={byItself}
+                  onChange={(e) => setByItself(e.target.checked)}
+                />
+                <span>Post each period by itself on its day</span>
               </label>
             )}
             <div className="actions">

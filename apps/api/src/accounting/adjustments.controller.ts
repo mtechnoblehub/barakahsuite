@@ -14,21 +14,28 @@ import {
 import {
   type AdjustmentInput,
   adjustmentSchema,
+  applyCreditLossSchema,
   cancelSchema,
+  classifySurplusSchema,
   closeTillSchema,
+  creditLossRatesSchema,
   debitNoteSchema,
   decisionSchema,
   landedCostSchema,
   openTillSchema,
   recurringDocumentSchema,
+  securityDepositSchema,
+  settleDepositSchema,
 } from '@barakah/contracts';
 import { z } from 'zod';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
 import { AdjustmentsService } from './adjustments.service.js';
+import { CreditLossService } from './credit-loss.service.js';
 import { LandedCostsService } from './landed-costs.service.js';
 import { RecurringDocumentsService } from './recurring-documents.service.js';
+import { SecurityDepositsService } from './security-deposits.service.js';
 import { SalesService } from './sales.service.js';
 import { fail } from './shared.js';
 import { TillService } from './till.service.js';
@@ -40,6 +47,14 @@ const adjustmentQuery = z
     billId: z.string().uuid().optional(),
     receiptId: z.string().uuid().optional(),
     group: z.enum(['bad_debt', 'retention', 'chargeback']).optional(),
+  })
+  .strict();
+const estimateQuery = z
+  .object({
+    asOf: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
   })
   .strict();
 const body = <T extends z.ZodType>(s: T) => Body(new ZodValidationPipe(s));
@@ -57,6 +72,8 @@ export class AdjustmentsController {
     @Inject(RecurringDocumentsService) private readonly recurring: RecurringDocumentsService,
     @Inject(LandedCostsService) private readonly landed: LandedCostsService,
     @Inject(TillService) private readonly till: TillService,
+    @Inject(CreditLossService) private readonly creditLoss: CreditLossService,
+    @Inject(SecurityDepositsService) private readonly deposits: SecurityDepositsService,
   ) {}
 
   @Get('adjustments')
@@ -80,6 +97,42 @@ export class AdjustmentsController {
   @RequirePermission('accounting:payment:approve')
   reverse(@Param('id', uuid) id: string, @body(cancelSchema) b: Reason) {
     return this.adjustments.reverse(actor(), id, b.reason);
+  }
+
+  @Get('bad-debts/estimate')
+  @RequirePermission('accounting:payment:read')
+  estimate(@Query(new ZodValidationPipe(estimateQuery)) q: z.infer<typeof estimateQuery>) {
+    return this.creditLoss.estimate(actor().tenantId, q.asOf);
+  }
+  @Put('bad-debts/rates')
+  @RequirePermission('accounting:payment:approve')
+  lossRates(@body(creditLossRatesSchema) b: z.infer<typeof creditLossRatesSchema>) {
+    return this.creditLoss.saveRates(actor(), b);
+  }
+  @Post('bad-debts/apply-estimate')
+  @RequirePermission('accounting:payment:create')
+  applyEstimate(@body(applyCreditLossSchema) b: z.infer<typeof applyCreditLossSchema>) {
+    return this.creditLoss.apply(actor(), b);
+  }
+
+  @Get('security-deposits')
+  @RequirePermission('accounting:payment:read')
+  listDeposits() {
+    return this.deposits.list(actor().tenantId);
+  }
+  @Post('security-deposits')
+  @RequirePermission('accounting:payment:approve')
+  addDeposit(@body(securityDepositSchema) b: z.infer<typeof securityDepositSchema>) {
+    return this.deposits.create(actor(), b);
+  }
+  @Post('security-deposits/:id/settle')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:approve')
+  settleDeposit(
+    @Param('id', uuid) id: string,
+    @body(settleDepositSchema) b: z.infer<typeof settleDepositSchema>,
+  ) {
+    return this.deposits.settle(actor(), id, b);
   }
 
   @Post('debit-notes')
@@ -232,5 +285,14 @@ export class AdjustmentsController {
   @RequirePermission('accounting:payment:approve')
   decideTill(@Param('id', uuid) id: string, @body(decisionSchema) b: Decision) {
     return this.till.decide(actor(), id, b);
+  }
+  @Post('till/:id/classify')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:approve')
+  classifySurplus(
+    @Param('id', uuid) id: string,
+    @body(classifySurplusSchema) b: z.infer<typeof classifySurplusSchema>,
+  ) {
+    return this.till.classify(actor(), id, b);
   }
 }

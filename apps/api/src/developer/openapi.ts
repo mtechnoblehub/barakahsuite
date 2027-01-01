@@ -1,4 +1,4 @@
-import { contactSchema, invoiceSchema } from '@barakah/contracts';
+import { contactSchema, invoiceSchema, journalSchema } from '@barakah/contracts';
 import { z } from 'zod';
 import { API_SCOPES, WEBHOOK_EVENTS } from './scopes.js';
 
@@ -42,6 +42,188 @@ const scoped = (scope: keyof typeof API_SCOPES) => ({
   'x-required-scope': scope,
 });
 
+const span = [
+  { name: 'from', in: 'query', schema: date, description: 'First day' },
+  { name: 'to', in: 'query', schema: date, description: 'Last day' },
+];
+const branch = { name: 'branchId', in: 'query', schema: uuid, description: 'One branch only' };
+const asOf = { name: 'asOf', in: 'query', schema: date, description: 'Today when left out' };
+const statement = (summary: string, parameters: object[]) => ({
+  get: {
+    tags: ['Accounting'],
+    summary,
+    ...scoped('reports:read'),
+    parameters,
+    responses: { ...ok('Statement', 'The statement, as the app shows it'), ...errors },
+  },
+});
+const journalStep = (summary: string, description: string) => ({
+  post: {
+    tags: ['Accounting'],
+    summary,
+    description,
+    ...scoped('journals:write'),
+    parameters: [idParam],
+    responses: { ...ok('Journal', 'The journal as it now stands'), ...errors },
+  },
+});
+const accountingPaths = {
+  '/journals': {
+    post: {
+      tags: ['Accounting'],
+      summary: 'Create a draft journal',
+      description:
+        'Creates a draft that is not in the books yet. Send it with POST /journals/{id}/submit, let someone approve it in the app, then post it with POST /journals/{id}/post. Sending the same Idempotency-Key again answers with the first journal.',
+      ...scoped('journals:write'),
+      parameters: [
+        {
+          name: 'Idempotency-Key',
+          in: 'header',
+          required: true,
+          schema: { type: 'string', pattern: '^[A-Za-z0-9_-]{8,100}$' },
+        },
+      ],
+      requestBody: {
+        required: true,
+        content: { 'application/json': { schema: { $ref: '#/components/schemas/NewJournal' } } },
+      },
+      responses: { ...ok('Journal', 'The draft', '201'), ...errors },
+    },
+  },
+  '/journals/{id}': {
+    get: {
+      tags: ['Accounting'],
+      summary: 'Get a journal and where it stands',
+      ...scoped('ledger:read'),
+      parameters: [idParam],
+      responses: { ...ok('Journal', 'The journal'), ...errors },
+    },
+  },
+  '/journals/{id}/submit': journalStep(
+    'Send a journal for approval',
+    'Someone else approves it in the app. A key can never approve.',
+  ),
+  '/journals/{id}/post': journalStep(
+    'Post an approved journal',
+    'Refused until the journal is approved.',
+  ),
+  '/journal-entries': {
+    get: {
+      tags: ['Accounting'],
+      summary: 'List entries in the books',
+      ...scoped('ledger:read'),
+      parameters: [
+        ...span,
+        {
+          name: 'status',
+          in: 'query',
+          schema: { type: 'string', enum: ['posted', 'reversed', 'reversal'] },
+        },
+        {
+          name: 'limit',
+          in: 'query',
+          schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
+        },
+        page[1],
+      ],
+      responses: { ...ok('EntryList', 'A page of entries, newest first'), ...errors },
+    },
+  },
+  '/journal-entries/{id}': {
+    get: {
+      tags: ['Accounting'],
+      summary: 'Get an entry with its lines',
+      ...scoped('ledger:read'),
+      parameters: [idParam],
+      responses: { ...ok('Entry', 'The entry and where it came from'), ...errors },
+    },
+  },
+  '/journal-entries/{id}/reverse': {
+    post: {
+      tags: ['Accounting'],
+      summary: 'Reverse an entry',
+      description:
+        'Follows the same rules as the app: an entry made from a document is undone from that document, and a reversal may wait for approval.',
+      ...scoped('journals:write'),
+      parameters: [idParam],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['reason'],
+              properties: { reason: { type: 'string', minLength: 3 }, date },
+            },
+          },
+        },
+      },
+      responses: { ...ok('Reversal', 'The reversal, or the request for it', '201'), ...errors },
+    },
+  },
+  '/balances': {
+    get: {
+      tags: ['Accounting'],
+      summary: 'Balance of every account',
+      ...scoped('reports:read'),
+      parameters: [asOf, branch, ...page],
+      responses: { ...ok('BalanceList', 'A page of accounts, by code'), ...errors },
+    },
+  },
+  '/statements/trial-balance': statement('Trial balance', [asOf, branch]),
+  '/statements/profit-and-loss': statement('Profit and loss', [...span, branch]),
+  '/statements/balance-sheet': statement('Balance sheet', [asOf, branch]),
+  '/statements/cash-flow': statement('Cash flow', [...span, branch]),
+  '/statements/changes-in-equity': statement('Changes in equity', span),
+};
+const open = (properties: object, description?: string) => ({
+  type: 'object',
+  ...(description ? { description } : {}),
+  properties,
+  additionalProperties: true,
+});
+const text = { type: 'string' };
+const accountingSchemas = {
+  Journal: open(
+    {
+      id: uuid,
+      number: text,
+      date,
+      memo: text,
+      state: { ...text, description: 'draft, pending_approval, approved, posted and so on' },
+      entryId: { type: ['string', 'null'], description: 'The entry in the books, once posted' },
+      lines: { type: 'array', items: { type: 'object' } },
+    },
+    'A journal written by hand or sent by a program',
+  ),
+  Entry: open({ id: uuid, number: { type: 'integer' }, date, lines: { type: 'array', items: {} } }),
+  EntryList: open({
+    total: { type: 'integer' },
+    entries: { type: 'array', items: { $ref: '#/components/schemas/Entry' } },
+  }),
+  Reversal: open({
+    reversalEntryId: uuid,
+    requestId: { ...uuid, description: 'Given instead when the reversal waits for approval' },
+  }),
+  BalanceList: open({
+    asOf: date,
+    total: { type: 'integer' },
+    balances: {
+      type: 'array',
+      items: open({
+        accountId: uuid,
+        code: text,
+        name: text,
+        type: text,
+        debit: kobo,
+        credit: kobo,
+        balance: { ...kobo, description: 'Debit less credit, in kobo' },
+      }),
+    },
+  }),
+  Statement: open({}, 'The same figures the app shows for this statement'),
+};
+
 export function openApiDocument(serverUrl: string) {
   return {
     openapi: '3.1.0',
@@ -49,7 +231,8 @@ export function openApiDocument(serverUrl: string) {
       title: 'Barakah Suite API',
       version: '1.0.0',
       description: [
-        'Read and create invoices, customers and suppliers, and read payments received, for your own company.',
+        'Read and create invoices, customers and suppliers, read payments received, send journals, and read balances and',
+        'financial statements, for your own company.',
         '',
         'Authenticate with an API key from Settings, API and webhooks: `Authorization: Bearer bk_…`. A key acts for',
         'the person who made it, only within its scopes, and never beyond that person’s permissions. API access is',
@@ -65,6 +248,7 @@ export function openApiDocument(serverUrl: string) {
       { name: 'Invoices' },
       { name: 'Contacts', description: 'Customers and suppliers' },
       { name: 'Payments', description: 'Payments received from customers' },
+      { name: 'Accounting', description: 'Journals, balances and financial statements' },
     ],
     paths: {
       '/invoices': {
@@ -179,6 +363,7 @@ export function openApiDocument(serverUrl: string) {
           responses: { ...ok('Payment', 'The payment and the invoices it settled'), ...errors },
         },
       },
+      ...accountingPaths,
     },
     webhooks: Object.fromEntries(
       [
@@ -266,6 +451,8 @@ export function openApiDocument(serverUrl: string) {
         },
         NewInvoice: input(invoiceSchema),
         NewContact: input(contactSchema),
+        NewJournal: input(journalSchema),
+        ...accountingSchemas,
         InvoiceSummary: {
           type: 'object',
           properties: {

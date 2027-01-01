@@ -16,6 +16,9 @@ import {
 import type { Response } from 'express';
 import { z } from 'zod';
 import {
+  benefitPaymentSchema,
+  benefitPolicySchema,
+  benefitRunSchema,
   createPayrollRunSchema,
   payPayrollRunSchema,
   payrollAdjustmentSchema,
@@ -34,6 +37,7 @@ import { DomainError } from '../common/domain-error.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
 import { ExportService } from '../reports/export.service.js';
+import { EmployeeBenefitsService } from './employee-benefits.service.js';
 import type { BankCsvFormat } from './payroll.logic.js';
 import { PayrollReportsService } from './payroll-reports.service.js';
 import { PayrollService } from './payroll.service.js';
@@ -55,6 +59,7 @@ const emailPayslipsBody = z
 export class PayrollController {
   constructor(
     @Inject(PayrollService) private readonly svc: PayrollService,
+    @Inject(EmployeeBenefitsService) private readonly benefits: EmployeeBenefitsService,
     @Inject(PayrollReportsService) private readonly reports: PayrollReportsService,
     @Inject(ExportService) private readonly exp: ExportService,
   ) {}
@@ -155,6 +160,33 @@ export class PayrollController {
   }
 
   // ---------------------------------------------------------------- payroll runs (PAY-004 .. PAY-014)
+
+  @Get('benefits')
+  @RequirePermission('payroll:run:read')
+  benefitsOverview(@Query('asOf') asOf?: string) {
+    return this.benefits.overview(
+      actor().tenantId,
+      asOf ? parse(benefitRunSchema, { asOf }).asOf : undefined,
+    );
+  }
+
+  @Put('benefits/policy')
+  @RequirePermission('payroll:setup:edit')
+  saveBenefitPolicy(@Body() body: unknown) {
+    return this.benefits.savePolicy(actor(), parse(benefitPolicySchema, body));
+  }
+
+  @Post('benefits/runs')
+  @RequirePermission('payroll:run:approve')
+  recordBenefits(@Body() body: unknown) {
+    return this.benefits.run(actor(), parse(benefitRunSchema, body));
+  }
+
+  @Post('benefits/payments')
+  @RequirePermission('payroll:run:approve')
+  payBenefit(@Body() body: unknown) {
+    return this.benefits.pay(actor(), parse(benefitPaymentSchema, body));
+  }
 
   @Get('runs')
   @RequirePermission('payroll:run:read')

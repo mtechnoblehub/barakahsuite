@@ -8,9 +8,15 @@ import {
   Patch,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
+import { z } from 'zod';
 import {
   createFundAllocationSchema,
+  createGivingPlanSchema,
+  givingPlanStatusSchema,
+  settleGivingSchema,
   createStockItemSchema,
   issueItemsSchema,
   foundationAccreditationSchema,
@@ -24,6 +30,8 @@ import {
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
 import { DomainError } from '../common/domain-error.js';
 import { actor } from '../org/org.guards.js';
+import { ReportOutput } from '../reports/reports.service.js';
+import { GivingService } from './giving.service.js';
 import { defaultPeriod } from './foundation-logic.js';
 import { FoundationItemsService } from './foundation-items.service.js';
 import { FoundationService } from './foundation.service.js';
@@ -57,6 +65,8 @@ export class FoundationController {
   constructor(
     @Inject(FoundationService) private readonly svc: FoundationService,
     @Inject(FoundationItemsService) private readonly items: FoundationItemsService,
+    @Inject(GivingService) private readonly giving: GivingService,
+    @Inject(ReportOutput) private readonly out: ReportOutput,
   ) {}
 
   // ---- donated items: counted by unit of measure, never priced ----
@@ -114,6 +124,64 @@ export class FoundationController {
   @RequirePermission('islamic:donation:read')
   donor(@Param('id', uuid) id: string) {
     return this.svc.getDonor(actor().tenantId, id, seesAnonymousDonors());
+  }
+
+  @Get('donors/:id/statement')
+  @RequirePermission('islamic:donation:read')
+  async donorStatement(
+    @Param('id', uuid) id: string,
+    @Query('from') from: string | undefined,
+    @Query('to') to: string | undefined,
+    @Query('format') format: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const period = check(
+      foundationPeriodSchema.safeParse({ from: from || undefined, to: to || undefined }),
+      'Invalid dates.',
+    );
+    const as = check(
+      z
+        .enum(['json', 'xlsx', 'pdf'])
+        .optional()
+        .safeParse(format || undefined),
+      'Invalid format.',
+    );
+    const a = actor();
+    const r = await this.giving.statement(a.tenantId, id, seesAnonymousDonors(), period);
+    return this.out.respond(res, a, as, r.json, async () => r.doc, 'islamic:donation:read');
+  }
+
+  // ---------------------------------------------------------------- Regular donations
+
+  @Get('giving-plans')
+  @RequirePermission('islamic:donation:read')
+  givingPlans(@Query('donorId') donorId?: string) {
+    if (donorId && !UUID_RE.test(donorId))
+      throw new DomainError('VALIDATION_ERROR', 400, 'Invalid donor.');
+    return this.giving.plans(actor().tenantId, seesAnonymousDonors(), donorId || undefined);
+  }
+
+  @Post('giving-plans')
+  @RequirePermission('islamic:donation:create')
+  addGivingPlan(@Body() body: unknown) {
+    const data = check(createGivingPlanSchema.safeParse(body ?? {}), 'Check the details.');
+    const who = actor();
+    return this.giving.create(who.tenantId, who.userId, data);
+  }
+
+  @Post('giving-plans/:id/status')
+  @RequirePermission('islamic:donation:edit')
+  givingPlanStatus(@Param('id', uuid) id: string, @Body() body: unknown) {
+    const data = check(givingPlanStatusSchema.safeParse(body ?? {}), 'Invalid status.');
+    return this.giving.setStatus(actor().tenantId, id, data.status);
+  }
+
+  @Post('giving-plans/:id/settle')
+  @RequirePermission('islamic:donation:create')
+  settleGiving(@Param('id', uuid) id: string, @Body() body: unknown) {
+    const data = check(settleGivingSchema.safeParse(body ?? {}), 'Check the details.');
+    const who = actor();
+    return this.giving.settle(who.tenantId, who.userId, id, data);
   }
 
   @Patch('donors/:id')

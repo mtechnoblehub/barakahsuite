@@ -16,6 +16,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { ActionForm, type FormAction, reverseAction } from '@/components/action-form';
+import { PostingRequests } from '@/components/posting-requests';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -50,6 +51,20 @@ interface PettyCashVoucher {
   status: 'posted' | 'reversed';
 }
 
+interface PettyCashCount {
+  id: string;
+  number: string;
+  fundName: string;
+  date: string;
+  expectedKobo: string;
+  countedKobo: string;
+  differenceKobo: string;
+  note: string | null;
+  countedBy: string | null;
+  surplusHeld: string;
+  surplusWas: string | null;
+}
+
 interface AccountOption {
   id: string;
   code: string;
@@ -71,11 +86,11 @@ export default function PettyCashPage() {
   const canManage = can('accounting:account:edit');
   const canPost = can('accounting:payment:create');
 
-  const q = useApi<{ funds: PettyCashFund[]; vouchers: PettyCashVoucher[] }>(
-    '/accounting/petty-cash',
-    undefined,
-    { enabled: allowed },
-  );
+  const q = useApi<{
+    funds: PettyCashFund[];
+    vouchers: PettyCashVoucher[];
+    counts: PettyCashCount[];
+  }>('/accounting/petty-cash', undefined, { enabled: allowed });
   const accQ = useApi<{ accounts: AccountOption[] }>('/accounting/chart', undefined, {
     enabled: canPost,
   });
@@ -221,12 +236,123 @@ export default function PettyCashPage() {
                       >
                         Post voucher
                       </Button>
+                      <Button
+                        small
+                        variant="secondary"
+                        onClick={() =>
+                          setAction({
+                            title: `Count ${f.name}`,
+                            intro: `The books show ${formatNaira(f.balanceKobo)}. If the cash differs, someone else approves the difference before your books change.`,
+                            path: `/accounting/petty-cash/funds/${f.id}/count`,
+                            submit: 'Save count',
+                            done: 'Count saved',
+                            body: (v) => ({ ...v, countedKobo: v.countedKobo ?? '0' }),
+                            fields: [
+                              {
+                                name: 'countedKobo',
+                                label: 'Cash counted (₦)',
+                                kind: 'money',
+                                optional: true,
+                                hint: 'Leave empty if there is none.',
+                              },
+                              {
+                                name: 'note',
+                                label: 'What you know about any difference',
+                                optional: true,
+                              },
+                            ],
+                          })
+                        }
+                      >
+                        Count cash
+                      </Button>
                     </div>
                   )}
                 </div>
               </Card>
             ))}
           </div>
+
+          <PostingRequests kinds={['petty_cash_count']} />
+          {q.data.counts.length > 0 && (
+            <Card title="Cash counts">
+              <div className="table-wrap" tabIndex={0} role="region" aria-label="Cash counts">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Number</th>
+                      <th>Date</th>
+                      <th>Fund</th>
+                      <th className="num-col">In the books</th>
+                      <th className="num-col">Counted</th>
+                      <th className="num-col">Difference</th>
+                      <th>Note</th>
+                      <th>
+                        <span className="visually-hidden">Action</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {q.data.counts.map((c) => (
+                      <tr key={c.id}>
+                        <td>
+                          <strong>{c.number}</strong>
+                        </td>
+                        <td>{c.date}</td>
+                        <td>{c.fundName}</td>
+                        <td className="num-col">
+                          <Money kobo={c.expectedKobo} />
+                        </td>
+                        <td className="num-col">
+                          <Money kobo={c.countedKobo} />
+                        </td>
+                        <td className="num-col">
+                          <Money kobo={c.differenceKobo} />
+                        </td>
+                        <td className="small">
+                          {c.note}
+                          {c.surplusWas && (
+                            <div className="muted">Extra cash moved to {c.surplusWas}</div>
+                          )}
+                          {c.surplusHeld !== '0' && (
+                            <div className="muted">Extra cash held until it is explained</div>
+                          )}
+                        </td>
+                        <td>
+                          {c.surplusHeld !== '0' && canReverse && (
+                            <Button
+                              small
+                              variant="secondary"
+                              onClick={() =>
+                                setAction({
+                                  title: `Explain extra cash at ${c.number}`,
+                                  intro: `${formatNaira(c.surplusHeld)} more than expected is held as money of unknown origin. Say what it was once you know.`,
+                                  path: `/accounting/petty-cash/counts/${c.id}/surplus`,
+                                  submit: 'Save',
+                                  done: 'Extra cash explained',
+                                  fields: [
+                                    {
+                                      name: 'accountId',
+                                      label: 'What it was',
+                                      kind: 'account',
+                                      types: ['income', 'liability'],
+                                    },
+                                    { name: 'note', label: 'Explanation', min: 3 },
+                                  ],
+                                })
+                              }
+                            >
+                              Explain
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
 
           <Card title="Recent petty cash vouchers">
             {q.data.vouchers.length === 0 ? (

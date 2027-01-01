@@ -14,6 +14,7 @@ import {
 import type { Response } from 'express';
 import {
   assetCategorySchema,
+  assetComponentSchema,
   assetImportSchema,
   depreciationRunSchema,
   disposeAssetSchema,
@@ -216,6 +217,23 @@ export class AssetsController {
     body: ReturnType<typeof updateFixedAssetSchema.parse>,
   ) {
     return this.svc.updateAsset(actor(), id, body);
+  }
+
+  @Post(':id/components')
+  @RequirePermission('assets:asset:approve')
+  addComponent(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(assetComponentSchema))
+    body: ReturnType<typeof assetComponentSchema.parse>,
+  ) {
+    return this.svc.addComponent(actor(), id, body);
+  }
+
+  @Post(':id/components/:partId/join')
+  @HttpCode(200)
+  @RequirePermission('assets:asset:approve')
+  joinComponent(@Param('id', uuid) id: string, @Param('partId', uuid) partId: string) {
+    return this.svc.joinComponent(actor(), id, partId);
   }
 
   @Post(':id/dispose')

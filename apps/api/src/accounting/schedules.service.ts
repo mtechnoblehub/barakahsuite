@@ -7,6 +7,8 @@ import {
   type ProvisionKind,
   type ScheduleKind,
   type createProvisionSchema,
+  type cancelScheduleSchema,
+  type changeScheduleSchema,
   type createScheduleSchema,
   type provisionMovementSchema,
   scheduleMonthlyDates,
@@ -15,8 +17,17 @@ import {
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
+import {
+  EntryUndoRegistry,
+  freshSource,
+  usedSince,
+  type UndoEntry,
+} from '../core/ledger/entry-undo.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
+import { DomainError } from '../common/domain-error.js';
 import { DbService, type Tx } from '../db/db.service.js';
+import { membersWithPermission } from '../notifications/recipients.js';
+import { PostingExceptionsService } from './posting-exceptions.service.js';
 import { PostingRequestsService } from './posting-requests.service.js';
 import { bankCodeFor, fail, lagosDate, nextNumber } from './shared.js';
 import { formatNaira } from '../notifications/format.js';
@@ -83,7 +94,24 @@ export class SchedulesService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
     @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
+    @Inject(PostingExceptionsService) private readonly exceptions: PostingExceptionsService,
+    @Inject(EntryUndoRegistry) undo: EntryUndoRegistry,
   ) {
+    this.exceptions.handle('schedule_line', async (a, lineId) => {
+      const l = await this.db.forTenant(
+        a.tenantId,
+        async (tx) =>
+          (
+            await tx.query(`SELECT schedule_id FROM accounting_schedule_lines WHERE id=$1`, [
+              lineId,
+            ])
+          ).rows[0],
+      );
+      if (!l) throw fail('SCHEDULE_LINE_NOT_FOUND', 404, 'Schedule line not found');
+      return this.postLine(a, l.schedule_id as string, lineId);
+    });
+    undo.handle('accounting_schedule_cancel', { undo: (tx, _a, e) => this.undoCancel(tx, e) });
+    undo.handle('accounting_provision', { undo: (tx, _a, e) => this.undoProvision(tx, e) });
     this.requests.handle('provision', (tx, a, i: z.infer<typeof createProvisionSchema>) =>
       this.createProvisionIn(tx, a, i),
     );
@@ -136,12 +164,14 @@ export class SchedulesService {
     return this.db.forTenant(tenantId, async (tx) => {
       const schedules = (
         await tx.query(
-          `SELECT s.*, s.start_date::text AS start_d, s.end_date::text AS end_d,
+          `SELECT s.*, s.start_date::text AS start_d, s.end_date::text AS end_d, s.cancelled_on::text AS cancelled_d,
+                  au.name AS auto_name,
                   ba.code AS balance_code, ba.name AS balance_name,
                   ra.code AS rec_code, ra.name AS rec_name
              FROM accounting_schedules s
              JOIN accounts ba ON ba.id = s.balance_account_id AND ba.tenant_id = s.tenant_id
              JOIN accounts ra ON ra.id = s.recognition_account_id AND ra.tenant_id = s.tenant_id
+             LEFT JOIN users au ON au.id = s.auto_post_by
             ORDER BY s.status ASC, s.start_date DESC, s.created_at DESC
             LIMIT 100`,
         )
@@ -226,12 +256,21 @@ export class SchedulesService {
             status: s.status as 'active' | 'completed' | 'cancelled',
             initialEntryId: (s.initial_entry_id as string | null) ?? null,
             notes: (s.notes as string | null) ?? null,
+            postsItself: s.auto_post_by !== null,
+            allowedBy: (s.auto_name as string | null) ?? null,
+            cancelledOn: (s.cancelled_d as string | null) ?? null,
+            cancelReason: (s.cancel_reason as string | null) ?? null,
+            /** an accrual has no money in or out to give back */
+            mayRefund: SCHEDULE_RULES[kind].initialAllowed,
             lines: (linesBySched.get(s.id as string) ?? []).map((l) => ({
               id: l.id as string,
               periodIndex: Number(l.period_index),
               dueDate: l.due_d as string,
               amountKobo: String(l.amount_kobo),
-              status: l.status as 'pending' | 'posted' | 'reversed' | 'cancelled',
+              // periods left when the schedule was cancelled will never post
+              status: (s.status === 'cancelled' && l.status === 'pending'
+                ? 'cancelled'
+                : l.status) as 'pending' | 'posted' | 'reversed' | 'cancelled',
               entryId: (l.entry_id as string | null) ?? null,
             })),
           };
@@ -285,6 +324,7 @@ export class SchedulesService {
         'Recognition account',
       );
 
+      if (input.postByItself) await this.mayAllow(tx, a.userId);
       const schedId = randomUUID();
       const number = await nextNumber(tx, a.tenantId, 'accounting_schedule', 'SCH-');
       const total = BigInt(input.totalKobo);
@@ -329,8 +369,8 @@ export class SchedulesService {
       await tx.query(
         `INSERT INTO accounting_schedules
            (id, tenant_id, number, kind, title, contact_id, balance_account_id, recognition_account_id,
-            total_kobo, start_date, end_date, periods, initial_entry_id, notes, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+            total_kobo, start_date, end_date, periods, initial_entry_id, notes, created_by, auto_post_by, auto_post_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
         [
           schedId,
           a.tenantId,
@@ -347,6 +387,8 @@ export class SchedulesService {
           initialEntryId,
           input.notes ?? null,
           a.userId,
+          input.postByItself ? a.userId : null,
+          input.postByItself ? this.clock.now().toISOString() : null,
         ],
       );
 
@@ -441,6 +483,7 @@ export class SchedulesService {
         WHERE id = $1`,
       [scheduleId, nextRecognised.toString(), completed],
     );
+    await this.exceptions.clear(tx, 'schedule_line', lineId, a.userId);
 
     return {
       lineId,
@@ -475,6 +518,248 @@ export class SchedulesService {
       }
       return { upTo: cutoff, count: posted.length, posted };
     });
+  }
+
+  // ------------------------------------------------------------------ posting by itself, changing and cancelling
+
+  private async mayAllow(tx: Tx, userId: string) {
+    const able = await membersWithPermission(tx, 'accounting:journal:approve');
+    if (!able.some((m) => m.userId === userId))
+      throw fail('FORBIDDEN', 403, 'Someone who may approve journals has to allow this');
+  }
+
+  private async lockSchedule(tx: Tx, id: string) {
+    const s = (
+      await tx.query(
+        `SELECT s.*, ba.code AS balance_code, ra.code AS rec_code,
+                (SELECT MAX(l.due_date)::text FROM accounting_schedule_lines l WHERE l.schedule_id = s.id AND l.status = 'posted') AS last_posted
+           FROM accounting_schedules s
+           JOIN accounts ba ON ba.id = s.balance_account_id AND ba.tenant_id = s.tenant_id
+           JOIN accounts ra ON ra.id = s.recognition_account_id AND ra.tenant_id = s.tenant_id
+          WHERE s.id = $1 FOR UPDATE OF s`,
+        [id],
+      )
+    ).rows[0];
+    if (!s) throw fail('SCHEDULE_NOT_FOUND', 404, 'Schedule not found');
+    if (s.status === 'cancelled')
+      throw fail('SCHEDULE_CANCELLED', 409, 'This schedule has been cancelled');
+    return s;
+  }
+
+  private log(tx: Tx, id: string, action: string, summary: string) {
+    return this.audit.record(tx, {
+      module: 'accounting',
+      action: `schedule_${action}`,
+      category: 'financial',
+      entityType: 'accounting_schedule',
+      entityId: id,
+      summary,
+    });
+  }
+
+  private async one(tenantId: string, id: string) {
+    return (await this.overview(tenantId)).schedules.find((s) => s.id === id)!;
+  }
+
+  /** Whether the due periods post without being asked for. It is the approval of the one who allows it. */
+  async setAuto(a: Actor, id: string, allow: boolean) {
+    await this.db.forTenant(a.tenantId, async (tx) => {
+      const s = await this.lockSchedule(tx, id);
+      if (allow) await this.mayAllow(tx, a.userId);
+      await tx.query(
+        `UPDATE accounting_schedules SET auto_post_by=$2, auto_post_at=$3, updated_at=now() WHERE id=$1`,
+        [id, allow ? a.userId : null, allow ? this.clock.now().toISOString() : null],
+      );
+      await this.log(
+        tx,
+        id,
+        allow ? 'allowed' : 'review_required',
+        `Schedule ${s.number} ${allow ? 'may post by itself' : 'needs a person to post each period'}`,
+      );
+    });
+    return this.one(a.tenantId, id);
+  }
+
+  /** Posts what is due on the schedules that may post by themselves. What cannot be posted goes to the exceptions list. */
+  async postDueByItself(tenantId: string) {
+    const due = (
+      await this.db.forTenantJob(tenantId, (tx) =>
+        tx.query(
+          `SELECT l.id, l.schedule_id, l.period_index, l.amount_kobo, s.number, s.title, s.auto_post_by
+             FROM accounting_schedule_lines l
+             JOIN accounting_schedules s ON s.id = l.schedule_id AND s.tenant_id = l.tenant_id
+            WHERE l.status = 'pending' AND s.status = 'active' AND s.auto_post_by IS NOT NULL AND l.due_date <= $1::date
+            ORDER BY s.id, l.period_index`,
+          [lagosDate(this.clock.now())],
+        ),
+      )
+    ).rows;
+    const out = { posted: 0, failed: 0 };
+    const stuck = new Set<string>();
+    for (const d of due) {
+      // the periods after one that will not post wait for it
+      if (stuck.has(d.schedule_id)) continue;
+      const by = { tenantId, userId: d.auto_post_by as string };
+      try {
+        await this.db.forTenantJob(tenantId, async (tx) => {
+          await this.mayAllow(tx, by.userId);
+          await this.postLineInTx(tx, by, d.schedule_id, d.id);
+        });
+        out.posted++;
+      } catch (e) {
+        if (!(e instanceof DomainError)) throw e;
+        stuck.add(d.schedule_id);
+        out.failed++;
+        await this.db.forTenantJob(tenantId, (tx) =>
+          this.exceptions.report(tx, tenantId, {
+            source: 'schedule_line',
+            sourceId: d.id as string,
+            title: `${d.number} period ${d.period_index}: ${d.title}`,
+            reason: e.message,
+            amount: BigInt(d.amount_kobo),
+          }),
+        );
+      }
+    }
+    return out;
+  }
+
+  private async clearPending(tx: Tx, scheduleId: string, by: string) {
+    const r = await tx.query(
+      `SELECT id FROM accounting_schedule_lines WHERE schedule_id=$1 AND status='pending'`,
+      [scheduleId],
+    );
+    for (const l of r.rows) await this.exceptions.clear(tx, 'schedule_line', l.id, by);
+  }
+
+  /** Ends a schedule early: money back where there is any, and the rest is cost or income on that day. */
+  async cancelSchedule(a: Actor, id: string, i: z.infer<typeof cancelScheduleSchema>) {
+    await this.db.forTenant(a.tenantId, async (tx) => {
+      const s = await this.lockSchedule(tx, id);
+      const rule = SCHEDULE_RULES[s.kind as ScheduleKind];
+      const left = BigInt(s.total_kobo) - BigInt(s.recognised_kobo);
+      if (left <= 0n)
+        throw fail(
+          'SCHEDULE_COMPLETED',
+          409,
+          'Every period is posted, so nothing is left to cancel',
+        );
+      if (s.last_posted && i.date < s.last_posted)
+        throw fail('INVALID_DATE', 422, `A period dated ${s.last_posted} is already posted`);
+      const refund = BigInt(i.refundKobo ?? '0');
+      if (refund > 0n && !rule.initialAllowed)
+        throw fail('REFUND_NOT_ALLOWED', 422, 'An accrual has no payment to give back');
+      if (refund > left)
+        throw fail('MORE_THAN_LEFT', 422, `Only ${formatNaira(left)} is left on this schedule`);
+      let entryId: string | null = null;
+      // an accrual has recorded only what has already happened, so stopping it needs no entry
+      if (rule.initialAllowed) {
+        const asset = rule.balanceType === 'asset';
+        const side = (amount: bigint, debit: boolean) =>
+          debit ? { debit: amount } : { credit: amount };
+        const entry = await this.posting.post(tx, a.tenantId, {
+          entryDate: i.date,
+          sourceType: 'accounting_schedule_cancel',
+          sourceId: await freshSource(tx, 'accounting_schedule_cancel', id),
+          currency: 'NGN',
+          memo: `${s.number} ended early: ${i.reason}`,
+          postedBy: a.userId,
+          journalType: rule.journalType,
+          lines: [
+            ...(refund > 0n
+              ? [
+                  {
+                    accountCode: (await this.resolveBankAccount(tx, i.bankAccountId)).code,
+                    ...side(refund, asset),
+                  },
+                ]
+              : []),
+            ...(left > refund
+              ? [{ accountCode: s.rec_code as string, ...side(left - refund, asset) }]
+              : []),
+            { accountCode: s.balance_code as string, ...side(left, !asset) },
+          ],
+        });
+        entryId = entry.id;
+      }
+      await this.clearPending(tx, id, a.userId);
+      await tx.query(
+        `UPDATE accounting_schedules SET status='cancelled', cancelled_on=$2, cancel_reason=$3, cancel_entry_id=$4, updated_at=now() WHERE id=$1`,
+        [id, i.date, i.reason, entryId],
+      );
+      await this.log(tx, id, 'cancelled', `Schedule ${s.number} ended early: ${i.reason}`);
+    });
+    return this.one(a.tenantId, id);
+  }
+
+  private async undoCancel(tx: Tx, e: UndoEntry) {
+    await tx.query(
+      `UPDATE accounting_schedules SET status='active', cancelled_on=NULL, cancel_reason=NULL, cancel_entry_id=NULL, updated_at=now() WHERE cancel_entry_id=$1`,
+      [e.id],
+    );
+    return {};
+  }
+
+  /** Spreads what is left over new months. Periods already posted stay as they are. */
+  async changeSchedule(a: Actor, id: string, i: z.infer<typeof changeScheduleSchema>) {
+    await this.db.forTenant(a.tenantId, async (tx) => {
+      const s = await this.lockSchedule(tx, id);
+      if (i.totalKobo && s.initial_entry_id)
+        throw fail(
+          'TOTAL_IS_PAID',
+          409,
+          'The total was recorded with the opening payment. End this schedule and start another for a new amount',
+        );
+      const total = BigInt(i.totalKobo ?? s.total_kobo);
+      const left = total - BigInt(s.recognised_kobo);
+      if (left <= 0n)
+        throw fail(
+          'NOTHING_LEFT',
+          422,
+          `${formatNaira(BigInt(s.recognised_kobo))} is already posted, so nothing is left to spread`,
+        );
+      if (s.last_posted && i.startDate <= s.last_posted)
+        throw fail('INVALID_DATE', 422, `Choose a day after ${s.last_posted}, the last one posted`);
+      await this.clearPending(tx, id, a.userId);
+      await tx.query(
+        `UPDATE accounting_schedule_lines SET status='cancelled' WHERE schedule_id=$1 AND status='pending'`,
+        [id],
+      );
+      const done = (
+        await tx.query(
+          `SELECT COALESCE(MAX(period_index),0) AS last, COUNT(*) FILTER (WHERE status='posted') AS posted FROM accounting_schedule_lines WHERE schedule_id=$1`,
+          [id],
+        )
+      ).rows[0];
+      const periods = Number(done.posted) + i.periods;
+      if (periods > 120)
+        throw fail('TOO_MANY_PERIODS', 422, 'A schedule can have 120 periods at most');
+      const dates = scheduleMonthlyDates(i.startDate, i.periods);
+      const amounts = splitScheduleAmounts(left, i.periods);
+      for (let n = 0; n < i.periods; n++)
+        await tx.query(
+          `INSERT INTO accounting_schedule_lines (id, tenant_id, schedule_id, period_index, due_date, amount_kobo) VALUES ($1,$2,$3,$4,$5,$6)`,
+          [
+            randomUUID(),
+            a.tenantId,
+            id,
+            Number(done.last) + n + 1,
+            dates[n]!,
+            amounts[n]!.toString(),
+          ],
+        );
+      await tx.query(
+        `UPDATE accounting_schedules SET total_kobo=$2, periods=$3, end_date=$4, status='active', updated_at=now() WHERE id=$1`,
+        [id, total.toString(), periods, dates[dates.length - 1]!],
+      );
+      await this.log(
+        tx,
+        id,
+        'changed',
+        `Schedule ${s.number}: ${formatNaira(left)} spread over ${i.periods} months from ${i.startDate} (${i.reason})`,
+      );
+    });
+    return this.one(a.tenantId, id);
   }
 
   reverseLine(a: Actor, scheduleId: string, lineId: string, reason: string) {
@@ -650,6 +935,8 @@ export class SchedulesService {
       )
     ).rows[0];
     if (!p) throw fail('PROVISION_NOT_FOUND', 404, 'Provision not found');
+    if (p.status === 'reversed')
+      throw fail('PROVISION_REVERSED', 409, `${p.number} was reversed. Record a new provision`);
 
     const amount = BigInt(input.amountKobo);
     const carrying = BigInt(p.carrying_kobo);
@@ -756,5 +1043,45 @@ export class SchedulesService {
       status: nextStatus,
       entryId: entry.id,
     };
+  }
+
+  private async undoProvision(tx: Tx, e: UndoEntry) {
+    const m = (
+      await tx.query(
+        `UPDATE accounting_provision_movements SET reversed_at = now() WHERE entry_id = $1 AND reversed_at IS NULL
+         RETURNING provision_id, kind, amount_kobo`,
+        [e.id],
+      )
+    ).rows[0];
+    if (!m) throw fail('ALREADY_REVERSED', 409, 'This entry has already been reversed');
+    const p = (
+      await tx.query(`SELECT * FROM accounting_provisions WHERE id = $1 FOR UPDATE`, [
+        m.provision_id,
+      ])
+    ).rows[0]!;
+    if (m.kind === 'recognise') {
+      const later = await tx.query(
+        `SELECT 1 FROM accounting_provision_movements WHERE provision_id = $1 AND reversed_at IS NULL LIMIT 1`,
+        [m.provision_id],
+      );
+      if (later.rowCount)
+        throw usedSince(`Reverse the later changes to ${p.number} first, then the provision`);
+    }
+    const amount = BigInt(m.amount_kobo);
+    const added = m.kind === 'recognise' || m.kind === 'increase';
+    const next = BigInt(p.carrying_kobo) + (added ? -amount : amount);
+    if (next < 0n)
+      throw usedSince(`More of ${p.number} has been used or released than would be left`);
+    // what is left decides: a provision with nothing in it was settled or released by its last change
+    await tx.query(
+      `UPDATE accounting_provisions
+          SET carrying_kobo = $2::bigint, updated_at = now(),
+              status = CASE WHEN $3 THEN 'reversed' WHEN $2::bigint > 0 THEN 'open' ELSE COALESCE((
+                SELECT CASE WHEN x.kind = 'release' THEN 'released' ELSE 'settled' END FROM accounting_provision_movements x
+                 WHERE x.provision_id = $1 AND x.reversed_at IS NULL AND x.kind IN ('utilise', 'release') ORDER BY x.created_at DESC LIMIT 1), 'open') END
+        WHERE id = $1`,
+      [m.provision_id, next.toString(), m.kind === 'recognise'],
+    );
+    return {};
   }
 }

@@ -1302,6 +1302,8 @@ export class IslamicService {
     tenantId: string,
     userId: string,
     input: z.infer<typeof recordDonationSchema>,
+    /** more to keep with the donation, or nothing is kept at all */
+    also?: (tx: Tx, donationId: string) => Promise<void>,
   ) {
     return this.db.forTenant(tenantId, async (tx) => {
       const fund = await lockFund(tx, tenantId, input.fundId);
@@ -1416,6 +1418,7 @@ export class IslamicService {
           [fund.id, amt.toString()],
         );
       }
+      await also?.(tx, id);
 
       return { id, receiptNo, entryId };
     });

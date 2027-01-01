@@ -27,6 +27,7 @@ import { api } from '@/lib/api';
 import { lagosToday, showDate } from '@/lib/invoice-form';
 import { METHOD_LABEL } from '@/lib/methods';
 import { useApi } from '@/lib/queries';
+import { CostAccountSelect } from '@/components/cost-account-select';
 import { DepartmentSelect } from '@/components/department-select';
 import { useSession } from '@/lib/session';
 import type { Account, Contact, Requisition } from '@/lib/types';
@@ -55,6 +56,7 @@ function EditRequisition({
   const [neededBy, setNeededBy] = useState(r.neededBy ?? '');
   const [purpose, setPurpose] = useState(r.purpose ?? '');
   const [departmentId, setDepartmentId] = useState(r.department?.id ?? '');
+  const [accountId, setAccountId] = useState(r.account?.id ?? '');
   const s = useSubmit();
   const kobo = parseNairaToKobo(amount);
   const ok = title.trim().length >= 3 && kobo !== null && kobo > 0n;
@@ -76,6 +78,7 @@ function EditRequisition({
                   ...(payee ? { payeeContactId: payee } : {}),
                   ...(neededBy ? { neededBy } : {}),
                   ...(departmentId || r.department ? { departmentId: departmentId || null } : {}),
+                  ...(accountId || r.account ? { accountId: accountId || null } : {}),
                 },
               });
               await qc.invalidateQueries();
@@ -117,6 +120,7 @@ function EditRequisition({
               onChange={(e) => setNeededBy(e.target.value)}
             />
             <DepartmentSelect value={departmentId} onChange={setDepartmentId} />
+            <CostAccountSelect value={accountId} onChange={setAccountId} />
           </div>
           <TextAreaField
             label="Details"
@@ -215,6 +219,12 @@ export default function RequisitionPage({ params }: { params: Promise<{ id: stri
           <div>
             <span className="muted small">Department</span>
             <strong>{r.department.name}</strong>
+          </div>
+        )}
+        {r.account && (
+          <div>
+            <span className="muted small">Account</span>
+            <strong>{r.account.name}</strong>
           </div>
         )}
         {r.neededBy && (

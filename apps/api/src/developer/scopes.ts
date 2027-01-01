@@ -8,6 +8,15 @@ export const API_SCOPES = {
     permission: 'accounting:contact:create',
   },
   'payments:read': { label: 'Read payments received', permission: 'accounting:payment:read' },
+  'ledger:read': { label: 'Read accounts and journals', permission: 'accounting:journal:read' },
+  'journals:write': {
+    label: 'Create, send and reverse journals',
+    permission: 'accounting:journal:create',
+  },
+  'reports:read': {
+    label: 'Read balances and financial statements',
+    permission: 'reports:report:read',
+  },
 } as const;
 export type ApiScope = keyof typeof API_SCOPES;
 export const SCOPE_KEYS = Object.keys(API_SCOPES) as [ApiScope, ...ApiScope[]];

@@ -692,7 +692,9 @@
     "project_manager": "مدير المشروع",
     "foundation_admin": "مسؤول المؤسسة الخيرية",
     "read_only": "قراءة فقط",
-    "staff": "موظف"
+    "staff": "موظف",
+    "auditor": "مدقق الحسابات",
+    "shariah_reviewer": "مراجع شرعي"
   },
   "subnav": {
     "sales": "المبيعات",
@@ -733,7 +735,10 @@
     "foreignBalances": "العملات الأجنبية",
     "cooperative": "التعاونية",
     "groupStatements": "مجموعة الشركات",
+    "yearEndRecords": "القطاعات والأسهم والاستمرارية",
+    "cashForecast": "توقعات النقد",
     "badDebts": "الديون المعدومة",
+    "deposits": "ودائع الضمان",
     "recurringBills": "فواتير الموردين المتكررة",
     "landedCosts": "تكاليف الاستيراد",
     "reconciliation": "المطابقة",

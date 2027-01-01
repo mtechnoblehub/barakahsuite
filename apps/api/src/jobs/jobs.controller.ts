@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { Controller, Headers, HttpCode, Inject, NotFoundException, Post } from '@nestjs/common';
 import { JournalTemplateJobs } from '../accounting/journal-templates.jobs.js';
+import { TaxCalendarService } from '../accounting/tax-calendar.service.js';
 import { AmanahService } from '../amanah/amanah.service.js';
 import { BillingJobs } from '../billing/billing.jobs.js';
 import { Public } from '../common/public.decorator.js';
@@ -25,6 +26,7 @@ export class JobsController {
     @Inject(VirtualAccountJobs) private readonly virtualAccounts: VirtualAccountJobs,
     @Inject(PartnerTierJobs) private readonly partnerTiers: PartnerTierJobs,
     @Inject(JournalTemplateJobs) private readonly journals: JournalTemplateJobs,
+    @Inject(TaxCalendarService) private readonly taxes: TaxCalendarService,
   ) {}
 
   @Post('run')
@@ -38,17 +40,37 @@ export class JobsController {
     const b = Buffer.from(expected);
     if (a.length !== b.length || !timingSafeEqual(a, b))
       throw new DomainError('FORBIDDEN', 403, 'Not allowed');
-    const [hr, billing, amanah, privacy, vendorPlans, virtualAccounts, partnerTiers, journals] =
-      await Promise.all([
-        this.hr.tick(),
-        this.billing.tick(),
-        this.amanah.tick(),
-        this.privacy.anonymiseDue(),
-        this.vendorPlans.tick(),
-        this.virtualAccounts.tick(),
-        this.partnerTiers.tick(),
-        this.journals.tick(),
-      ]);
-    return { hr, billing, amanah, privacy, vendorPlans, virtualAccounts, partnerTiers, journals };
+    const [
+      hr,
+      billing,
+      amanah,
+      privacy,
+      vendorPlans,
+      virtualAccounts,
+      partnerTiers,
+      journals,
+      taxes,
+    ] = await Promise.all([
+      this.hr.tick(),
+      this.billing.tick(),
+      this.amanah.tick(),
+      this.privacy.anonymiseDue(),
+      this.vendorPlans.tick(),
+      this.virtualAccounts.tick(),
+      this.partnerTiers.tick(),
+      this.journals.tick(),
+      this.taxes.tick(),
+    ]);
+    return {
+      hr,
+      billing,
+      amanah,
+      privacy,
+      vendorPlans,
+      virtualAccounts,
+      partnerTiers,
+      journals,
+      taxes,
+    };
   }
 }

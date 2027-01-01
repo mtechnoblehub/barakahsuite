@@ -18,6 +18,7 @@ import {
 import Link from 'next/link';
 import { useState } from 'react';
 import { showDate } from '@/lib/invoice-form';
+import { PostingRequests } from '@/components/posting-requests';
 import { Pager, SearchBox } from '@/components/list-kit';
 import { useApi } from '@/lib/queries';
 import { useDebounced } from '@/lib/use-debounced';
@@ -90,6 +91,7 @@ export default function JournalEntriesPage() {
           </div>
         }
       />
+      <PostingRequests kinds={['entry_reversal']} />
       {docs.data && docs.data.journals.length > 0 && (
         <Card title="Manual journals">
           <ul className="list" aria-label="Manual journals">

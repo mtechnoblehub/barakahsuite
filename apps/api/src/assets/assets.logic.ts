@@ -17,8 +17,11 @@ export function monthlyDepreciation(input: {
   usefulLifeMonths: number;
   method: DepreciationMethod;
   accumulatedDepreciation: bigint;
+  /** set once the asset was revalued or impaired: what it was worth then, and the months it had left */
+  basis?: { amount: bigint; months: number } | null;
 }): bigint {
-  const { purchaseCost, residualValue, usefulLifeMonths, method, accumulatedDepreciation } = input;
+  const { purchaseCost, residualValue, method, accumulatedDepreciation, basis } = input;
+  const usefulLifeMonths = basis?.months ?? input.usefulLifeMonths;
   if (usefulLifeMonths <= 0) return 0n;
   const depreciableBase = purchaseCost > residualValue ? purchaseCost - residualValue : 0n;
   const remaining =
@@ -27,7 +30,10 @@ export function monthlyDepreciation(input: {
 
   let charge: bigint;
   if (method === 'straight_line') {
-    charge = divHalfUp(depreciableBase, BigInt(usefulLifeMonths));
+    charge = divHalfUp(
+      basis ? basis.amount - residualValue : depreciableBase,
+      BigInt(usefulLifeMonths),
+    );
   } else {
     // Double-declining (reducing) balance: 2 / usefulLifeMonths applied to current net book value
     const nbv =
@@ -39,6 +45,66 @@ export function monthlyDepreciation(input: {
   if (charge > remaining) return remaining;
   if (charge === 0n && remaining > 0n) return remaining;
   return charge;
+}
+
+/** A row of the register, as far as its value goes. */
+export interface AssetValueRow {
+  purchase_cost: string;
+  residual_value: string;
+  useful_life_months: number | string;
+  depreciation_method: string;
+  accumulated_depreciation: string;
+  revaluation_kobo: string;
+  impairment_kobo: string;
+  dep_base_kobo: string | null;
+  dep_life_months: number | string | null;
+}
+
+/** What an asset cost, what valuations added or took off, and what it is worth in the books now. */
+export function assetValue(x: AssetValueRow) {
+  const revaluation = BigInt(x.revaluation_kobo);
+  const impairment = BigInt(x.impairment_kobo);
+  const accumulated = BigInt(x.accumulated_depreciation);
+  const gross = BigInt(x.purchase_cost) + revaluation;
+  const carrying = gross - impairment - accumulated;
+  return {
+    revaluation,
+    impairment,
+    accumulated,
+    /** the cost with what valuations added: the balance of the asset's account */
+    gross,
+    carrying: carrying > 0n ? carrying : 0n,
+  };
+}
+
+export function depreciationOf(x: AssetValueRow): bigint {
+  const v = assetValue(x);
+  return monthlyDepreciation({
+    purchaseCost: v.gross - v.impairment,
+    residualValue: BigInt(x.residual_value),
+    usefulLifeMonths: Number(x.useful_life_months),
+    method: x.depreciation_method as DepreciationMethod,
+    accumulatedDepreciation: v.accumulated,
+    basis:
+      x.dep_base_kobo === null
+        ? null
+        : { amount: BigInt(x.dep_base_kobo), months: Number(x.dep_life_months) },
+  });
+}
+
+/**
+ * How many months of depreciation are left, before a change in value. Null when nothing is left to depreciate, so
+ * nobody but the owner can say how long it will still be used.
+ */
+export function monthsLeft(x: AssetValueRow): number | null {
+  const v = assetValue(x);
+  const left = v.carrying - BigInt(x.residual_value);
+  const charge = depreciationOf(x);
+  if (left <= 0n || charge <= 0n) return null;
+  // a declining balance keeps its rate, which comes from the whole life
+  if (x.depreciation_method !== 'straight_line')
+    return Number(x.dep_life_months ?? x.useful_life_months);
+  return Math.min(600, Number((left + charge - 1n) / charge));
 }
 
 export function disposalOutcome(input: {

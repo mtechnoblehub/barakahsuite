@@ -17,6 +17,7 @@ import {
   refundSchema,
   settlementSchema,
   settlementSettingSchema,
+  taxCalendarSchema,
   taxPaymentSchema,
   taxRefundSchema,
 } from '@barakah/contracts';
@@ -27,6 +28,7 @@ import { actor } from '../org/org.guards.js';
 import { OwnerMoneyService } from './owner-money.service.js';
 import { RefundsService } from './refunds.service.js';
 import { SettlementsService } from './settlements.service.js';
+import { TaxCalendarService } from './tax-calendar.service.js';
 import { TaxPaymentsService } from './tax-payments.service.js';
 
 const uuid = new ParseUUIDPipe();
@@ -42,6 +44,7 @@ export class MoneyController {
     @Inject(RefundsService) private readonly refunds: RefundsService,
     @Inject(SettlementsService) private readonly settlements: SettlementsService,
     @Inject(TaxPaymentsService) private readonly taxes: TaxPaymentsService,
+    @Inject(TaxCalendarService) private readonly calendar: TaxCalendarService,
     @Inject(OwnerMoneyService) private readonly owners: OwnerMoneyService,
   ) {}
 
@@ -91,6 +94,19 @@ export class MoneyController {
     @Body(new ZodValidationPipe(cancelSchema)) b: z.infer<typeof cancelSchema>,
   ) {
     return this.settlements.reverse(actor(), id, b.reason);
+  }
+
+  @Get('tax-calendar')
+  @RequirePermission('accounting:payment:read')
+  taxCalendar() {
+    return this.calendar.view(actor().tenantId);
+  }
+  @Put('tax-calendar')
+  @RequirePermission('accounting:payment:approve')
+  saveTaxCalendar(
+    @Body(new ZodValidationPipe(taxCalendarSchema)) b: z.infer<typeof taxCalendarSchema>,
+  ) {
+    return this.calendar.save(actor(), b);
   }
 
   @Get('tax-payments')

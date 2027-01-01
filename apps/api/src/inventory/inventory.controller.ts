@@ -20,6 +20,7 @@ import {
   inventoryItemSchema,
   itemGroupSchema,
   stockEntrySchema,
+  stockValueReviewSchema,
   uomConversionSchema,
   uomSchema,
   updateInventoryItemSchema,
@@ -33,6 +34,7 @@ import { DomainError } from '../common/domain-error.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
 import { InventoryReportsService } from './inventory-reports.service.js';
+import { StockValueService } from './stock-value.service.js';
 import { InventoryService } from './inventory.service.js';
 
 const importBody = z.object({ csv: z.string().min(1).max(500_000), commit: z.boolean() }).strict();
@@ -109,6 +111,7 @@ function idemKey(k?: string) {
 export class InventoryController {
   constructor(
     @Inject(InventoryService) private readonly inv: InventoryService,
+    @Inject(StockValueService) private readonly value: StockValueService,
     @Inject(InventoryReportsService) private readonly reports: InventoryReportsService,
   ) {}
 
@@ -258,6 +261,21 @@ export class InventoryController {
   }
 
   // ---------------------------------------------------------------- stock entries
+
+  @Get('stock-value')
+  @RequirePermission('inventory:stock_entry:read')
+  stockValue() {
+    return this.value.list(actor().tenantId);
+  }
+
+  @Post('stock-value')
+  @RequirePermission('inventory:stock_entry:approve')
+  reviewStockValue(
+    @Body(new ZodValidationPipe(stockValueReviewSchema))
+    body: z.infer<typeof stockValueReviewSchema>,
+  ) {
+    return this.value.review(actor(), body);
+  }
 
   @Get('stock-entries')
   @RequirePermission('inventory:stock_entry:read')

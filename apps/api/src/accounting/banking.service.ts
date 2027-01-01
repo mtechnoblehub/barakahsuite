@@ -11,6 +11,7 @@ import type {
   updateBankAccountSchema,
   bankOpeningBalanceSchema,
   updateReconciliationSchema,
+  matchSeveralSchema,
 } from '@barakah/contracts';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
@@ -38,13 +39,23 @@ import { formatNaira } from '../notifications/format.js';
 const mask = (n: string | null) =>
   n ? `${'*'.repeat(Math.max(0, n.length - 4))}${n.slice(-4)}` : null;
 
-const UNMATCHED_LEDGER = `SELECT jl.id, je.entry_date::text AS date, ${SIGNED_AMOUNT} AS amount, COALESCE(jl.memo, je.memo) AS memo, je.source_type, je.entry_no, je.reversal_of_id IS NOT NULL AS reversal
+/** How much of an entry on the bank account its parts explain. */
+const BOOK_PARTS = `COALESCE((SELECT SUM(mp.amount) FROM bank_match_parts mp WHERE mp.journal_line_id = jl.id), 0)`;
+/** A statement line is dealt with once it has an entry of its own, or its parts come to the whole amount. */
+const STATEMENT_MATCHED = `(s.matched_journal_line_id IS NOT NULL OR s.parts_total = s.amount)`;
+
+const UNMATCHED_LEDGER = `SELECT * FROM (SELECT jl.id, je.entry_date::text AS date, ${SIGNED_AMOUNT} - ${BOOK_PARTS} AS amount, ${BOOK_PARTS} <> 0 AS partly, COALESCE(jl.memo, je.memo) AS memo, je.source_type, je.entry_no, je.reversal_of_id IS NOT NULL AS reversal
   FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts acc ON acc.id = jl.account_id
  WHERE jl.account_id = $1 AND jl.fx_amount IS DISTINCT FROM 0 -- a change of rate alone never shows on a statement
    AND NOT EXISTS (SELECT 1 FROM bank_statement_lines s WHERE s.matched_journal_line_id = jl.id)
    -- a statement line recorded wrongly and taken back on the same day: the two undo each other
    AND NOT (je.source_type = 'bank_statement_line' AND EXISTS (SELECT 1 FROM journal_entries r WHERE r.reversal_of_id = je.id AND r.entry_date = je.entry_date))
-   AND NOT EXISTS (SELECT 1 FROM journal_entries o WHERE o.id = je.reversal_of_id AND o.source_type = 'bank_statement_line' AND o.entry_date = je.entry_date)`;
+   AND NOT EXISTS (SELECT 1 FROM journal_entries o WHERE o.id = je.reversal_of_id AND o.source_type = 'bank_statement_line' AND o.entry_date = je.entry_date)
+) open_lines WHERE amount <> 0`;
+
+/** The entries behind a line matched in parts. */
+const PARTS = `(SELECT json_agg(json_build_object('entryNo', pe.entry_no, 'memo', COALESCE(pl.memo, pe.memo), 'amount', mp.amount::text) ORDER BY pe.entry_no)
+   FROM bank_match_parts mp JOIN journal_lines pl ON pl.id = mp.journal_line_id JOIN journal_entries pe ON pe.id = pl.entry_id WHERE mp.statement_line_id = s.id) AS parts`;
 
 const ledgerView = (x: any) => ({
   id: x.id,
@@ -54,6 +65,8 @@ const ledgerView = (x: any) => ({
   type: x.source_type,
   entryNo: Number(x.entry_no),
   reversal: x.reversal,
+  /** part of it is matched already, and this is the rest */
+  partly: x.partly === true,
 });
 const lineView = (x: any, today: string) => ({
   id: x.id,
@@ -70,11 +83,23 @@ const lineView = (x: any, today: string) => ({
         at: x.matched_at,
         booked: !!x.booked_entry_id,
       }
-    : null,
+    : String(x.parts_total) === String(x.amount)
+      ? {
+          journalLineId: null,
+          entryNo: null,
+          memo: null,
+          at: null,
+          booked: false,
+        }
+      : null,
+  /** what is left to match, when several entries or part of one are set against it */
+  open: x.matched_journal_line_id ? '0' : (BigInt(x.amount) - BigInt(x.parts_total)).toString(),
+  parts: (x.parts ?? []) as Array<{ entryNo: number; memo: string | null; amount: string }>,
   /** days it has waited for a match; null once matched */
-  waiting: x.matched_journal_line_id
-    ? null
-    : Math.max(0, Math.round((Date.parse(today) - Date.parse(x.txn_d)) / 86_400_000)),
+  waiting:
+    x.matched_journal_line_id || String(x.parts_total) === String(x.amount)
+      ? null
+      : Math.max(0, Math.round((Date.parse(today) - Date.parse(x.txn_d)) / 86_400_000)),
   assigned: x.assigned_to
     ? {
         userId: x.assigned_to as string,
@@ -132,7 +157,7 @@ export class BankingService {
     ).rows[0];
     const unmatchedStmt = (
       await tx.query(
-        `SELECT COUNT(*)::int AS n FROM bank_statement_lines WHERE bank_account_id=$1 AND matched_journal_line_id IS NULL`,
+        `SELECT COUNT(*)::int AS n FROM bank_statement_lines s WHERE bank_account_id=$1 AND NOT ${STATEMENT_MATCHED}`,
         [b.id],
       )
     ).rows[0].n;
@@ -650,9 +675,9 @@ export class BankingService {
       await this.load(tx, accountId);
       const r = await tx.query(
         `SELECT s.*, s.txn_date::text AS txn_d, je.entry_no, COALESCE(jl.memo, je.memo) AS matched_memo,
-                (SELECT u.name FROM users u WHERE u.id = s.assigned_to) AS assignee
+                (SELECT u.name FROM users u WHERE u.id = s.assigned_to) AS assignee, ${PARTS}
            FROM bank_statement_lines s LEFT JOIN journal_lines jl ON jl.id = s.matched_journal_line_id LEFT JOIN journal_entries je ON je.id = jl.entry_id
-          WHERE s.bank_account_id=$1 AND ($2::text IS NULL OR ($2 = 'matched') = (s.matched_journal_line_id IS NOT NULL))
+          WHERE s.bank_account_id=$1 AND ($2::text IS NULL OR ($2 = 'matched') = ${STATEMENT_MATCHED})
             AND ($3::date IS NULL OR s.txn_date >= $3) AND ($4::date IS NULL OR s.txn_date <= $4)
           ORDER BY s.txn_date DESC, s.created_at DESC, s.id LIMIT $5 OFFSET $6`,
         [
@@ -718,14 +743,16 @@ export class BankingService {
     return this.db.forTenant(a.tenantId, async (tx) => {
       const l = await this.loadLine(tx, lineId);
       const b = await this.load(tx, l.bank_account_id);
-      if (l.matched_journal_line_id) return { line: { id: l.id, matched: true }, suggestions: [] };
+      const left = BigInt(l.amount) - BigInt(l.parts_total);
+      if (l.matched_journal_line_id || left === 0n)
+        return { line: { id: l.id, matched: true }, suggestions: [] };
       const book = (await tx.query(`SELECT * FROM (${UNMATCHED_LEDGER}) u`, [b.ledger_account_id]))
         .rows;
       const cs = candidates(
         {
           id: l.id,
           date: l.txn_d,
-          amount: BigInt(l.amount),
+          amount: left,
           description: l.description,
           reference: l.reference,
         },
@@ -750,7 +777,7 @@ export class BankingService {
       const locked = await this.lockedUntil(tx, accountId);
       const stmt = (
         await tx.query(
-          `SELECT id, txn_date::text AS date, amount, description, reference FROM bank_statement_lines WHERE bank_account_id=$1 AND matched_journal_line_id IS NULL AND ($2::date IS NULL OR txn_date >= $2) AND ($3::date IS NULL OR txn_date <= $3) AND ($4::date IS NULL OR txn_date > $4) ORDER BY txn_date, id`,
+          `SELECT id, txn_date::text AS date, amount, description, reference FROM bank_statement_lines WHERE bank_account_id=$1 AND matched_journal_line_id IS NULL AND parts_total = 0 AND ($2::date IS NULL OR txn_date >= $2) AND ($3::date IS NULL OR txn_date <= $3) AND ($4::date IS NULL OR txn_date > $4) ORDER BY txn_date, id`,
           [accountId, q.from ?? null, q.to ?? null, locked],
         )
       ).rows;
@@ -764,7 +791,9 @@ export class BankingService {
           description: s.description,
           reference: s.reference,
         })),
-        book.map((x) => ({ id: x.id, date: x.date, amount: BigInt(x.amount), memo: x.memo })),
+        book
+          .filter((x) => !x.partly)
+          .map((x) => ({ id: x.id, date: x.date, amount: BigInt(x.amount), memo: x.memo })),
       );
       for (const p of pairs)
         await tx.query(
@@ -791,6 +820,14 @@ export class BankingService {
       const l = await this.loadLine(tx, lineId, true);
       if (l.matched_journal_line_id)
         throw fail('ALREADY_MATCHED', 409, 'This statement line is already matched');
+      const inParts = await tx.query(
+        `SELECT 1 FROM bank_match_parts WHERE statement_line_id=$1 OR journal_line_id=$2 LIMIT 1`,
+        [lineId, journalLineId],
+      );
+      if (inParts.rowCount) {
+        await this.matchIn(tx, a, b, [lineId], [journalLineId], false);
+        return this.lineById(tx, lineId);
+      }
       const locked = await this.lockedUntil(tx, b.id);
       if (locked && l.txn_d <= locked)
         throw fail(
@@ -839,6 +876,110 @@ export class BankingService {
       });
       return this.lineById(tx, lineId);
     });
+  }
+
+  /** One statement line against several entries, or several against one. */
+  async matchSeveral(a: Actor, accountId: string, i: z.infer<typeof matchSeveralSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const b = await this.load(tx, accountId, true);
+      const statement = [...new Set(i.statementLineIds)];
+      await this.matchIn(tx, a, b, statement, [...new Set(i.journalLineIds)], i.partial ?? false);
+      const lines = [];
+      for (const id of statement) lines.push(await this.lineById(tx, id));
+      return { lines };
+    });
+  }
+
+  private async matchIn(
+    tx: Tx,
+    a: Actor,
+    b: { id: string; name: string; ledger_account_id: string },
+    statementIds: string[],
+    journalIds: string[],
+    partial: boolean,
+  ) {
+    const locked = await this.lockedUntil(tx, b.id);
+    const statement: Array<{ id: string; left: bigint }> = [];
+    for (const id of statementIds) {
+      const l = await this.loadLine(tx, id, true);
+      if (l.bank_account_id !== b.id)
+        throw fail('NOT_ON_THIS_ACCOUNT', 422, 'That statement line is on another bank account');
+      const left = l.matched_journal_line_id ? 0n : BigInt(l.amount) - BigInt(l.parts_total);
+      if (left === 0n) throw fail('ALREADY_MATCHED', 409, 'This statement line is already matched');
+      if (locked && l.txn_d <= locked)
+        throw fail(
+          'PERIOD_RECONCILED',
+          409,
+          `Reconciliation is finished up to ${locked}. Reopen it to change matches before then`,
+        );
+      statement.push({ id, left });
+    }
+    const open = new Map(
+      (
+        await tx.query(`SELECT * FROM (${UNMATCHED_LEDGER}) u WHERE u.id = ANY($2::uuid[])`, [
+          b.ledger_account_id,
+          journalIds,
+        ])
+      ).rows.map((x) => [x.id as string, BigInt(x.amount)]),
+    );
+    const book = journalIds.map((id) => {
+      const left = open.get(id);
+      if (left === undefined)
+        throw fail(
+          'LEDGER_LINE_TAKEN',
+          409,
+          'That ledger line is already matched, or is not on this bank account',
+        );
+      return { id, left };
+    });
+    const total = (xs: Array<{ left: bigint }>) => xs.reduce((t, x) => t + x.left, 0n);
+    const [s, l] = [total(statement), total(book)];
+    const size = (v: bigint) => (v < 0n ? -v : v);
+    if (s !== l && !partial)
+      throw fail(
+        'AMOUNT_MISMATCH',
+        422,
+        `The two sides differ by ${formatNaira(size(s - l))}. Choose other lines, or match in part and leave the rest open`,
+      );
+    if (s !== l && (s > 0n !== l > 0n || s === 0n || l === 0n))
+      throw fail('AMOUNT_MISMATCH', 422, 'One side is money in and the other is money out');
+    // the smaller side is used up; of the larger, only its one line can stay partly open
+    const small = size(s) <= size(l) ? statement : book;
+    const large = small === statement ? book : statement;
+    if (s !== l && large.length > 1)
+      throw fail(
+        'AMOUNT_MISMATCH',
+        422,
+        'The lines you chose on one side come to more than the line on the other. Leave one out',
+      );
+    const many = statement.length > 1 ? statement : book.length > 1 ? book : small;
+    const group = randomUUID();
+    for (const m of many) {
+      const other = many === statement ? book[0]! : statement[0]!;
+      const [sId, jId] = many === statement ? [m.id, other.id] : [other.id, m.id];
+      await tx.query(
+        `INSERT INTO bank_match_parts (id, tenant_id, group_id, statement_line_id, journal_line_id, amount, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [randomUUID(), a.tenantId, group, sId, jId, m.left.toString(), a.userId],
+      );
+    }
+    await this.countParts(tx, statementIds);
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'statement_lines_matched',
+      category: 'financial',
+      entityType: 'bank_statement_line',
+      entityId: statementIds[0]!,
+      summary: `${statementIds.length} statement and ${journalIds.length} ledger lines matched together on ${b.name}${s === l ? '' : ', in part'}`,
+      changes: { amount: { from: null, to: total(small).toString() } },
+    });
+  }
+
+  private countParts(tx: Tx, statementIds: string[]) {
+    return tx.query(
+      `UPDATE bank_statement_lines s SET parts_total = COALESCE((SELECT SUM(mp.amount) FROM bank_match_parts mp WHERE mp.statement_line_id = s.id), 0)
+        WHERE s.id = ANY($1::uuid[])`,
+      [statementIds],
+    );
   }
 
   linePeople(a: Actor) {
@@ -890,7 +1031,7 @@ export class BankingService {
       const pre = await this.loadLine(tx, lineId);
       const b = await this.load(tx, pre.bank_account_id, true);
       const l = await this.loadLine(tx, lineId, true);
-      if (!l.matched_journal_line_id)
+      if (!l.matched_journal_line_id && String(l.parts_total) === '0')
         throw fail('NOT_MATCHED', 409, 'This statement line is not matched');
       if (l.booked_entry_id)
         throw fail(
@@ -905,10 +1046,35 @@ export class BankingService {
           409,
           `Reconciliation is finished up to ${locked}. Reopen it to change matches before then`,
         );
-      await tx.query(
-        `UPDATE bank_statement_lines SET matched_journal_line_id=NULL, matched_at=NULL, matched_by=NULL WHERE id=$1`,
-        [lineId],
-      );
+      if (l.matched_journal_line_id)
+        await tx.query(
+          `UPDATE bank_statement_lines SET matched_journal_line_id=NULL, matched_at=NULL, matched_by=NULL WHERE id=$1`,
+          [lineId],
+        );
+      else {
+        // what was matched together comes apart together
+        const others = (
+          await tx.query(
+            `SELECT DISTINCT s.id, s.txn_date::text AS d FROM bank_match_parts mp JOIN bank_statement_lines s ON s.id = mp.statement_line_id
+              WHERE mp.group_id IN (SELECT group_id FROM bank_match_parts WHERE statement_line_id=$1)`,
+            [lineId],
+          )
+        ).rows;
+        if (locked && others.some((o) => o.d <= locked))
+          throw fail(
+            'PERIOD_RECONCILED',
+            409,
+            `A line matched together with this one is in a reconciliation finished up to ${locked}. Reopen it first`,
+          );
+        await tx.query(
+          `DELETE FROM bank_match_parts WHERE group_id IN (SELECT group_id FROM bank_match_parts WHERE statement_line_id=$1)`,
+          [lineId],
+        );
+        await this.countParts(
+          tx,
+          others.map((o) => o.id as string),
+        );
+      }
       await this.audit.record(tx, {
         module: 'accounting',
         action: 'statement_line_unmatched',
@@ -928,6 +1094,12 @@ export class BankingService {
       const l = await this.loadLine(tx, lineId, true);
       if (l.matched_journal_line_id)
         throw fail('ALREADY_MATCHED', 409, 'This statement line is already matched');
+      if (String(l.parts_total) !== '0')
+        throw fail(
+          'PARTLY_MATCHED',
+          409,
+          'Part of this line is matched already. Record the rest where it belongs, then match it, or undo the match first',
+        );
       const locked = await this.lockedUntil(tx, b.id);
       if (locked && l.txn_d <= locked)
         throw fail('PERIOD_RECONCILED', 409, `Reconciliation is finished up to ${locked}`);
@@ -1011,7 +1183,7 @@ export class BankingService {
   private async lineById(tx: Tx, id: string) {
     const r = await tx.query(
       `SELECT s.*, s.txn_date::text AS txn_d, je.entry_no, COALESCE(jl.memo, je.memo) AS matched_memo,
-                (SELECT u.name FROM users u WHERE u.id = s.assigned_to) AS assignee FROM bank_statement_lines s LEFT JOIN journal_lines jl ON jl.id = s.matched_journal_line_id LEFT JOIN journal_entries je ON je.id = jl.entry_id WHERE s.id=$1`,
+                (SELECT u.name FROM users u WHERE u.id = s.assigned_to) AS assignee, ${PARTS} FROM bank_statement_lines s LEFT JOIN journal_lines jl ON jl.id = s.matched_journal_line_id LEFT JOIN journal_entries je ON je.id = jl.entry_id WHERE s.id=$1`,
       [id],
     );
     return lineView(r.rows[0], lagosDate(this.clock.now()));
@@ -1036,15 +1208,18 @@ export class BankingService {
     ).rows;
     const unbooked = (
       await tx.query(
-        `SELECT s.*, s.txn_date::text AS txn_d, NULL::bigint AS entry_no, NULL::text AS matched_memo FROM bank_statement_lines s WHERE s.bank_account_id=$1 AND s.matched_journal_line_id IS NULL AND s.txn_date <= $2::date ORDER BY s.txn_date, s.id`,
+        `SELECT s.*, s.txn_date::text AS txn_d, NULL::bigint AS entry_no, NULL::text AS matched_memo, ${PARTS} FROM bank_statement_lines s WHERE s.bank_account_id=$1 AND NOT ${STATEMENT_MATCHED} AND s.txn_date <= $2::date ORDER BY s.txn_date, s.id`,
         [b.id, asOf],
       )
     ).rows;
     const ledgerUnmatched = outstanding.reduce((s, x) => s + BigInt(x.amount), 0n);
-    const statementUnmatched = unbooked.reduce((s, x) => s + BigInt(x.amount), 0n);
+    const statementUnmatched = unbooked.reduce(
+      (s, x) => s + BigInt(x.amount) - BigInt(x.parts_total),
+      0n,
+    );
     const matched = (
       await tx.query(
-        `SELECT COUNT(*)::int AS n FROM bank_statement_lines WHERE bank_account_id=$1 AND matched_journal_line_id IS NOT NULL AND txn_date <= $2::date`,
+        `SELECT COUNT(*)::int AS n FROM bank_statement_lines s WHERE bank_account_id=$1 AND ${STATEMENT_MATCHED} AND txn_date <= $2::date`,
         [b.id, asOf],
       )
     ).rows[0].n;

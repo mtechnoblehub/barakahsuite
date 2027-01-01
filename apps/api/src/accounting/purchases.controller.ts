@@ -23,12 +23,14 @@ import {
   supplierCreditNoteSchema,
   supplierPaymentSchema,
   updateRequisitionSchema,
+  ageingBandsParam,
 } from '@barakah/contracts';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
 import { ZodValidationPipe } from '../common/zod.pipe.js';
 import { actor } from '../org/org.guards.js';
 import { ageingDoc } from '../reports/adapters.js';
 import { ReportOutput, ReportsService } from '../reports/reports.service.js';
+import { SalesService } from './sales.service.js';
 import { PurchasesService } from './purchases.service.js';
 import { RequisitionsService } from './requisitions.service.js';
 import { fail } from './shared.js';
@@ -57,8 +59,14 @@ const paymentQuery = z
     ...page,
   })
   .strict();
-const asOfQuery = z
-  .object({ asOf: date.optional(), format: z.enum(['json', 'xlsx', 'pdf']).optional() })
+const ageingQuery = z
+  .object({
+    asOf: date.optional(),
+    format: z.enum(['json', 'xlsx', 'pdf']).optional(),
+    branchId: z.string().uuid().optional(),
+    currency: z.string().length(3).optional(),
+    bands: ageingBandsParam.optional(),
+  })
   .strict();
 const reqQuery = z
   .object({
@@ -74,6 +82,7 @@ const reqQuery = z
 export class PurchasesController {
   constructor(
     @Inject(PurchasesService) private readonly purchases: PurchasesService,
+    @Inject(SalesService) private readonly sales: SalesService,
     @Inject(RequisitionsService) private readonly requisitions: RequisitionsService,
     @Inject(ReportOutput) private readonly out: ReportOutput,
     @Inject(ReportsService) private readonly reports: ReportsService,
@@ -211,11 +220,14 @@ export class PurchasesController {
   @Get('reports/payables-ageing')
   @RequirePermission('reports:report:read')
   async ageing(
-    @Query(new ZodValidationPipe(asOfQuery)) q: z.infer<typeof asOfQuery>,
+    @Query(new ZodValidationPipe(ageingQuery)) q: z.infer<typeof ageingQuery>,
     @Res({ passthrough: true }) res: Response,
   ) {
     const a = actor();
-    const j = await this.purchases.ageing(a.tenantId, q.asOf);
+    const j = {
+      ...(await this.purchases.ageing(a.tenantId, q.asOf, q)),
+      filters: await this.sales.ageingFilters(a.tenantId, q),
+    };
     return this.out.respond(res, a, q.format, j, async () =>
       ageingDoc(
         await this.reports.companyName(a.tenantId),

@@ -124,7 +124,11 @@ export class ProvisioningService {
 
     await createChart(tx, t);
 
-    const periods = fiscalPeriods(i.today, i.fiscalYearStartMonth ?? 1);
+    // by the date in Nigeria: at midnight on the first day of a year, UTC is still in the year before
+    const periods = fiscalPeriods(
+      new Date(`${lagosDate(i.today)}T00:00:00Z`),
+      i.fiscalYearStartMonth ?? 1,
+    );
     for (const p of periods) {
       await tx.query(
         `INSERT INTO fiscal_periods (id, tenant_id, name, start_date, end_date) VALUES ($1,$2,$3,$4,$5)`,

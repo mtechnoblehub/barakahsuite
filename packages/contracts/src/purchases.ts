@@ -92,6 +92,8 @@ export const requisitionSchema = z
     branchId: z.string().uuid().optional(),
     projectId: z.string().uuid().nullable().optional(),
     departmentId: z.string().uuid().nullable().optional(),
+    /** what it is to be spent on, so it is held against that budget line until paid */
+    accountId: z.string().uuid().nullable().optional(),
 
     requestedForId: z.string().uuid().optional(),
   })

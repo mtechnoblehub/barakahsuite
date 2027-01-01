@@ -1,5 +1,11 @@
 'use client';
-import { ACCOUNT_CLASSES, type AccountClass, JOURNAL_CURRENCIES } from '@barakah/contracts';
+import {
+  ACCOUNT_CLASSES,
+  type AccountClass,
+  JOURNAL_CURRENCIES,
+  LINE_DIMENSIONS,
+  type LineDimension,
+} from '@barakah/contracts';
 import { Button, Modal, SelectField, TextField, useToast } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, useState } from 'react';
@@ -59,12 +65,16 @@ export function ChartAccountForm({
     onChange: (e: { target: { value: string } }) =>
       setRules((r) => ({ ...r, [k]: e.target.value })),
   });
+  const wasMust = account?.requiredDimensions ?? [];
+  const [must, setMust] = useState<LineDimension[]>(wasMust);
+  const mustChanged = !group && [...must].sort().join() !== [...wasMust].sort().join();
   // only what was changed is sent, so an account the system posts to can still be renamed
   const changedRules = Object.fromEntries(
     (Object.keys(was) as Array<keyof typeof was>)
       .filter((k) => !group && rules[k] !== was[k])
       .map((k) => [k, rules[k] || null]),
   );
+  const sentRules = { ...changedRules, ...(mustChanged ? { requiredDimensions: must } : {}) };
   const [tried, setTried] = useState(false);
   const s = useSubmit();
   const editing = Boolean(account);
@@ -93,7 +103,7 @@ export function ChartAccountForm({
             ...(codeLocked ? {} : { code: code.trim() }),
             name: name.trim(),
             description: description.trim(),
-            ...changedRules,
+            ...sentRules,
             ...(!classLocked && classChanged ? { accountClass } : {}),
             ...(hasTerm && term !== (account!.term ?? '') ? { term: term || null } : {}),
             ...((account!.isSystem && !account!.isGroup) || parentId === (account!.parentId ?? '')
@@ -110,7 +120,7 @@ export function ChartAccountForm({
             type,
             ...(parentId ? { parentId } : {}),
             isGroup: group,
-            ...changedRules,
+            ...sentRules,
             ...(description.trim() ? { description: description.trim() } : {}),
             ...(!group && accountClass ? { accountClass } : {}),
             ...(hasTerm && term ? { term } : {}),
@@ -224,7 +234,10 @@ export function ChartAccountForm({
           />
         </div>
         {!group && (
-          <details className="stack" open={Object.values(was).some(Boolean) || undefined}>
+          <details
+            className="stack"
+            open={wasMust.length > 0 || Object.values(was).some(Boolean) || undefined}
+          >
             <summary>What it will take (optional)</summary>
             <div className="form-grid">
               <SelectField
@@ -264,6 +277,26 @@ export function ChartAccountForm({
               <TextField label="First day in use" type="date" {...rule('validFrom')} />
               <TextField label="Last day in use" type="date" {...rule('validTo')} />
             </div>
+            <fieldset className="stack">
+              <legend>Every entry on it must name</legend>
+              {(Object.entries(LINE_DIMENSIONS) as Array<[LineDimension, string]>).map(
+                ([k, label]) => (
+                  <label className="check" key={k}>
+                    <input
+                      type="checkbox"
+                      checked={must.includes(k)}
+                      onChange={(e) =>
+                        setMust((m) => (e.target.checked ? [...m, k] : m.filter((x) => x !== k)))
+                      }
+                    />
+                    {label}
+                  </label>
+                ),
+              )}
+              <p className="muted small">
+                New entries without them are refused. Entries already posted stay as they are.
+              </p>
+            </fieldset>
           </details>
         )}
         <div className="modal-actions">

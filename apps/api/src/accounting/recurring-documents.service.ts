@@ -6,6 +6,7 @@ import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { DomainError } from '../common/domain-error.js';
 import { DbService, type Tx } from '../db/db.service.js';
+import { PostingExceptionsService } from './posting-exceptions.service.js';
 import { nextRun } from './journal-templates.service.js';
 import { PurchasesService } from './purchases.service.js';
 import { type Actor, SalesService } from './sales.service.js';
@@ -25,7 +26,16 @@ export class RecurringDocumentsService {
     @Inject(PurchasesService) private readonly purchases: PurchasesService,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
-  ) {}
+    @Inject(PostingExceptionsService) private readonly exceptions: PostingExceptionsService,
+  ) {
+    this.exceptions.handle('recurring_document', (a, id) =>
+      this.db.forTenant(a.tenantId, async (tx) => {
+        const d = (await tx.query(`SELECT kind FROM recurring_documents WHERE id=$1`, [id]))
+          .rows[0];
+        if (d) await this.runOne(tx, a.tenantId, d.kind as RecurringKind, id);
+      }),
+    );
+  }
   private today = () => lagosDate(this.clock.now());
 
   private async view(tx: Tx, kind: RecurringKind, id?: string) {
@@ -225,13 +235,27 @@ export class RecurringDocumentsService {
     const problems: Array<{ id: string; message: string }> = [];
     for (const d of due) {
       try {
-        const r = await run((tx) => this.runOne(tx, tenantId, d.kind, d.id));
+        const r = await run(async (tx) => {
+          const made = await this.runOne(tx, tenantId, d.kind, d.id);
+          await this.exceptions.clear(tx, 'recurring_document', d.id);
+          return made;
+        });
         created += r.created;
         issued += r.issued;
       } catch (e) {
         // one that cannot be made (a customer since closed) must not stop the others
         if (!(e instanceof DomainError)) throw e;
         problems.push({ id: d.id, message: e.message });
+        const reason = e.message;
+        await run(async (tx) => {
+          const t = await this.load(tx, d.kind, d.id);
+          await this.exceptions.report(tx, tenantId, {
+            source: 'recurring_document',
+            sourceId: d.id,
+            title: t.name as string,
+            reason,
+          });
+        });
       }
     }
     return { created, issued, problems };

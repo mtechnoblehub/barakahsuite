@@ -30,6 +30,8 @@ import {
   updateContactSchema,
   updateItemSchema,
   JOURNAL_TYPE_CODES,
+  ageingBandsParam,
+  moveAllocationSchema,
 } from '@barakah/contracts';
 import { RequireModule, RequirePermission, TenantMember } from '../access/require.decorators.js';
 import { DomainError } from '../common/domain-error.js';
@@ -129,6 +131,13 @@ const receiptQuery = z
 const format = z.enum(['json', 'xlsx', 'pdf']).optional();
 const rangeQuery = z.object({ from: date.optional(), to: date.optional(), format }).strict();
 const asOfQuery = z.object({ asOf: date.optional(), format }).strict();
+const ageingQuery = asOfQuery
+  .extend({
+    branchId: z.string().uuid().optional(),
+    currency: z.string().length(3).optional(),
+    bands: ageingBandsParam.optional(),
+  })
+  .strict();
 
 function idemKey(k?: string) {
   if (k !== undefined && !/^[A-Za-z0-9_-]{8,100}$/.test(k))
@@ -492,6 +501,15 @@ export class AccountingController {
   ) {
     return this.sales.applyCredit(actor(), 'receipt', id, b.allocations);
   }
+  @Post('receipts/:id/move')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:approve')
+  moveReceipt(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(moveAllocationSchema)) b: z.infer<typeof moveAllocationSchema>,
+  ) {
+    return this.sales.moveAllocation(actor(), id, b);
+  }
   @Post('receipts/:id/reverse')
   @HttpCode(200)
   @RequirePermission('accounting:payment:approve')
@@ -541,11 +559,14 @@ export class AccountingController {
   @Get('reports/receivables-ageing')
   @RequirePermission('reports:report:read')
   async ageing(
-    @Query(new ZodValidationPipe(asOfQuery)) q: z.infer<typeof asOfQuery>,
+    @Query(new ZodValidationPipe(ageingQuery)) q: z.infer<typeof ageingQuery>,
     @Res({ passthrough: true }) res: Response,
   ) {
     const a = actor();
-    const j = await this.sales.ageing(a.tenantId, q.asOf);
+    const j = {
+      ...(await this.sales.ageing(a.tenantId, q.asOf, q)),
+      filters: await this.sales.ageingFilters(a.tenantId, q),
+    };
     return this.out.respond(res, a, q.format, j, async () =>
       ageingDoc(
         await this.reports.companyName(a.tenantId),

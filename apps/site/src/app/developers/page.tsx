@@ -25,6 +25,20 @@ const ENDPOINTS = [
   { method: 'POST', path: '/contacts', scope: 'contacts:write', what: 'createContact' },
   { method: 'GET', path: '/payments', scope: 'payments:read', what: 'listPayments' },
   { method: 'GET', path: '/payments/{id}', scope: 'payments:read', what: 'getPayment' },
+  { method: 'POST', path: '/journals', scope: 'journals:write', what: 'createJournal' },
+  { method: 'POST', path: '/journals/{id}/submit', scope: 'journals:write', what: 'submitJournal' },
+  { method: 'POST', path: '/journals/{id}/post', scope: 'journals:write', what: 'postJournal' },
+  { method: 'GET', path: '/journals/{id}', scope: 'ledger:read', what: 'getJournal' },
+  { method: 'GET', path: '/journal-entries', scope: 'ledger:read', what: 'listEntries' },
+  { method: 'GET', path: '/journal-entries/{id}', scope: 'ledger:read', what: 'getEntry' },
+  {
+    method: 'POST',
+    path: '/journal-entries/{id}/reverse',
+    scope: 'journals:write',
+    what: 'reverseEntry',
+  },
+  { method: 'GET', path: '/balances', scope: 'reports:read', what: 'listBalances' },
+  { method: 'GET', path: '/statements/{name}', scope: 'reports:read', what: 'getStatement' },
 ] as const;
 
 const EVENTS = [

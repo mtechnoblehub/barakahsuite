@@ -53,11 +53,28 @@ interface Statements {
   columns: string[];
   profitAndLoss: Row[];
   balanceSheet: Row[];
+  cashFlow: Row[];
+  associates: Array<{
+    companyId: string;
+    name: string;
+    ownershipBp: number;
+    ownedFrom: string;
+    netProfitKobo: string;
+    shareOfProfitKobo: string;
+    dividendsKobo: string;
+  }>;
+  translation: { currency: string; closing: string; average: string; opening: string } | null;
   balanced: boolean;
   differences: Array<{ companies: [string, string]; amount: string }>;
   internalGoods: string;
 }
-const STATEMENTS = { 'profit-and-loss': 'Profit and loss', 'balance-sheet': 'Balance sheet' };
+const STATEMENTS = {
+  'profit-and-loss': 'Profit and loss',
+  'balance-sheet': 'Balance sheet',
+  'cash-flow': 'Cash flow',
+};
+const CURRENCIES = ['NGN', 'USD', 'GBP', 'EUR', 'SAR', 'AED', 'GHS', 'XOF', 'KES', 'ZAR', 'CAD'];
+const RATE = /^\d{1,10}(\.\d{1,8})?$/;
 const STATUS = {
   requested: ['warning', 'Waiting for approval'],
   approved: ['success', 'Counts'],
@@ -91,12 +108,19 @@ function JoinModal({ onClose }: { onClose: () => void }) {
   const ownershipBp = /^\d{1,3}(\.\d{1,2})?$/.test(share.trim())
     ? Math.round(Number(share) * 100)
     : 0;
-  const owned = ownershipBp > 5000 && ownershipBp <= 10_000;
+  const owned = ownershipBp >= 2000 && ownershipBp <= 10_000;
+  const associate = owned && ownershipBp <= 5000;
+  const [ownedFrom, setOwnedFrom] = useState(lagosToday());
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
     if (code.trim().length < 40 || !owned) return;
-    send('companies', 'POST', { code: code.trim(), ownershipBp }, 'Company added to the group');
+    send(
+      'companies',
+      'POST',
+      { code: code.trim(), ownershipBp, ownedFrom },
+      'Company added to the group',
+    );
   };
   return (
     <Modal open onClose={onClose} title="Add a company">
@@ -118,8 +142,21 @@ function JoinModal({ onClose }: { onClose: () => void }) {
           inputMode="decimal"
           value={share}
           onChange={(e) => setShare(e.target.value)}
-          error={tried && !owned ? 'Enter more than 50 and up to 100.' : undefined}
-          hint="Only a company you own more than half of is added."
+          error={tried && !owned ? 'Enter 20 to 100.' : undefined}
+          hint={
+            associate
+              ? 'With half or less, only your share of its profit is added.'
+              : 'With more than half, all its figures are added.'
+          }
+          required
+        />
+        <TextField
+          label="Owned since"
+          type="date"
+          max={lagosToday()}
+          value={ownedFrom}
+          onChange={(e) => setOwnedFrom(e.target.value)}
+          hint="An associate's profit counts from this day."
           required
         />
         <FormButtons label="Add company" pending={pending} onClose={onClose} />
@@ -334,19 +371,29 @@ function EliminationModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-function CombinedStatements() {
+function CombinedStatements({ alone }: { alone: boolean }) {
   const today = lagosToday();
   const [from, setFrom] = useState(`${today.slice(0, 4)}-01-01`);
   const [to, setTo] = useState(today);
   const [which, setWhich] = useState<keyof typeof STATEMENTS>('profit-and-loss');
-  const q = useApi<Statements>(
-    `${PATH}/statements`,
-    { from, to },
-    { enabled: from !== '' && to !== '' && from <= to },
+  const [currency, setCurrency] = useState(alone ? 'USD' : 'NGN');
+  const [rates, setRates] = useState({ closing: '', average: '', opening: '' });
+  const translated = currency !== 'NGN';
+  const given = Object.fromEntries(
+    Object.entries(rates).filter(([, v]) => translated && RATE.test(v.trim())),
   );
+  const query = { from, to, ...(translated ? { currency } : {}), ...given };
+  const q = useApi<Statements>(`${PATH}/statements`, query, {
+    enabled: from !== '' && to !== '' && from <= to && (translated || !alone),
+  });
   const file = useSubmit();
   const d = q.data;
-  const rows = which === 'balance-sheet' ? d?.balanceSheet : d?.profitAndLoss;
+  const rows =
+    which === 'balance-sheet'
+      ? d?.balanceSheet
+      : which === 'cash-flow'
+        ? d?.cashFlow
+        : d?.profitAndLoss;
   // what belongs to whom is a question about the group, so the other columns stay empty
   const shown = (rows ?? []).map((r) =>
     /(Owners|Outside)$/.test(r.key ?? '')
@@ -354,7 +401,7 @@ function CombinedStatements() {
       : r,
   );
   return (
-    <Card title="Group statements">
+    <Card title={alone ? 'Statements in another currency' : 'Group statements'}>
       <div className="stack">
         <div className="form-grid">
           <SelectField
@@ -375,6 +422,35 @@ function CombinedStatements() {
             onChange={(e) => setFrom(e.target.value)}
           />
           <TextField label="To" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          <SelectField
+            label="Show in"
+            value={currency}
+            onChange={(e) => setCurrency(e.target.value)}
+          >
+            {CURRENCIES.filter((c) => !alone || c !== 'NGN').map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </SelectField>
+          {translated &&
+            (
+              [
+                ['closing', 'Rate on the last day'],
+                ['average', 'Average rate'],
+                ['opening', 'Rate when the year opened'],
+              ] as const
+            ).map(([k, label]) => (
+              <TextField
+                key={k}
+                label={label}
+                inputMode="decimal"
+                value={rates[k]}
+                placeholder={d?.translation?.[k]}
+                hint={`Naira for 1 ${currency}. Left empty, your saved rates are used.`}
+                onChange={(e) => setRates({ ...rates, [k]: e.target.value })}
+              />
+            ))}
         </div>
         <div className="actions">
           {(['xlsx', 'pdf'] as const).map((format) => (
@@ -387,7 +463,7 @@ function CombinedStatements() {
               onClick={() =>
                 void file.run(async () => {
                   const f = await apiFile(`${PATH}/statements`, {
-                    query: { from, to, statement: which, format },
+                    query: { ...query, statement: which, format },
                   });
                   saveFile(f.blob, f.fileName);
                 })
@@ -408,6 +484,25 @@ function CombinedStatements() {
                 Assets do not equal liabilities plus equity. Please contact support.
               </Alert>
             )}
+            {d.translation && (
+              <p className="muted small">
+                Amounts are in {d.translation.currency}, not naira. What is owned and owed is at{' '}
+                {d.translation.closing} on the last day, the year&apos;s profit at{' '}
+                {d.translation.average} and earlier equity at {d.translation.opening}. The gap these
+                rates leave is the translation reserve.
+              </p>
+            )}
+            {d.associates.map((x) => (
+              <p key={x.companyId} className="small">
+                {x.name} is {x.ownershipBp / 100}% owned since {showDate(x.ownedFrom)}. Your share
+                of its profit is {x.shareOfProfitKobo.startsWith('-') ? 'a loss of ' : ''}
+                {formatNaira(size(x.shareOfProfitKobo))}
+                {x.dividendsKobo === '0'
+                  ? ''
+                  : `, of which ${formatNaira(size(x.dividendsKobo))} was paid to you`}
+                .
+              </p>
+            ))}
             {d.differences.map((x) => (
               <Alert key={x.companies.join()} tone="warning">
                 {x.companies[0]} and {x.companies[1]} do not agree on what they owe each other. The
@@ -428,10 +523,11 @@ function CombinedStatements() {
       {d && !q.isError && (
         // outside the stack: on a phone a table in one turns into cards, and these figures need their column headings
         <StatementTable
-          caption={`Group ${STATEMENTS[which].toLowerCase()}`}
+          caption={`Group ${STATEMENTS[which].toLowerCase()}${d.translation ? ` in ${d.translation.currency}` : ''}`}
           rows={shown}
           columns={d.columns.map((label) => ({ label }))}
           main={d.columns.length - 1}
+          sign={!d.translation}
         />
       )}
     </Card>
@@ -540,9 +636,10 @@ export default function GroupPage() {
               ))}
             </ul>
           </Card>
-          {can('reports:report:read') && <CombinedStatements />}
+          {can('reports:report:read') && <CombinedStatements alone={false} />}
         </>
       )}
+      {!isMain && can('reports:report:read') && <CombinedStatements alone />}
       {d.others.length > 0 && (
         <Card title="Contacts that are companies of the group">
           <div className="stack">

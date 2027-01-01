@@ -18,6 +18,7 @@ export interface PartyRow {
   active_contracts: number;
   holds_kobo: string;
   profit_owed_kobo: string;
+  profit_due_kobo: string;
   provided_kobo: string;
 }
 export interface ContractRow {
@@ -80,6 +81,17 @@ export const TREATMENT_LABEL = {
   liability: 'Owed back to them',
   equity: 'A share in the business',
 } as const;
+
+/** Someone with money on either side of a contract that is settled by a guarantee, a pledge or a transfer. */
+export interface ContractContact {
+  id: string;
+  name: string;
+  owes_kobo: string;
+  owed_kobo: string;
+}
+/** Rent or profit waiting to be paid: to them when they finance us, to us when we finance them. */
+export const unpaidProfitLabel = (side: FinancingSide) =>
+  side === 'received' ? 'Profit or rent owed to them' : 'Profit or rent due to us';
 
 export const typeLabel = (type: string) => financingType(type)?.label ?? type;
 export const sideRule = (type: string, side: FinancingSide) =>

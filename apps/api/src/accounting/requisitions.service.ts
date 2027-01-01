@@ -23,7 +23,7 @@ import {
 import { type Method, requisitionLines } from './sales.logic.js';
 import type { Actor } from './sales.service.js';
 
-const SELECT = `SELECT r.*, r.needed_by::text AS needed_d, u.name AS requester_name, ef.name AS for_name, (SELECT d.name FROM departments d WHERE d.id = r.department_id) AS department_name, c.name AS payee_name, w.state, w.version AS wf_version
+const SELECT = `SELECT r.*, r.needed_by::text AS needed_d, u.name AS requester_name, ef.name AS for_name, (SELECT d.name FROM departments d WHERE d.id = r.department_id) AS department_name, (SELECT x.code || ' ' || x.name FROM accounts x WHERE x.id = r.account_id) AS account_name, c.name AS payee_name, w.state, w.version AS wf_version
   FROM requisitions r JOIN users u ON u.id = r.requester_id LEFT JOIN users ef ON ef.id = r.requested_for_id LEFT JOIN contacts c ON c.id = r.payee_contact_id AND c.tenant_id = r.tenant_id JOIN workflow_instances w ON w.id = r.workflow_id`;
 const view = (r: any) => ({
   id: r.id,
@@ -38,6 +38,7 @@ const view = (r: any) => ({
   neededBy: r.needed_d,
   branchId: r.branch_id,
   department: r.department_id ? { id: r.department_id, name: r.department_name } : null,
+  account: r.account_id ? { id: r.account_id, name: r.account_name } : null,
   workflowId: r.workflow_id,
   paidAt: r.paid_at,
   paidEntryId: r.paid_entry_id,
@@ -113,7 +114,7 @@ export class RequisitionsService {
         branchId,
       });
       await tx.query(
-        `INSERT INTO requisitions (id, tenant_id, number, title, purpose, amount, requester_id, payee_contact_id, needed_by, branch_id, project_id, workflow_id, requested_for_id, department_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+        `INSERT INTO requisitions (id, tenant_id, number, title, purpose, amount, requester_id, payee_contact_id, needed_by, branch_id, project_id, workflow_id, requested_for_id, department_id, account_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [
           id,
           a.tenantId,
@@ -129,6 +130,7 @@ export class RequisitionsService {
           w.id,
           i.requestedForId ?? null,
           await resolveDepartment(tx, i.departmentId, null),
+          i.accountId ? (await costAccount(tx, i.accountId)).id : null,
         ],
       );
       await this.audit.record(tx, {
@@ -157,7 +159,7 @@ export class RequisitionsService {
       if (amount <= 0n) throw fail('INVALID_AMOUNT', 422, 'The amount must be above zero');
       const branchId = i.branchId ? await resolveBranch(tx, i.branchId) : r.branch_id;
       await tx.query(
-        `UPDATE requisitions SET title=$2, purpose=$3, amount=$4, payee_contact_id=$5, needed_by=$6, branch_id=$7, updated_at=$8, requested_for_id=$9, department_id=$10 WHERE id=$1`,
+        `UPDATE requisitions SET title=$2, purpose=$3, amount=$4, payee_contact_id=$5, needed_by=$6, branch_id=$7, updated_at=$8, requested_for_id=$9, department_id=$10, account_id=$11 WHERE id=$1`,
         [
           id,
           i.title ?? r.title,
@@ -169,6 +171,9 @@ export class RequisitionsService {
           this.clock.now().toISOString(),
           i.requestedForId ?? r.requested_for_id,
           await resolveDepartment(tx, i.departmentId, r.department_id),
+          i.accountId === undefined
+            ? r.account_id
+            : i.accountId && (await costAccount(tx, i.accountId)).id,
         ],
       );
       await tx.query(`UPDATE workflow_instances SET title=$2, amount=$3 WHERE id=$1`, [

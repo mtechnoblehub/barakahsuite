@@ -18,6 +18,7 @@ import {
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
+import { EntryUndoRegistry, freshSource, type UndoEntry } from '../core/ledger/entry-undo.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { PostingRequestsService } from './posting-requests.service.js';
@@ -38,7 +39,9 @@ export class TaxComplianceService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
     @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
+    @Inject(EntryUndoRegistry) undo: EntryUndoRegistry,
   ) {
+    undo.handle('tax_filing_accrual', { undo: (tx, _a, e) => this.undoAccrual(tx, e) });
     this.requests.handle(
       'tax_accrual',
       (tx, a, p: { id: string; input: z.infer<typeof accrueTaxFilingSchema> }) =>
@@ -295,7 +298,7 @@ export class TaxComplianceService {
     const entry = await this.posting.post(tx, a.tenantId, {
       entryDate: input.date,
       sourceType: 'tax_filing_accrual',
-      sourceId: id,
+      sourceId: await freshSource(tx, 'tax_filing_accrual', id),
       currency: 'NGN',
       memo: `${TAX_FILING_TYPES[f.tax_type as TaxFilingType]} accrual ${f.number} (${f.period_label})`,
       postedBy: a.userId,
@@ -325,6 +328,18 @@ export class TaxComplianceService {
     });
 
     return { id, accrualEntryId: entry.id, assessedKobo: amount.toString() };
+  }
+
+  /** The filing can be accrued again afterwards. A return already filed stays filed. */
+  private async undoAccrual(tx: Tx, e: UndoEntry) {
+    const f = await tx.query(
+      `UPDATE tax_filings
+          SET accrual_entry_id = NULL, status = CASE WHEN status = 'accrued' THEN 'draft' ELSE status END, updated_at = now()
+        WHERE accrual_entry_id = $1`,
+      [e.id],
+    );
+    if (!f.rowCount) throw fail('ALREADY_REVERSED', 409, 'This entry has already been reversed');
+    return {};
   }
 
   markFiled(a: Actor, id: string, input: z.infer<typeof markTaxFiledSchema>) {

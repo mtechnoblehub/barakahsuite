@@ -38,12 +38,16 @@ export function invoiceStatus(i: {
 export type Bucket = 'current' | 'd1_30' | 'd31_60' | 'd61_90' | 'over_90';
 export const BUCKETS: Bucket[] = ['current', 'd1_30', 'd31_60', 'd61_90', 'over_90'];
 const DAY = 86_400_000;
-export function ageingBucket(dueDate: string, asOf: string): Bucket {
+export function ageingBucket(
+  dueDate: string,
+  asOf: string,
+  [first, second, third]: number[] = [30, 60, 90],
+): Bucket {
   const late = Math.floor((Date.parse(asOf) - Date.parse(dueDate)) / DAY);
   if (late <= 0) return 'current';
-  if (late <= 30) return 'd1_30';
-  if (late <= 60) return 'd31_60';
-  if (late <= 90) return 'd61_90';
+  if (late <= first!) return 'd1_30';
+  if (late <= second!) return 'd31_60';
+  if (late <= third!) return 'd61_90';
   return 'over_90';
 }
 

@@ -13,6 +13,14 @@ import type {
 import type { z } from 'zod';
 import { bankCodeFor, fail, naira, nextNumber } from '../accounting/shared.js';
 import { AuditService } from '../audit/audit.service.js';
+import {
+  addRegisterEvent,
+  EntryUndoRegistry,
+  hasRegisterEvent,
+  undoRegisterEvent,
+  usedSince,
+  type UndoEntry,
+} from '../core/ledger/entry-undo.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { formatNaira } from '../notifications/format.js';
@@ -33,7 +41,110 @@ export class IslamicInstitutionalService {
     @Inject(DbService) private readonly db: DbService,
     @Inject(PostingEngine) private readonly posting: PostingEngine,
     @Inject(AuditService) private readonly audit: AuditService,
-  ) {}
+    @Inject(EntryUndoRegistry) undo: EntryUndoRegistry,
+  ) {
+    undo.handle('investment_pool_movement', { undo: (tx, _a, e) => this.undoPoolMovement(tx, e) });
+    undo.handle('investment_pool_transfer', { undo: (tx, _a, e) => this.undoPoolTransfer(tx, e) });
+    undo.handle('investment_pool_reserve', { undo: (tx, _a, e) => this.undoPoolReserve(tx, e) });
+    undo.handle(['quasi_equity_subscription', 'quasi_equity_redemption'], {
+      undo: (tx, _a, e) => this.undoQuasiEquity(tx, e),
+    });
+    undo.handle('aum_fee', {
+      can: hasRegisterEvent,
+      undo: async (tx, _a, e) => {
+        const v = await undoRegisterEvent(tx, e);
+        await tx.query(
+          `UPDATE aum_custody_holdings SET earned_fees_kobo = earned_fees_kobo - $2, updated_at = now() WHERE id = $1`,
+          [v.ownerId, v.amount.toString()],
+        );
+        return {};
+      },
+    });
+  }
+
+  /** Marks the record of an entry as undone, and returns it. */
+  private async undone(
+    tx: Tx,
+    table:
+      | 'investment_pool_movements'
+      | 'investment_pool_transfers'
+      | 'investment_pool_reserves'
+      | 'quasi_equity_movements',
+    e: UndoEntry,
+  ) {
+    const r = (
+      await tx.query(
+        `UPDATE ${table} SET reversed_at = now() WHERE entry_id = $1 AND reversed_at IS NULL RETURNING *`,
+        [e.id],
+      )
+    ).rows[0];
+    if (!r) throw fail('ALREADY_REVERSED', 409, 'This entry has already been reversed');
+    return r;
+  }
+
+  private async changePool(tx: Tx, id: string, delta: bigint) {
+    const pool = (
+      await tx.query(`SELECT name, carrying_kobo FROM investment_pools WHERE id = $1 FOR UPDATE`, [
+        id,
+      ])
+    ).rows[0]!;
+    const next = BigInt(pool.carrying_kobo) + delta;
+    if (next < 0n)
+      throw usedSince(
+        `${pool.name} holds only ${naira(BigInt(pool.carrying_kobo))} now. Reverse what left it since first`,
+      );
+    await tx.query(
+      `UPDATE investment_pools SET carrying_kobo = $2, updated_at = now() WHERE id = $1`,
+      [id, next.toString()],
+    );
+  }
+
+  private async undoPoolMovement(tx: Tx, e: UndoEntry) {
+    const m = await this.undone(tx, 'investment_pool_movements', e);
+    const amount = BigInt(m.amount_kobo);
+    await this.changePool(tx, m.pool_id, m.kind === 'withdrawn' ? amount : -amount);
+    return {};
+  }
+
+  private async undoPoolTransfer(tx: Tx, e: UndoEntry) {
+    const t = await this.undone(tx, 'investment_pool_transfers', e);
+    // in one order always, so two of these cannot wait for each other
+    const moves: Array<[string, bigint]> = [
+      [t.source_pool_id, BigInt(t.amount_kobo)],
+      [t.destination_pool_id, -BigInt(t.amount_kobo)],
+    ];
+    for (const [id, delta] of moves.sort((x, y) => (x[0] < y[0] ? -1 : 1)))
+      await this.changePool(tx, id, delta);
+    return {};
+  }
+
+  private async undoPoolReserve(tx: Tx, e: UndoEntry) {
+    const r = await this.undone(tx, 'investment_pool_reserves', e);
+    const col = r.reserve_type === 'per' ? 'per_balance_kobo' : 'irr_balance_kobo';
+    await tx.query(
+      `UPDATE investment_pools SET ${col} = ${col} - $2, updated_at = now() WHERE id = $1`,
+      [r.pool_id, r.amount_kobo],
+    );
+    return {};
+  }
+
+  private async undoQuasiEquity(tx: Tx, e: UndoEntry) {
+    const m = await this.undone(tx, 'quasi_equity_movements', e);
+    const q = (
+      await tx.query(`SELECT * FROM quasi_equity_accounts WHERE id = $1 FOR UPDATE`, [m.account_id])
+    ).rows[0]!;
+    const amount = BigInt(m.amount_kobo);
+    const next = BigInt(q.balance_kobo) + (m.kind === 'subscription' ? -amount : amount);
+    if (next < 0n)
+      throw usedSince(`${q.investor_name} has taken money out since. Reverse that first`);
+    await tx.query(
+      `UPDATE quasi_equity_accounts
+          SET balance_kobo = $2::bigint, status = CASE WHEN $2::bigint > 0 THEN 'active' ELSE status END, updated_at = now()
+        WHERE id = $1`,
+      [m.account_id, next.toString()],
+    );
+    return {};
+  }
 
   private async assertAaoifiProfile(tx: Tx) {
     const s = (await tx.query(`SELECT accounting_framework FROM tenant_settings LIMIT 1`)).rows[0];
@@ -607,6 +718,13 @@ export class IslamicInstitutionalService {
         ],
       });
 
+      await addRegisterEvent(tx, a, {
+        id: feeId,
+        kind: 'aum_fee',
+        ownerId: holdingId,
+        amount,
+        entryId: entry.id,
+      });
       const nextFees = BigInt(h.earned_fees_kobo) + amount;
       await tx.query(
         `UPDATE aum_custody_holdings SET earned_fees_kobo = $2, updated_at = now() WHERE id = $1`,

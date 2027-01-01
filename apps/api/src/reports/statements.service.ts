@@ -1,5 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { STATEMENT_NOTE_KEYS, STATEMENT_NOTES, type StatementNoteKey } from '@barakah/contracts';
+import {
+  ACCOUNTING_FRAMEWORKS,
+  type AccountingFramework,
+  DISCLOSURES,
+  financingRule,
+  GOING_CONCERN,
+  type GoingConcern,
+  STATEMENT_NOTE_KEYS,
+  STATEMENT_NOTES,
+  type StatementNoteKey,
+} from '@barakah/contracts';
 import { lagosDate } from '../accounting/shared.js';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
@@ -14,10 +24,13 @@ import {
   type CashLine,
   cashSections,
   lastYear,
+  type Layout,
+  layoutOf,
   previousSpan,
   profitRows,
   type Row,
   type Span,
+  type Special,
   splitSpan,
 } from './statement-rows.js';
 import {
@@ -26,7 +39,8 @@ import {
   cashFlow,
   fiscalYearStart,
 } from './statements.logic.js';
-import type { TableColumn, TableDoc, TableRow } from './table-doc.js';
+import { formatNaira } from '../notifications/format.js';
+import { formatKobo, type TableColumn, type TableDoc, type TableRow } from './table-doc.js';
 import { filterNames, type Filters, NARROW, narrowed } from './narrow.js';
 
 const fail = (code: string, status: number, msg: string) => new DomainError(code, status, msg);
@@ -36,9 +50,29 @@ const sum = (xs: bigint[]) => xs.reduce((a, b) => a + b, 0n);
 export type Compare = 'previous_period' | 'previous_year';
 export type TrialView = 'adjusted' | 'unadjusted' | 'post_closing';
 type Basis = 'accrual' | 'cash';
+interface Company {
+  name: string;
+  fyStart: number;
+  method: Basis;
+  framework: AccountingFramework;
+}
 
-/** Entries that adjust the books at the end of a period. Using up an advance shares the type but is trading. */
-const ADJUSTING = `(je.journal_type IN ('J17','J19','J20','J21','J24','J40') AND je.source_type <> 'credit_applied')`;
+/**
+ * Entries that adjust the books at the end of a period. Using up an advance shares the type but is trading, and so is
+ * paying a provision or a tax bill: an entry of the later types that moved money is not an adjustment.
+ */
+const adjusts = (e: string) => {
+  const type = `COALESCE(${e}.journal_type, default_journal_type(${e}.source_type, false))`;
+  return `((${type} IN ('J17','J19','J20','J21','J24','J40') AND ${e}.source_type <> 'credit_applied')
+    OR (${type} IN ('J25','J44','J46','J47','J49','J52') AND NOT EXISTS (
+          SELECT 1 FROM journal_lines ml JOIN accounts ma ON ma.id = ml.account_id
+           WHERE ml.entry_id = ${e}.id AND ma.subtype IN ('cash','bank'))))`;
+};
+/** Undoing an adjustment is one too, or the unadjusted figures would hold only the half that takes it away. */
+const ADJUSTING = `(CASE WHEN je.reversal_of_id IS NULL THEN ${adjusts('je')}
+  ELSE EXISTS (SELECT 1 FROM journal_entries o WHERE o.id = je.reversal_of_id AND ${adjusts('o')}) END)`;
+/** Notes written before each year kept its own. They show for any year without one. */
+const EVERY_YEAR = '1900-01-01';
 export const CLOSING_SOURCE = 'year_end_close';
 
 export const rowJson = (r: Row) => ({
@@ -83,10 +117,10 @@ export class StatementsService {
   ) {}
   private today = () => lagosDate(this.clock.now());
 
-  async company(tx: Tx): Promise<{ name: string; fyStart: number; method: Basis }> {
+  async company(tx: Tx): Promise<Company> {
     const t = (
       await tx.query(
-        `SELECT t.name, t.fiscal_year_start_month, s.accounting_method
+        `SELECT t.name, t.fiscal_year_start_month, s.accounting_method, s.accounting_framework
            FROM tenants t LEFT JOIN tenant_settings s ON s.tenant_id = t.id LIMIT 1`,
       )
     ).rows[0];
@@ -94,7 +128,48 @@ export class StatementsService {
       name: t.name,
       fyStart: t.fiscal_year_start_month,
       method: (t.accounting_method as Basis | null) ?? 'accrual',
+      framework: (t.accounting_framework as AccountingFramework | null) ?? 'ifrs_sme_2027',
     };
+  }
+
+  /** The accounts some frameworks show in a place of their own. */
+  async special(tx: Tx): Promise<Special> {
+    const r = await tx.query(
+      `SELECT a.id, 'investing' AS k FROM accounts a
+        WHERE a.type IN ('income','expense') AND (a.id IN (SELECT account_id FROM account_mappings WHERE key IN ('INVESTMENT_INCOME','SUKUK_INCOME','INVESTMENT_LOSS'))
+           OR (a.code IN ('7101','7102','7103','7108','7109','7203','7204') AND EXISTS (SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1')))
+       UNION ALL
+       SELECT account_id, 'quasi' FROM account_mappings WHERE key IN ('QUASI_EQUITY','PROFIT_EQUALISATION_RESERVE','INVESTMENT_RISK_RESERVE')`,
+    );
+    const of = (k: string) => new Set(r.rows.filter((x) => x.k === k).map((x) => x.id as string));
+    return { investing: of('investing'), quasiEquity: of('quasi') };
+  }
+
+  /** Which lines belong to the parts of the business being given up, as a condition; null when there are none. */
+  private async discontinuedLines(tx: Tx, to: string) {
+    const ops = (
+      await tx.query(
+        `SELECT name, dimension, ref_id FROM discontinued_operations WHERE withdrawn_at IS NULL AND classified_on <= $1::date ORDER BY name`,
+        [to],
+      )
+    ).rows;
+    if (!ops.length) return null;
+    const ids = (d: string) =>
+      ops.filter((o) => o.dimension === d).map((o) => `'${o.ref_id as string}'::uuid`);
+    const own = (d: 'project' | 'department', view: string) =>
+      ids(d).length
+        ? [
+            `COALESCE(jl.${d}_id, (SELECT x.${d}_id FROM ${view} x WHERE x.source_type = je.source_type AND x.source_id = je.source_id LIMIT 1)) IN (${ids(d).join(',')})`,
+          ]
+        : [];
+    const any = [
+      ...(ids('branch').length
+        ? [`COALESCE(jl.branch_id, je.branch_id) IN (${ids('branch').join(',')})`]
+        : []),
+      ...own('project', 'entry_projects'),
+      ...own('department', 'entry_departments'),
+    ];
+    return { names: ops.map((o) => o.name as string), where: `(${any.join(' OR ')})` };
   }
 
   private filters = filterNames;
@@ -181,6 +256,47 @@ export class StatementsService {
   }
 
   // ------------------------------------------------------------ trial balance
+
+  /** Every account that is posted to, a page at a time, with what it held at the end of a day. */
+  async accountBalances(
+    tenantId: string,
+    q: { asOf?: string; branchId?: string; limit?: number; offset?: number },
+  ) {
+    const asOf = q.asOf ?? this.today();
+    const limit = q.limit ?? 50;
+    return this.db.forTenant(tenantId, async (tx) => {
+      // refuses a branch the person may not see, as the statements do
+      await this.filters(tx, { branchId: q.branchId });
+      const r = await tx.query(
+        `SELECT a.id, a.code, a.name, a.type, a.is_active, count(*) OVER ()::int AS total,
+                COALESCE(s.d, 0)::text AS d, COALESCE(s.c, 0)::text AS c
+           FROM accounts a
+           LEFT JOIN LATERAL (
+             SELECT SUM(l.debit) AS d, SUM(l.credit) AS c
+               FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+              WHERE l.account_id = a.id AND e.entry_date <= $1::date
+                AND ($2::uuid IS NULL OR COALESCE(l.branch_id, e.branch_id) = $2)) s ON true
+          WHERE NOT COALESCE((a.flags->>'header')::boolean, false)
+          ORDER BY a.code LIMIT $3 OFFSET $4`,
+        [asOf, q.branchId ?? null, limit, q.offset ?? 0],
+      );
+      return {
+        asOf,
+        total: (r.rows[0]?.total as number | undefined) ?? 0,
+        balances: r.rows.map((x) => ({
+          accountId: x.id as string,
+          code: x.code as string,
+          name: x.name as string,
+          type: x.type as string,
+          isActive: x.is_active as boolean,
+          debit: x.d as string,
+          credit: x.c as string,
+          /** debit less credit */
+          balance: (BigInt(x.d as string) - BigInt(x.c as string)).toString(),
+        })),
+      };
+    });
+  }
 
   async trialBalance(
     tenantId: string,
@@ -364,14 +480,30 @@ export class StatementsService {
         throw fail('TOO_MANY_COLUMNS', 422, 'Choose a shorter time: up to 24 columns are shown');
       if (q.by && spans.length > 1) spans.push(span);
       const cols = [];
+      const trading = `je.source_type <> '${CLOSING_SOURCE}'`;
       for (const x of spans)
         cols.push(
           basis === 'cash'
             ? await this.cashSums(tx, x.from, x.to)
-            : await this.sums(tx, q, x.from, x.to, `je.source_type <> '${CLOSING_SOURCE}'`),
+            : await this.sums(tx, q, x.from, x.to, trading),
         );
-      const accounts = this.columns(await this.accounts(tx), cols);
-      const pl = profitRows(accounts, spans.length);
+      const list = await this.accounts(tx);
+      const accounts = this.columns(list, cols);
+      const given =
+        basis === 'accrual' && !filters.length ? await this.discontinuedLines(tx, span.to) : null;
+      let discontinued: Acc[] | undefined;
+      if (given) {
+        const apart = [];
+        for (const x of spans)
+          apart.push(await this.sums(tx, {}, x.from, x.to, `${trading} AND ${given.where}`));
+        discontinued = this.columns(list, apart).filter((a) => a.net.some((v) => v !== 0n));
+      }
+      const layout = layoutOf(co.framework);
+      const pl = profitRows(accounts, spans.length, {
+        layout,
+        special: await this.special(tx),
+        ...(discontinued ? { discontinued } : {}),
+      });
       const whole = q.by ? spans.length - 1 : 0;
       const labels = spans.map((x, i) =>
         q.by && i === whole && spans.length > 1 ? 'Total' : spanLabel(x, q.by),
@@ -403,6 +535,24 @@ export class StatementsService {
         grossProfit: s(BigInt(income.total) - BigInt(costOfSales.total)),
         operatingExpenses: section((a) => a.type === 'expense' && a.subtype !== 'cogs', 1n),
         netProfit: s(pl.netProfit[whole]!),
+        framework: this.frameworkView(co, 'profit'),
+        /** what is shown apart, and why the lines above it are smaller */
+        discontinued: given
+          ? {
+              names: given.names,
+              amount: s(pl.discontinued[whole]!),
+              continuing: s(pl.continuing[whole]!),
+            }
+          : null,
+        /** IFRS 18 asks for a measure of one's own to be led back to the nearest total it defines */
+        bridge:
+          layout === 'ifrs18'
+            ? {
+                operatingProfit: s(pl.bridge.operatingProfit[whole]!),
+                depreciation: s(pl.bridge.depreciation[whole]!),
+                ebitda: s(pl.bridge.ebitda[whole]!),
+              }
+            : null,
       };
       const pct = (xs: Array<string | null>) =>
         xs
@@ -412,12 +562,13 @@ export class StatementsService {
       const doc: TableDoc = {
         company: co.name,
         title: 'Profit and loss',
-        subtitle: this.subtitle(`${span.from} to ${span.to}`, basis, filters),
+        subtitle: `${this.frameworkView(co, 'profit').title}. ${this.subtitle(`${span.from} to ${span.to}`, basis, filters)}`,
         slug: `profit-and-loss-${span.from}-to-${span.to}`,
         ...rowDoc(pl.rows, labels),
         notes: [
           `Gross margin ${pct(pl.measures.grossMargin) || 'not available without revenue'}`,
           `Net margin ${pct(pl.measures.netMargin) || 'not available without revenue'}`,
+          ...(given ? [`Discontinued operations: ${given.names.join(', ')}`] : []),
         ],
       };
       return { json, doc };
@@ -461,7 +612,25 @@ export class StatementsService {
         );
       }
       const accounts = this.columns(list, cols);
-      const bs = balanceRows(accounts, thisYear, dates.length, Boolean(q.branchId));
+      const layout: Layout = layoutOf(co.framework);
+      const bs = balanceRows(accounts, thisYear, dates.length, Boolean(q.branchId), {
+        layout,
+        special: await this.special(tx),
+      });
+      // looked after for others: never this business's own, so it is told beside the statement and not in it
+      const managed =
+        layout === 'aaoifi'
+          ? s(
+              BigInt(
+                (
+                  await tx.query(
+                    `SELECT COALESCE(SUM(valuation_kobo), 0)::text AS v FROM aum_custody_holdings WHERE status = 'active' AND valuation_date <= $1::date`,
+                    [date],
+                  )
+                ).rows[0].v,
+              ),
+            )
+          : null;
       const balanced = bs.difference.every((d) => d === 0n);
       const section = (type: AccountType) => {
         const lines = accounts
@@ -491,17 +660,39 @@ export class StatementsService {
         },
         totalLiabilitiesAndEquity: s(amount('liabilitiesAndEquity')),
         balanced,
+        framework: this.frameworkView(co, 'position'),
+        managedForOthers: managed,
       };
       const doc: TableDoc = {
         company: co.name,
         title: 'Balance sheet',
-        subtitle: this.subtitle(`As at ${date}`, 'accrual', filters),
+        subtitle: `${this.frameworkView(co, 'position').title}. ${this.subtitle(`As at ${date}`, 'accrual', filters)}`,
         slug: `balance-sheet-${date}`,
         ...rowDoc(bs.rows, labels),
-        notes: balanced ? [] : ['WARNING: assets do not equal liabilities plus equity.'],
+        notes: [
+          ...(balanced ? [] : ['WARNING: assets do not equal liabilities plus equity.']),
+          ...(managed && managed !== '0'
+            ? [`Managed for others and not in this statement: NGN ${formatNaira(BigInt(managed))}`]
+            : []),
+        ],
       };
       return { json, doc };
     });
+  }
+
+  /** What the framework calls a statement. */
+  private frameworkView(co: Company, which: 'profit' | 'position') {
+    const names = {
+      standard: ['Profit and loss', 'Balance sheet'],
+      ifrs: ['Statement of profit or loss', 'Statement of financial position'],
+      ifrs18: ['Statement of profit or loss', 'Statement of financial position'],
+      aaoifi: ['Statement of income', 'Statement of financial position'],
+    }[layoutOf(co.framework)];
+    return {
+      key: co.framework,
+      label: ACCOUNTING_FRAMEWORKS[co.framework],
+      title: names[which === 'profit' ? 0 : 1]!,
+    };
   }
 
   // ---------------------------------------------------------------- cash flow
@@ -569,6 +760,47 @@ export class StatementsService {
       direct.operating.total -
       (books.netProfit + books.operating.depreciation.total + books.operating.workingCapital.total);
     return { books, direct, netChange, branches, adjustment };
+  }
+
+  /**
+   * Cash that came from or went to other companies of the group, by activity. A line belongs to a company the way it does
+   * in the group's other statements: by its own contact, or for income and costs by the contact of its entry.
+   */
+  async groupCash(tenantId: string, span: Span, companies: readonly string[]) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const r = await tx.query(
+        `SELECT a.id, a.code, a.name, a.type, a.subtype, je.source_type, jl.cash_flow, SUM(jl.credit - jl.debit) AS amount
+           FROM journal_entries je JOIN journal_lines jl ON jl.entry_id = je.id JOIN accounts a ON a.id = jl.account_id
+           JOIN group_contacts g ON g.contact_id = CASE WHEN a.type IN ('income', 'expense')
+                THEN COALESCE(jl.contact_id, (SELECT MIN(x.contact_id::text)::uuid FROM journal_lines x WHERE x.entry_id = je.id AND x.contact_id IS NOT NULL))
+                ELSE jl.contact_id END
+          WHERE je.entry_date BETWEEN $1::date AND $2::date AND a.subtype NOT IN ('cash','bank') AND g.company_id = ANY($3::uuid[])
+            AND je.source_type <> 'fx_revaluation'
+            AND EXISTS (SELECT 1 FROM journal_lines cl JOIN accounts ca ON ca.id = cl.account_id
+                         WHERE cl.entry_id = je.id AND ca.subtype IN ('cash','bank'))
+          GROUP BY a.id, je.source_type, jl.cash_flow`,
+        [span.from, span.to, companies],
+      );
+      const c = cashSections(
+        r.rows.map(
+          (x): CashLine => ({
+            accountId: x.id,
+            code: x.code,
+            name: x.name,
+            type: x.type,
+            subtype: x.subtype,
+            sourceType: x.source_type,
+            cashFlow: x.cash_flow,
+            amount: BigInt(x.amount),
+          }),
+        ),
+      );
+      return {
+        operating: c.operating.total,
+        investing: c.investing.total,
+        financing: c.financing.total,
+      };
+    });
   }
 
   async cashFlow(
@@ -922,11 +1154,15 @@ export class StatementsService {
     return this.db.forTenant(tenantId, async (tx) => {
       const co = await this.company(tx);
       const { from, to } = this.range(q, co.fyStart);
+      const year = fiscalYearStart(to, co.fyStart);
+      // the year's own, or the last one written before it
       const written = new Map(
-        (await tx.query(`SELECT key, body FROM statement_notes`)).rows.map((x) => [
-          x.key as string,
-          x.body as string,
-        ]),
+        (
+          await tx.query(
+            `SELECT DISTINCT ON (key) key, body, year_start::text AS y FROM statement_notes WHERE year_start <= $1::date ORDER BY key, year_start DESC`,
+            [year],
+          )
+        ).rows.map((x) => [x.key as string, { body: x.body as string, year: x.y as string }]),
       );
       const costing = (await tx.query(`SELECT costing_method FROM tenant_settings`)).rows[0];
       const list = await this.accounts(tx);
@@ -973,12 +1209,91 @@ export class StatementsService {
           ? 'The company reads its profit and loss on the cash basis. The balance sheet, cash flow and changes in equity are on the accrual basis.'
           : 'Income and expenses are recognised when earned or incurred (accrual basis).',
         `Stock is valued ${COSTING[String(costing?.costing_method)] ?? COSTING.weighted_average}.`,
+        `They follow ${ACCOUNTING_FRAMEWORKS[co.framework]}.`,
         'These are management statements. They are not statutory financial statements until the disclosures your framework requires are complete and they have been approved.',
       ];
-      const texts = STATEMENT_NOTE_KEYS.map((key) => ({
+      const concern = (
+        await tx.query(
+          `SELECT g.*, g.year_end::text AS ye, g.covers_until::text AS cu, u.name AS approved FROM going_concern_assessments g LEFT JOIN users u ON u.id = COALESCE(g.approved_by, g.prepared_by)
+            WHERE g.year_end BETWEEN $1::date AND $2::date ORDER BY g.year_end DESC, g.created_at DESC LIMIT 1`,
+          // the end of this financial year, whichever part of it is being read
+          [year, addDays(addMonths(year, 12), -1)],
+        )
+      ).rows[0];
+      const has = (
+        await tx.query(
+          `SELECT EXISTS (SELECT 1 FROM share_events WHERE removed_at IS NULL AND event_date <= $1::date) AS shares,
+                  EXISTS (SELECT 1 FROM report_snapshots WHERE status = 'signed_off' AND as_of_date BETWEEN $2::date AND $1::date) AS approval`,
+          [to, year],
+        )
+      ).rows[0];
+      // guarantees given and things pledged, which are promises and not in the figures
+      const contingencies = (
+        await tx.query(
+          `SELECT f.contract_no, f.type, f.side, p.name AS party, f.amount_kobo::text AS agreed,
+                  COALESCE(e.called, 0)::text AS called, COALESCE(e.goods, 0)::text AS goods
+             FROM financing_contracts f JOIN financing_parties p ON p.id = f.party_id
+             LEFT JOIN LATERAL (
+               SELECT SUM(asset_delta) AS goods,
+                      SUM(CASE WHEN reverses_id IS NULL THEN amount_kobo ELSE -amount_kobo END) FILTER (WHERE kind = ANY($2::text[])) AS called
+                 FROM financing_events WHERE contract_id = f.id AND event_date <= $1::date) e ON true
+            WHERE f.start_date <= $1::date AND (f.type = 'rahn' OR (f.type = 'kafala' AND f.side = 'provided'))
+              AND (f.status = 'active' OR (f.status = 'closed' AND (f.closed_at AT TIME ZONE 'Africa/Lagos')::date > $1::date))
+            ORDER BY f.contract_no`,
+          [
+            to,
+            Object.entries(financingRule('kafala', 'provided')!.events)
+              .filter(([, e]) => e.withinAgreed)
+              .map(([k]) => k),
+          ],
+        )
+      ).rows
+        .map((x) => ({
+          contractNo: x.contract_no as string,
+          party: x.party as string,
+          label:
+            x.type === 'kafala'
+              ? 'Guarantee we gave, not yet called on'
+              : x.side === 'received'
+                ? 'Goods we hold as a pledge'
+                : 'Our goods held by others as a pledge',
+          amountKobo: s(
+            x.type === 'kafala' ? BigInt(x.agreed) - BigInt(x.called) : BigInt(x.goods),
+          ),
+        }))
+        .filter((x) => x.amountKobo !== '0');
+      const wanted = DISCLOSURES[co.framework];
+      const disclosures = wanted.map((d) => ({
+        key: d.key,
+        label: d.label,
+        note: d.note ?? null,
+        record: d.record ?? null,
+        done: d.note
+          ? Boolean(written.get(d.note)?.body) && written.get(d.note)!.year === year
+          : d.record === 'going_concern'
+            ? Boolean(concern)
+            : d.record === 'shares'
+              ? (has.shares as boolean)
+              : (has.approval as boolean),
+      }));
+      // the usual notes are always offered; those of one framework only where it asks for them, or already written
+      const usual = new Set<string>([
+        'policies',
+        'judgements',
+        'restrictions',
+        'related_parties',
+        'commitments',
+        'other',
+        ...wanted.flatMap((d) => (d.note ? [d.note] : [])),
+      ]);
+      const texts = STATEMENT_NOTE_KEYS.filter(
+        (key) => usual.has(key) || written.get(key)?.body,
+      ).map((key) => ({
         key,
         title: STATEMENT_NOTES[key],
-        body: written.get(key) ?? '',
+        body: written.get(key)?.body ?? '',
+        // carried over from an earlier year, and not looked at for this one yet
+        carried: Boolean(written.get(key)?.body) && written.get(key)!.year !== year,
       }));
       const figures = (o: {
         opening: bigint;
@@ -996,6 +1311,20 @@ export class StatementsService {
         from,
         to,
         basisText: basis,
+        framework: { key: co.framework, label: ACCOUNTING_FRAMEWORKS[co.framework] },
+        disclosures,
+        goingConcern: concern
+          ? {
+              yearEnd: concern.ye as string,
+              conclusion: concern.conclusion as GoingConcern,
+              conclusionText: GOING_CONCERN[concern.conclusion as GoingConcern],
+              coversUntil: concern.cu as string,
+              basis: concern.basis as string,
+              plans: concern.plans as string | null,
+              approvedBy: concern.approved as string | null,
+            }
+          : null,
+        contingencies,
         notes: texts,
         schedules: schedules.map((x) => ({
           ...x,
@@ -1036,30 +1365,62 @@ export class StatementsService {
           })),
           { style: 'subtotal', cells: { name: `Total: ${x.title}`, ...x.totals } },
         ]),
-        notes: [...basis, ...texts.filter((x) => x.body).map((x) => `${x.title}: ${x.body}`)],
+        notes: [
+          ...basis,
+          ...(concern
+            ? [
+                `Going concern: ${GOING_CONCERN[concern.conclusion as GoingConcern]}. Looked at up to ${concern.cu}. ${concern.basis}${concern.plans ? ` ${concern.plans}` : ''}`,
+              ]
+            : []),
+          ...contingencies.map(
+            (x) =>
+              `${x.label}: ${formatKobo(BigInt(x.amountKobo))} naira, ${x.party} (${x.contractNo}). Not in the figures.`,
+          ),
+          ...texts.filter((x) => x.body).map((x) => `${x.title}: ${x.body}`),
+          ...(disclosures.some((d) => !d.done)
+            ? [
+                `Still to be completed: ${disclosures
+                  .filter((d) => !d.done)
+                  .map((d) => d.label)
+                  .join('; ')}.`,
+              ]
+            : []),
+        ],
       };
       return { json, doc };
     });
   }
 
-  async saveNote(a: { tenantId: string; userId: string }, key: StatementNoteKey, body: string) {
+  /** Kept for the financial year `to` falls in; the notes of other years stay as they are. */
+  async saveNote(
+    a: { tenantId: string; userId: string },
+    key: StatementNoteKey,
+    body: string,
+    to?: string,
+  ) {
     return this.db.forTenant(a.tenantId, async (tx) => {
-      const before = (await tx.query(`SELECT body FROM statement_notes WHERE key=$1`, [key]))
-        .rows[0]?.body as string | undefined;
+      const co = await this.company(tx);
+      const year = fiscalYearStart(to ?? this.today(), co.fyStart);
+      const before = (
+        await tx.query(`SELECT body FROM statement_notes WHERE key=$1 AND year_start=$2`, [
+          key,
+          year,
+        ])
+      ).rows[0]?.body as string | undefined;
       await tx.query(
-        `INSERT INTO statement_notes (tenant_id, key, body, updated_by, updated_at) VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (tenant_id, key) DO UPDATE SET body = EXCLUDED.body, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
-        [a.tenantId, key, body, a.userId, this.clock.now().toISOString()],
+        `INSERT INTO statement_notes (tenant_id, key, body, updated_by, updated_at, year_start) VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (tenant_id, key, year_start) DO UPDATE SET body = EXCLUDED.body, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+        [a.tenantId, key, body, a.userId, this.clock.now().toISOString(), year],
       );
       await this.audit.record(tx, {
         module: 'accounting',
         action: 'statement_note_saved',
         category: 'financial',
         entityType: 'statement_note',
-        summary: `Note to the statements changed: ${STATEMENT_NOTES[key]}`,
+        summary: `Note to the statements changed for the year from ${year}: ${STATEMENT_NOTES[key]}`,
         changes: { body: { from: before ?? null, to: body } },
       });
-      return { key, body };
+      return { key, body, year };
     });
   }
 

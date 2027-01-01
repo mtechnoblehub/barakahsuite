@@ -25,6 +25,7 @@ const NUMBERED: Record<string, string> = {
   coop_distribution: 'coop_distributions',
   till_float: 'till_sessions',
   till_difference: 'till_sessions',
+  till_surplus: 'till_sessions',
   ...Object.fromEntries(ADJUSTMENT_KINDS.map((k) => [k, 'document_adjustments'])),
 };
 

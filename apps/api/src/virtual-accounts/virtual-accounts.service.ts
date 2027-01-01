@@ -3,6 +3,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service.js';
 import { SalesService } from '../accounting/sales.service.js';
 import { ensureMapped, lagosDate } from '../accounting/shared.js';
+import { PostingExceptionsService } from '../accounting/posting-exceptions.service.js';
 import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DomainError } from '../common/domain-error.js';
@@ -47,7 +48,12 @@ export class VirtualAccountsService {
     @Inject(Logger) private readonly log: Logger,
     @Inject(PostingEngine) private readonly posting: PostingEngine,
     @Inject(SalesService) private readonly sales: SalesService,
-  ) {}
+    @Inject(PostingExceptionsService) private readonly exceptions: PostingExceptionsService,
+  ) {
+    this.exceptions.handle('virtual_account_payment', (a, id) =>
+      this.db.forTenant(a.tenantId, (tx) => this.postOne(tx, a.tenantId, id)),
+    );
+  }
 
   /** The partner banks offered at sign-up: switched on by staff, and with a provider connection on this server. */
   async banks(tx?: Tx): Promise<VirtualAccountBank[]> {
@@ -412,12 +418,31 @@ export class VirtualAccountsService {
       });
     for (const { id } of waiting.rows) {
       try {
-        await this.db.forTenantJob(tenantId, (tx) => this.postOne(tx, tenantId, id));
+        await this.db.forTenantJob(tenantId, async (tx) => {
+          await this.postOne(tx, tenantId, id);
+          await this.exceptions.clear(tx, 'virtual_account_payment', id);
+        });
       } catch (e) {
         this.log.warn(
           { err: e, tenantId, paymentId: id },
           'virtual account payment not posted yet',
         );
+        if (e instanceof DomainError)
+          await this.db.forTenantJob(tenantId, async (tx) => {
+            const p = (
+              await tx.query(
+                `SELECT amount, payer_name FROM virtual_account_payments WHERE id=$1`,
+                [id],
+              )
+            ).rows[0];
+            await this.exceptions.report(tx, tenantId, {
+              source: 'virtual_account_payment',
+              sourceId: id,
+              title: `Payment${p.payer_name ? ` from ${p.payer_name}` : ''} into the virtual account`,
+              reason: e.message,
+              amount: BigInt(p.amount),
+            });
+          });
       }
     }
   }

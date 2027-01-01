@@ -8,14 +8,18 @@ import {
   type AccountClassKey,
   type AccountMappingKey,
   type accountSchema,
+  type LineDimension,
   type MappingDef,
+  type setMappingSchema,
   type updateAccountSchema,
 } from '@barakah/contracts';
 import { AuditService } from '../audit/audit.service.js';
 import { csvRow } from '../audit/csv.js';
+import { Clock } from '../common/clock.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { parseCsv } from './banking.logic.js';
-import { fail } from './shared.js';
+import { PostingRequestsService } from './posting-requests.service.js';
+import { fail, lagosDate } from './shared.js';
 
 type Type = (typeof ACCOUNT_TYPES)[number];
 
@@ -56,23 +60,42 @@ interface Row {
   fund_id: string | null;
   valid_from: string | null;
   valid_to: string | null;
+  required_dimensions: LineDimension[];
 }
 type Rules = Pick<
   z.infer<typeof accountSchema>,
-  'currency' | 'taxRateId' | 'fundId' | 'validFrom' | 'validTo'
+  'currency' | 'taxRateId' | 'fundId' | 'validFrom' | 'validTo' | 'requiredDimensions'
 >;
+
+/** A change of posting rule, as it waits for a second person. */
+interface RuleChange {
+  key: string;
+  accountId: string;
+  from: string;
+  reason: string | null;
+  askedBy: string;
+}
+/** The first version of a rule: it holds for every day before the first change. */
+const ALWAYS = '0001-01-01';
+const CONTROL_KEYS = Object.entries(ACCOUNT_MAPPING_KEYS)
+  .filter(([, d]) => (d as MappingDef).control)
+  .map(([k]) => k);
 
 @Injectable()
 export class ChartService {
   constructor(
     @Inject(DbService) private readonly db: DbService,
     @Inject(AuditService) private readonly audit: AuditService,
-  ) {}
+    @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
+    @Inject(Clock) private readonly clock: Clock,
+  ) {
+    this.requests.handle('posting_rule', (tx, a, p: RuleChange) => this.applyRule(tx, a, p));
+  }
 
   private async all(tx: Tx): Promise<Row[]> {
     return (
       await tx.query(
-        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code, term, currency, tax_rate_id, fund_id, valid_from::text, valid_to::text FROM accounts ORDER BY code`,
+        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code, term, currency, tax_rate_id, fund_id, valid_from::text, valid_to::text, required_dimensions FROM accounts ORDER BY code`,
       )
     ).rows as Row[];
   }
@@ -137,6 +160,7 @@ export class ChartService {
           fund: r.fund_id ? (funds.get(r.fund_id) ?? null) : null,
           validFrom: r.valid_from,
           validTo: r.valid_to,
+          requiredDimensions: r.required_dimensions,
 
           hasPostings: sums.has(r.id),
 
@@ -180,7 +204,7 @@ export class ChartService {
   private async load(tx: Tx, id: string): Promise<Row> {
     const r = (
       await tx.query(
-        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code, term, currency, tax_rate_id, fund_id, valid_from::text, valid_to::text FROM accounts WHERE id=$1 FOR UPDATE`,
+        `SELECT id, code, name, type, parent_id, is_active, is_system, flags, subtype, description, is_control, is_contra, former_code, term, currency, tax_rate_id, fund_id, valid_from::text, valid_to::text, required_dimensions FROM accounts WHERE id=$1 FOR UPDATE`,
         [id],
       )
     ).rows[0];
@@ -237,8 +261,9 @@ export class ChartService {
       fund: pick(i.fundId, cur?.fund_id ?? null) ?? null,
       from: pick(i.validFrom, cur?.valid_from ?? null) ?? null,
       to: pick(i.validTo, cur?.valid_to ?? null) ?? null,
+      must: [...new Set(pick(i.requiredDimensions, cur?.required_dimensions ?? []) ?? [])].sort(),
     };
-    if (group && (r.currency || r.tax || r.fund || r.from || r.to))
+    if (group && (r.currency || r.tax || r.fund || r.from || r.to || r.must.length))
       throw fail('GROUP_HAS_NO_RULES', 422, 'Nothing is posted to a group, so it takes no rules');
     if (r.from && r.to && r.to < r.from)
       throw fail('INVALID_RANGE', 422, 'The last day is before the first day');
@@ -247,21 +272,31 @@ export class ChartService {
     if (r.fund && !(await tx.query(`SELECT 1 FROM islamic_funds WHERE id=$1`, [r.fund])).rowCount)
       throw fail('FUND_NOT_FOUND', 404, 'Fund not found');
     if (!cur) return r;
+    const byItself = async () =>
+      Boolean(
+        (
+          await tx.query(
+            `SELECT 1 FROM account_mappings WHERE account_id=$1
+             UNION ALL SELECT 1 FROM posting_rule_versions WHERE account_id=$1 AND cancelled_at IS NULL
+             UNION ALL SELECT 1 FROM bank_accounts WHERE ledger_account_id=$1`,
+            [cur.id],
+          )
+        ).rowCount,
+      );
+    // unlike the rules below, this one asks nothing of what is already posted
+    if (r.must.some((d) => !cur.required_dimensions.includes(d)) && (await byItself()))
+      throw fail(
+        'SYSTEM_ACCOUNT',
+        409,
+        'The system posts to this account by itself and may have nothing to name, so nothing can be made compulsory on it. Use an account of your own',
+      );
     const tighter =
       (r.currency && r.currency !== cur.currency) ||
       (r.fund && r.fund !== cur.fund_id) ||
       (r.from && r.from !== cur.valid_from) ||
       (r.to && r.to !== cur.valid_to);
     if (!tighter) return r;
-    if (
-      cur.is_system ||
-      (
-        await tx.query(
-          `SELECT 1 FROM account_mappings WHERE account_id=$1 UNION ALL SELECT 1 FROM bank_accounts WHERE ledger_account_id=$1`,
-          [cur.id],
-        )
-      ).rowCount
-    )
+    if (cur.is_system || (await byItself()))
       throw fail(
         'SYSTEM_ACCOUNT',
         409,
@@ -298,7 +333,7 @@ export class ChartService {
     const rules = await this.rules(tx, i, null, i.isGroup ?? false);
     const id = randomUUID();
     await tx.query(
-      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, flags, description, is_contra, term, currency, tax_rate_id, fund_id, valid_from, valid_to) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      `INSERT INTO accounts (id, tenant_id, code, name, type, subtype, parent_id, flags, description, is_contra, term, currency, tax_rate_id, fund_id, valid_from, valid_to, required_dimensions) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
       [
         id,
         a.tenantId,
@@ -316,6 +351,7 @@ export class ChartService {
         rules.fund,
         rules.from,
         rules.to,
+        rules.must,
       ],
     );
     await this.audit.record(tx, {
@@ -370,7 +406,7 @@ export class ChartService {
       const rules = await this.rules(tx, i, cur, Boolean(cur.flags?.header));
       await tx.query(
         `UPDATE accounts SET code=$2, name=$3, parent_id=$4, subtype=$5, description=$6, is_contra=$7, term=$8,
-                currency=$9, tax_rate_id=$10, fund_id=$11, valid_from=$12, valid_to=$13, updated_at=now() WHERE id=$1`,
+                currency=$9, tax_rate_id=$10, fund_id=$11, valid_from=$12, valid_to=$13, required_dimensions=$14, updated_at=now() WHERE id=$1`,
         [
           id,
           i.code ?? cur.code,
@@ -385,6 +421,7 @@ export class ChartService {
           rules.fund,
           rules.from,
           rules.to,
+          rules.must,
         ],
       );
       await this.audit.record(tx, {
@@ -414,6 +451,11 @@ export class ChartService {
             ? { validFrom: { from: cur.valid_from, to: rules.from } }
             : {}),
           ...(rules.to !== cur.valid_to ? { validTo: { from: cur.valid_to, to: rules.to } } : {}),
+          ...(rules.must.join() !== cur.required_dimensions.join()
+            ? {
+                mustName: { from: cur.required_dimensions.join(', '), to: rules.must.join(', ') },
+              }
+            : {}),
         },
       });
     });
@@ -426,7 +468,13 @@ export class ChartService {
       if (!active) {
         if (
           cur.is_system ||
-          (await tx.query(`SELECT 1 FROM account_mappings WHERE account_id=$1`, [id])).rowCount
+          (
+            await tx.query(
+              `SELECT 1 FROM account_mappings WHERE account_id=$1
+               UNION ALL SELECT 1 FROM posting_rule_versions WHERE account_id=$1 AND applied_at IS NULL AND cancelled_at IS NULL`,
+              [id],
+            )
+          ).rowCount
         )
           throw fail(
             'SYSTEM_ACCOUNT',
@@ -494,6 +542,7 @@ export class ChartService {
   /** Every name the system posts by, the account that answers to it, and whether that can still change. */
   async mappings(tenantId: string) {
     return this.db.forTenant(tenantId, async (tx) => {
+      await this.applyDueRules(tx, tenantId);
       const rows = (
         await tx.query(
           `SELECT m.key, a.id, a.code, a.name,
@@ -502,6 +551,14 @@ export class ChartService {
         )
       ).rows;
       const at = new Map(rows.map((r) => [r.key as string, r]));
+      const versions = (
+        await tx.query(
+          `SELECT v.id, v.key, v.effective_from::text AS d, v.reason, v.applied_at IS NULL AS waiting, x.code, x.name, q.name AS asked, p.name AS approved
+             FROM posting_rule_versions v JOIN accounts x ON x.id = v.account_id
+             LEFT JOIN users q ON q.id = v.requested_by LEFT JOIN users p ON p.id = v.approved_by
+            WHERE v.cancelled_at IS NULL ORDER BY v.effective_from DESC, v.created_at DESC`,
+        )
+      ).rows;
       return {
         mappings: (Object.entries(ACCOUNT_MAPPING_KEYS) as Array<[string, MappingDef]>).map(
           ([key, def]) => {
@@ -514,6 +571,19 @@ export class ChartService {
                 ? { id: r.id as string, code: r.code as string, name: r.name as string }
                 : null,
               locked: Boolean(r) && this.mappingLocked(key, def, r!.used as boolean),
+              /** it holds a balance once used, so it can only change before that, for every date at once */
+              datable: !this.keepsBalance(key, def),
+              versions: versions
+                .filter((v) => v.key === key)
+                .map((v) => ({
+                  id: v.id as string,
+                  account: `${v.code} ${v.name}`,
+                  from: v.d === ALWAYS ? null : (v.d as string),
+                  waiting: v.waiting as boolean,
+                  reason: v.reason as string | null,
+                  requestedBy: v.asked as string | null,
+                  approvedBy: v.approved as string | null,
+                })),
             };
           },
         ),
@@ -521,99 +591,266 @@ export class ChartService {
     });
   }
 
+  private keepsBalance(key: string, def: MappingDef): boolean {
+    if (key === 'CASH' || key === 'BANK_DEFAULT' || key === 'OWNER_CAPITAL') return false;
+    return def.types.some((t) => t === 'asset' || t === 'liability' || t === 'equity');
+  }
   /** A balance already kept in an account would be left behind if the name moved to another. */
   private mappingLocked(key: string, def: MappingDef, used: boolean): boolean {
-    if (key === 'CASH' || key === 'BANK_DEFAULT' || key === 'OWNER_CAPITAL') return false;
-    return used && def.types.some((t) => t === 'asset' || t === 'liability' || t === 'equity');
+    return used && this.keepsBalance(key, def);
   }
 
-  async setMapping(a: { tenantId: string; userId: string }, key: string, accountId: string) {
+  private mappingDef(key: string): MappingDef {
     const def: MappingDef | undefined = Object.hasOwn(ACCOUNT_MAPPING_KEYS, key)
       ? ACCOUNT_MAPPING_KEYS[key as AccountMappingKey]
       : undefined;
     if (!def) throw fail('MAPPING_NOT_FOUND', 404, 'There is no posting of that name');
-    await this.db.forTenant(a.tenantId, async (tx) => {
+    return def;
+  }
+
+  /** The rule as it stands, and the account it would move to, once everything about the change is allowed. */
+  private async checkRule(tx: Tx, key: string, def: MappingDef, accountId: string) {
+    const cur = (
+      await tx.query(
+        `SELECT m.account_id, x.code, x.name, x.subtype, EXISTS (SELECT 1 FROM journal_lines l WHERE l.account_id = m.account_id) AS used
+           FROM account_mappings m JOIN accounts x ON x.id = m.account_id WHERE m.key=$1 FOR UPDATE OF m`,
+        [key],
+      )
+    ).rows[0];
+    if (cur && cur.account_id !== accountId && this.mappingLocked(key, def, cur.used as boolean))
+      throw fail(
+        'MAPPING_IN_USE',
+        409,
+        `${cur.code} already holds postings for "${def.label}", so it cannot be changed`,
+      );
+    const next = await this.load(tx, accountId);
+    if (
+      next.currency ||
+      next.fund_id ||
+      next.valid_from ||
+      next.valid_to ||
+      next.required_dimensions.length
+    )
+      throw fail(
+        'ACCOUNT_LIMITED',
+        422,
+        'That account has rules of its own about what it takes. Clear them first',
+      );
+    if (next.flags?.header || !next.is_active)
+      throw fail('ACCOUNT_NOT_POSTABLE', 422, 'Choose an active account that can be posted to');
+    if (!def.types.includes(next.type))
+      throw fail(
+        'ACCOUNT_TYPE_MISMATCH',
+        422,
+        `"${def.label}" needs an account of kind: ${def.types.join(' or ')}`,
+      );
+    if ((key === 'CASH' || key === 'BANK_DEFAULT') && !['cash', 'bank'].includes(next.subtype))
+      throw fail('ACCOUNT_TYPE_MISMATCH', 422, `"${def.label}" needs a cash or bank account`);
+    if (def.control) {
+      // the register starts with this account, so nothing may be in it already
+      if (
+        cur?.account_id !== accountId &&
+        (await tx.query(`SELECT 1 FROM journal_lines WHERE account_id=$1 LIMIT 1`, [accountId]))
+          .rowCount
+      )
+        throw fail('ACCOUNT_HAS_POSTINGS', 409, 'Choose an account nothing has been posted to yet');
+    } else if (next.is_control)
+      throw fail('CONTROL_ACCOUNT', 422, 'That account is kept by its own records');
+    return { cur, next };
+  }
+
+  /** What went through a rule in the last 90 days, to see what a change would have done before making it. */
+  async tryRule(tenantId: string, key: string, accountId: string) {
+    const def = this.mappingDef(key);
+    return this.db.forTenant(tenantId, async (tx) => {
+      const { cur, next } = await this.checkRule(tx, key, def, accountId);
+      const r = (
+        await tx.query(
+          `SELECT count(DISTINCT e.id)::int AS n, COALESCE(SUM(l.debit - l.credit), 0)::text AS net
+             FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+            WHERE l.account_id = $1 AND e.source_type <> 'manual_journal' AND e.entry_date > $2::date - 90`,
+          [cur?.account_id ?? null, this.today()],
+        )
+      ).rows[0];
+      return {
+        from: cur ? `${cur.code} ${cur.name}` : null,
+        to: `${next.code} ${next.name}`,
+        entries: r.n as number,
+        amountKobo: r.net as string,
+      };
+    });
+  }
+
+  private today() {
+    return lagosDate(this.clock.now());
+  }
+
+  /** Asks for a rule to change. It is tried here first, then waits for a second person when there is one. */
+  async setMapping(
+    a: { tenantId: string; userId: string },
+    key: string,
+    i: z.infer<typeof setMappingSchema>,
+  ) {
+    const def = this.mappingDef(key);
+    const today = this.today();
+    const from = i.effectiveFrom ?? today;
+    if (from < today)
+      throw fail(
+        'RULE_IN_THE_PAST',
+        422,
+        'A posting rule changes from today or a later day. Entries before that keep the old one',
+      );
+    if (from > today && this.keepsBalance(key, def))
+      throw fail(
+        'RULE_NOT_DATABLE',
+        422,
+        `"${def.label}" holds a balance, so it changes for every date at once or not at all`,
+      );
+    const about = await this.db.forTenant(a.tenantId, async (tx) => {
+      await this.applyDueRules(tx, a.tenantId);
+      const { cur, next } = await this.checkRule(tx, key, def, i.accountId);
+      const planned = await tx.query(
+        `SELECT 1 FROM posting_rule_versions WHERE key=$1 AND cancelled_at IS NULL AND applied_at IS NULL`,
+        [key],
+      );
+      if (cur?.account_id === i.accountId && !planned.rowCount) return null;
+      const asked = await tx.query(
+        `SELECT 1 FROM posting_requests WHERE kind='posting_rule' AND status='requested' AND payload->>'key' = $1`,
+        [key],
+      );
+      if (asked.rowCount)
+        throw fail('RULE_WAITING', 409, 'A change to this rule is already waiting for approval');
+      return `"${def.label}" posts to ${next.code} ${next.name} from ${from}`;
+    });
+    if (!about) return { unchanged: true };
+    return this.requests.submit(
+      a,
+      'posting_rule',
+      {
+        key,
+        accountId: i.accountId,
+        from,
+        reason: i.reason ?? null,
+        askedBy: a.userId,
+      } satisfies RuleChange,
+      { title: `${about}${i.reason ? `. Reason: ${i.reason}` : ''}`.slice(0, 300), amount: 0n },
+    );
+  }
+
+  private async applyRule(tx: Tx, a: { tenantId: string; userId: string }, p: RuleChange) {
+    const def = this.mappingDef(p.key);
+    const { cur, next } = await this.checkRule(tx, p.key, def, p.accountId);
+    const today = this.today();
+    // approved late, it starts the day it is approved: what was posted while it waited stays as it is
+    const from = this.keepsBalance(p.key, def) ? ALWAYS : p.from < today ? today : p.from;
+    const add = (accountId: string, day: string, own: boolean) =>
+      tx.query(
+        `INSERT INTO posting_rule_versions (id, tenant_id, key, account_id, effective_from, reason, requested_by, approved_by, applied_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $9 THEN now() END)`,
+        [
+          randomUUID(),
+          a.tenantId,
+          p.key,
+          accountId,
+          day,
+          own ? p.reason : null,
+          own ? p.askedBy : null,
+          own && a.userId !== p.askedBy ? a.userId : null,
+          !own,
+        ],
+      );
+    const known = await tx.query(`SELECT 1 FROM posting_rule_versions WHERE key=$1 LIMIT 1`, [
+      p.key,
+    ]);
+    if (cur && !known.rowCount && from !== ALWAYS) await add(cur.account_id, ALWAYS, false);
+    await add(p.accountId, from, true);
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'account_mapping_changed',
+      category: 'financial',
+      entityType: 'account',
+      entityId: p.accountId,
+      summary: `"${def.label}" ${from > today ? `posts from ${from}` : 'now posts'} to ${next.code} ${next.name}`,
+      changes: { [p.key]: { from: cur?.code ?? null, to: next.code } },
+    });
+    await this.applyDueRules(tx, a.tenantId, p.askedBy);
+    return { from: from === ALWAYS ? today : from };
+  }
+
+  async cancelRule(a: { tenantId: string; userId: string }, id: string) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const v = (
+        await tx.query(
+          `UPDATE posting_rule_versions SET cancelled_at = now(), cancelled_by = $2
+            WHERE id=$1 AND applied_at IS NULL AND cancelled_at IS NULL AND effective_from > $3::date RETURNING key, account_id, effective_from::text AS d`,
+          [id, a.userId, this.today()],
+        )
+      ).rows[0];
+      if (!v)
+        throw fail('RULE_IN_FORCE', 409, 'Only a change that has not started yet can be cancelled');
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'account_mapping_change_cancelled',
+        category: 'financial',
+        entityType: 'account',
+        entityId: v.account_id as string,
+        summary: `The change to "${this.mappingDef(v.key as string).label}" planned for ${v.d} was cancelled`,
+      });
+    });
+  }
+
+  /** Businesses with a planned change whose day has come, brought up to date by the nightly job. */
+  async applyRulesFor(tenantId: string) {
+    await this.db.forTenant(tenantId, (tx) => this.applyDueRules(tx, tenantId));
+  }
+
+  /**
+   * Moves the rule in force today to the versions whose day has come. Entries already read the version for their own
+   * date; this is for everything that asks where a name goes now.
+   */
+  private async applyDueRules(tx: Tx, tenantId: string, by?: string) {
+    const due = (
+      await tx.query(
+        `SELECT v.id, v.key, v.account_id, v.requested_by FROM posting_rule_versions v
+          WHERE v.applied_at IS NULL AND v.cancelled_at IS NULL AND v.effective_from <= $1::date
+          ORDER BY v.effective_from, v.created_at FOR UPDATE`,
+        [this.today()],
+      )
+    ).rows;
+    for (const v of due) {
+      const key = v.key as string;
+      const def = this.mappingDef(key);
       const cur = (
         await tx.query(
-          `SELECT m.account_id, x.code, x.subtype, EXISTS (SELECT 1 FROM journal_lines l WHERE l.account_id = m.account_id) AS used
-             FROM account_mappings m JOIN accounts x ON x.id = m.account_id WHERE m.key=$1 FOR UPDATE OF m`,
+          `SELECT m.account_id, x.subtype FROM account_mappings m JOIN accounts x ON x.id = m.account_id WHERE m.key=$1 FOR UPDATE OF m`,
           [key],
         )
       ).rows[0];
-      if (cur?.account_id === accountId) return;
-      if (cur && this.mappingLocked(key, def, cur.used as boolean))
-        throw fail(
-          'MAPPING_IN_USE',
-          409,
-          `${cur.code} already holds postings for "${def.label}", so it cannot be changed`,
-        );
-      const next = await this.load(tx, accountId);
-      if (next.currency || next.fund_id || next.valid_from || next.valid_to)
-        throw fail(
-          'ACCOUNT_LIMITED',
-          422,
-          'That account is limited to a currency, a fund or dates. Clear its rules first',
-        );
-      if (next.flags?.header || !next.is_active)
-        throw fail('ACCOUNT_NOT_POSTABLE', 422, 'Choose an active account that can be posted to');
-      if (!def.types.includes(next.type))
-        throw fail(
-          'ACCOUNT_TYPE_MISMATCH',
-          422,
-          `"${def.label}" needs an account of kind: ${def.types.join(' or ')}`,
-        );
-      if ((key === 'CASH' || key === 'BANK_DEFAULT') && !['cash', 'bank'].includes(next.subtype))
-        throw fail('ACCOUNT_TYPE_MISMATCH', 422, `"${def.label}" needs a cash or bank account`);
-      if (def.control) {
-        // the register starts with this account, so nothing may be in it already
-        if (
-          (await tx.query(`SELECT 1 FROM journal_lines WHERE account_id=$1 LIMIT 1`, [accountId]))
-            .rowCount
-        )
-          throw fail(
-            'ACCOUNT_HAS_POSTINGS',
-            409,
-            'Choose an account nothing has been posted to yet',
-          );
-      } else if (next.is_control)
-        throw fail('CONTROL_ACCOUNT', 422, 'That account is kept by its own records');
+      await tx.query(`UPDATE posting_rule_versions SET applied_at = now() WHERE id=$1`, [v.id]);
+      if (cur?.account_id === v.account_id) continue;
       await tx.query(
         `INSERT INTO account_mappings (tenant_id, key, account_id) VALUES ($1,$2,$3)
          ON CONFLICT (tenant_id, key) DO UPDATE SET account_id = EXCLUDED.account_id`,
-        [a.tenantId, key, accountId],
+        [tenantId, key, v.account_id],
       );
       if (def.control) {
         // the new account does the same job on the statements as the one it replaces
         await tx.query(
           `UPDATE accounts SET is_control = true, subtype = COALESCE($2, subtype), updated_at=now() WHERE id=$1`,
-          [accountId, cur?.subtype ?? null],
+          [v.account_id, cur?.subtype ?? null],
         );
         if (cur)
           await tx.query(
             `UPDATE accounts SET is_control = false, subtype = 'general', updated_at=now()
               WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM account_mappings m WHERE m.account_id = $1 AND m.key = ANY($2::text[]))`,
-            [
-              cur.account_id,
-              Object.entries(ACCOUNT_MAPPING_KEYS)
-                .filter(([, d]) => (d as MappingDef).control)
-                .map(([k]) => k),
-            ],
+            [cur.account_id, CONTROL_KEYS],
           );
       }
       await tx.query(
         `INSERT INTO account_mapping_changes (id, tenant_id, key, from_account_id, to_account_id, changed_by) VALUES ($1,$2,$3,$4,$5,$6)`,
-        [randomUUID(), a.tenantId, key, cur?.account_id ?? null, accountId, a.userId],
+        [randomUUID(), tenantId, key, cur?.account_id ?? null, v.account_id, by ?? v.requested_by],
       );
-      await this.audit.record(tx, {
-        module: 'accounting',
-        action: 'account_mapping_changed',
-        category: 'financial',
-        entityType: 'account',
-        entityId: accountId,
-        summary: `"${def.label}" now posts to ${next.code} ${next.name}`,
-        changes: { [key]: { from: cur?.code ?? null, to: next.code } },
-      });
-    });
+    }
   }
 
   // ---------------------------------------------------------------- CSV

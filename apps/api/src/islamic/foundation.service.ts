@@ -20,7 +20,7 @@ const fail = (code: string, status: number, msg: string) => new DomainError(code
 const TODAY = `(now() AT TIME ZONE 'Africa/Lagos')::date`;
 
 /** Donor names are hidden from people who may not see anonymous donors. */
-const donorName = (alias: string, seeAnon: string) =>
+export const donorName = (alias: string, seeAnon: string) =>
   `CASE WHEN ${alias}.anonymous AND ${seeAnon}::boolean = false THEN 'Anonymous donor' ELSE ${alias}.name END`;
 
 export interface Period {

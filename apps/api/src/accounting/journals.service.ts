@@ -11,8 +11,10 @@ import {
 } from '@barakah/contracts';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
-import { PostingEngine } from '../core/ledger/posting.engine.js';
+import { EntryUndoRegistry } from '../core/ledger/entry-undo.js';
+import { missingDimension, PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
+import { retryOnKeyRace } from '../common/idempotency.js';
 import { currentContext } from '../common/request-context.js';
 import { type WorkflowActor, WorkflowService } from '../workflow/workflow.service.js';
 import {
@@ -22,6 +24,7 @@ import {
   dimensionView,
   sourceNumber,
 } from './entry-details.js';
+import { PostingRequestsService } from './posting-requests.service.js';
 import { fail, lagosDate, likePattern, nextNumber } from './shared.js';
 import type { Actor } from './sales.service.js';
 
@@ -43,6 +46,14 @@ const typeView = (t: unknown) => ({
   typeName: JOURNAL_TYPES[t as JournalType],
 });
 
+/** Undone by a journal of their own, which goes through approval like any other. */
+const BY_JOURNAL = ['manual_journal', 'bank_statement_line'];
+interface UndoRequest {
+  entryId: string;
+  date: string;
+  reason: string;
+}
+
 @Injectable()
 export class JournalsService {
   constructor(
@@ -51,8 +62,12 @@ export class JournalsService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
     @Inject(WorkflowService) private readonly wf: WorkflowService,
+    @Inject(EntryUndoRegistry) private readonly undo: EntryUndoRegistry,
+    @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
     @Optional() @Inject(FreeTierQuotaService) private readonly freeQuota?: FreeTierQuotaService,
-  ) {}
+  ) {
+    this.requests.handle('entry_reversal', (tx, a, p: UndoRequest) => this.undoIn(tx, a, p));
+  }
 
   private wfActor(a: Actor): WorkflowActor {
     const c = currentContext();
@@ -180,6 +195,9 @@ export class JournalsService {
           WHERE jl.entry_id=$1 ORDER BY jl.line_no`,
         [id],
       );
+      const undoable = Boolean(
+        await this.undo.find(tx, { id, sourceType: e.source_type, sourceId: e.source_id }),
+      );
       return {
         id: e.id as string,
         number: Number(e.entry_no),
@@ -199,9 +217,9 @@ export class JournalsService {
         reversedBy: (e.reversed_by as string | null) ?? null,
 
         reversible:
-          ['manual_journal', 'bank_statement_line'].includes(e.source_type) &&
-          !e.reversal_of_id &&
-          !e.reversed_by,
+          !e.reversal_of_id && !e.reversed_by && (BY_JOURNAL.includes(e.source_type) || undoable),
+        // undone together with the record behind it, rather than by a journal
+        undoesRecord: undoable,
         lines: l.rows.map((x) => ({
           code: x.code as string,
           account: x.name as string,
@@ -360,7 +378,7 @@ export class JournalsService {
     const live = new Map(
       (
         await tx.query(
-          `SELECT id, code, name, is_control, currency, fund_id, valid_from::text, valid_to::text FROM accounts WHERE id = ANY($1::uuid[]) AND is_active AND subtype IS DISTINCT FROM 'header'`,
+          `SELECT id, code, name, is_control, currency, fund_id, valid_from::text, valid_to::text, required_dimensions FROM accounts WHERE id = ANY($1::uuid[]) AND is_active AND subtype IS DISTINCT FROM 'header'`,
           [ids],
         )
       ).rows.map((x) => [
@@ -372,6 +390,7 @@ export class JournalsService {
           fundId: x.fund_id as string | null,
           from: x.valid_from as string | null,
           to: x.valid_to as string | null,
+          must: x.required_dimensions as string[],
         },
       ]),
     );
@@ -413,6 +432,9 @@ export class JournalsService {
         );
       if (acct.fundId && l.fundId && l.fundId !== acct.fundId)
         throw fail('ACCOUNT_FUND', 422, `Line ${n + 1}: ${acct.label} is kept for another fund`);
+      const missing = missingDimension(acct.must, { ...l, fundId: l.fundId ?? acct.fundId });
+      if (missing)
+        throw fail('DIMENSION_REQUIRED', 422, `Line ${n + 1}: ${acct.label} needs a ${missing}`);
       debits += d;
       credits += c;
       const amount = rate ? toKobo(d + c, rate) : d + c;
@@ -498,6 +520,32 @@ export class JournalsService {
 
   async create(a: Actor, i: z.infer<typeof journalSchema>) {
     return this.db.forTenant(a.tenantId, (tx) => this.createIn(tx, a, i));
+  }
+
+  /** From another program, which may send the same journal twice: the key makes the second a repeat of the first. */
+  async createOnce(a: Actor, i: z.infer<typeof journalSchema>, key: string) {
+    return retryOnKeyRace(key, () =>
+      this.db.forTenant(a.tenantId, async (tx) => {
+        const seen = (
+          await tx.query(`SELECT id FROM manual_journals WHERE idempotency_key=$1`, [key])
+        ).rows[0];
+        if (seen) return this.docView(tx, seen.id as string);
+        const made = await this.createIn(tx, a, i);
+        await tx.query(`UPDATE manual_journals SET idempotency_key=$2 WHERE id=$1`, [made.id, key]);
+        return made;
+      }),
+    );
+  }
+
+  /** Sends a draft for approval, as its author does in the app. */
+  async submit(a: Actor, id: string) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const j = (await tx.query(`SELECT workflow_id FROM manual_journals WHERE id=$1`, [id]))
+        .rows[0];
+      if (!j) throw fail('JOURNAL_NOT_FOUND', 404, 'Journal not found');
+      await this.wf.transition(tx, this.wfActor(a), j.workflow_id as string, 'submit');
+      return this.docView(tx, id);
+    });
   }
 
   async createIn(tx: Tx, a: Actor, i: z.infer<typeof journalSchema>) {
@@ -589,7 +637,90 @@ export class JournalsService {
     });
   }
 
+  /** An entry with a register behind it: both go back together, once a second person agrees. */
+  private async undoIn(tx: Tx, a: Actor, p: UndoRequest) {
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`reverse:${p.entryId}`]);
+    const e = await this.undoTarget(tx, p.entryId);
+    if (!e) throw fail('ENTRY_NOT_FOUND', 404, 'Entry not found');
+    if (p.date < e.day)
+      throw fail('BEFORE_ENTRY', 422, `Choose ${e.day} or later, the date of the entry itself`);
+    if (e.reversed) throw fail('ALREADY_REVERSED', 409, 'This entry has already been reversed');
+    const handler = await this.undo.find(tx, e);
+    if (!handler) throw fail('NOT_REVERSIBLE', 409, 'This entry can no longer be reversed here');
+    const { also = [] } = await handler.undo(tx, a, e, { date: p.date });
+    let reversalId = '';
+    for (const id of [e.id, ...also]) {
+      const r = await this.posting.reverse(tx, a.tenantId, id, {
+        entryDate: p.date,
+        memo: `Reversal of entry ${id === e.id ? e.number : 'recorded with it'}: ${p.reason}`.slice(
+          0,
+          300,
+        ),
+        postedBy: a.userId,
+      });
+      if (id === e.id) reversalId = r.id;
+    }
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'entry_reversed',
+      category: 'financial',
+      entityType: 'journal_entry',
+      entityId: e.id,
+      summary: `Entry ${e.number} reversed: ${p.reason}`,
+    });
+    return { reversalEntryId: reversalId };
+  }
+
+  private async undoTarget(tx: Tx, entryId: string) {
+    const e = (
+      await tx.query(
+        `SELECT e.id, e.entry_no, e.entry_date::text AS day, e.source_type, e.source_id, e.reversal_of_id, e.memo,
+                EXISTS (SELECT 1 FROM journal_entries r WHERE r.reversal_of_id = e.id) AS reversed,
+                (SELECT COALESCE(SUM(debit), 0) FROM journal_lines WHERE entry_id = e.id) AS total
+           FROM journal_entries e WHERE e.id = $1`,
+        [entryId],
+      )
+    ).rows[0];
+    return e
+      ? {
+          id: e.id as string,
+          number: Number(e.entry_no),
+          day: e.day as string,
+          memo: (e.memo as string | null) ?? '',
+          sourceType: e.source_type as string,
+          sourceId: e.source_id as string,
+          isReversal: e.reversal_of_id !== null,
+          reversed: e.reversed === true,
+          total: BigInt(e.total),
+        }
+      : null;
+  }
+
   async reverse(a: Actor, entryId: string, i: { date?: string; reason: string }) {
+    const target = await this.db.forTenant(a.tenantId, async (tx) => {
+      const e = await this.undoTarget(tx, entryId);
+      if (!e || e.isReversal || !(await this.undo.find(tx, e))) return null;
+      const asked = await tx.query(
+        `SELECT 1 FROM posting_requests WHERE kind = 'entry_reversal' AND status = 'requested' AND payload->>'entryId' = $1`,
+        [entryId],
+      );
+      if (asked.rowCount)
+        throw fail('REVERSAL_WAITING', 409, 'A reversal of this entry is waiting for approval');
+      return e;
+    });
+    if (target) {
+      const on = i.date ?? lagosDate(this.clock.now());
+      this.checkDate(on);
+      return this.requests.submit<{ reversalEntryId: string }>(
+        a,
+        'entry_reversal',
+        { entryId, date: on, reason: i.reason } satisfies UndoRequest,
+        {
+          title: `Entry ${target.number}: ${target.memo}. Reason: ${i.reason}`.slice(0, 300),
+          amount: target.total,
+        },
+      );
+    }
     let date = i.date ?? lagosDate(this.clock.now());
     this.checkDate(date);
     return this.db.forTenant(a.tenantId, async (tx) => {
@@ -601,7 +732,7 @@ export class JournalsService {
         )
       ).rows[0];
       if (!e) throw fail('ENTRY_NOT_FOUND', 404, 'Entry not found');
-      if (!['manual_journal', 'bank_statement_line'].includes(e.source_type))
+      if (!BY_JOURNAL.includes(e.source_type))
         throw fail(
           'NOT_A_MANUAL_JOURNAL',
           409,

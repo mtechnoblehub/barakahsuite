@@ -447,6 +447,15 @@
       "createContact": "Create a customer or supplier",
       "listPayments": "List payments received",
       "getPayment": "One payment and the invoices it settled",
+      "createJournal": "Create a draft journal. Send an Idempotency-Key header, so a repeat is not recorded twice",
+      "submitJournal": "Send a journal for approval by someone else",
+      "postJournal": "Post a journal that has been approved",
+      "getJournal": "One journal and where it stands",
+      "listEntries": "List entries in the books, newest first",
+      "getEntry": "One entry with its lines",
+      "reverseEntry": "Reverse an entry",
+      "listBalances": "Balance of every account on a day",
+      "getStatement": "A statement: trial-balance, profit-and-loss, balance-sheet, cash-flow or changes-in-equity",
       "note": "Field-by-field detail, with request and response shapes, is in the <link>OpenAPI description</link>. Import it into Postman, Insomnia or a code generator."
     },
     "webhooks": {

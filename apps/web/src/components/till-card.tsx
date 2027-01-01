@@ -32,6 +32,8 @@ export interface TillSession {
   status: 'open' | 'counted' | 'closed';
   decidedBy: string | null;
   decisionNote: string | null;
+  /** extra cash nobody has explained yet, in kobo */
+  surplusHeld: string;
 }
 export const tillTime = (iso: string) =>
   new Date(iso).toLocaleString('en-NG', {

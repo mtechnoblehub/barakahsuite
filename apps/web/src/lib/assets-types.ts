@@ -30,6 +30,9 @@ export interface FixedAsset {
   usefulLifeMonths: number;
   depreciationMethod: DepreciationMethod;
   accumulatedDepreciation: string;
+  /** what revaluations added, and impairments took off */
+  revaluation: string;
+  impairment: string;
   netBookValue: string;
   supplierName: string | null;
   branchId: string | null;
@@ -45,6 +48,17 @@ export interface FixedAsset {
 }
 
 export interface FixedAssetDetail extends FixedAsset {
+  /** the asset this one is a part of */
+  parent: { id: string; code: string; name: string } | null;
+  components: Array<{
+    id: string;
+    code: string;
+    name: string;
+    purchaseCost: string;
+    netBookValue: string;
+    usefulLifeMonths: number;
+    status: string;
+  }>;
   supplierId: string | null;
   billId: string | null;
   capitalisationJournalId: string | null;

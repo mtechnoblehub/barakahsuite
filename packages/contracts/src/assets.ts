@@ -125,3 +125,18 @@ export const maintenanceLogSchema = z.object({
   expenseAccountId: uuid.optional().nullable(),
   paymentAccountId: uuid.optional().nullable(),
 });
+
+/** A part of an asset that wears out sooner or later than the rest, given a cost and life of its own. */
+export const assetComponentSchema = z
+  .object({
+    code: z.string().trim().min(2).max(60),
+    name: z.string().trim().min(2).max(200),
+    /** how much of what the asset cost this part is */
+    cost: z
+      .string()
+      .regex(/^\d{1,15}$/, 'Amount in kobo, digits only')
+      .refine((v) => BigInt(v) > 0n, 'Amount must be more than zero'),
+    /** how many more months the part will be used */
+    monthsLeft: z.number().int().min(1).max(600),
+  })
+  .strict();

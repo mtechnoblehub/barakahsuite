@@ -22,6 +22,7 @@ import { plain } from '@/components/islamic/qard-dialogs';
 import { api, ApiError } from '@/lib/api';
 import {
   AGREEMENT_LABEL,
+  type ContractContact,
   type ContractRow,
   type ContractsData,
   PARTY_KIND_LABEL,
@@ -33,6 +34,8 @@ import {
   typeLabel,
 } from '@/lib/financing';
 import { today } from '@/lib/foundation';
+import { useApi } from '@/lib/queries';
+import { useSession } from '@/lib/session';
 
 const kobo = (v: string) => (parseNairaToKobo(v) ?? 0n).toString();
 
@@ -42,6 +45,13 @@ export function PartyModal({ party, onClose }: { party?: PartyRow; onClose: () =
   const [phone, setPhone] = useState(party?.phone ?? '');
   const [email, setEmail] = useState(party?.email ?? '');
   const [notes, setNotes] = useState(party?.notes ?? '');
+  const [contact, setContact] = useState(party?.contact_id ?? '');
+  const { can } = useSession();
+  const contacts = useApi<{ contacts: Array<{ id: string; name: string }> }>(
+    '/accounting/contacts',
+    undefined,
+    { enabled: can('accounting:contact:read') },
+  );
   const { busy, run } = useSave();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -52,7 +62,7 @@ export function PartyModal({ party, onClose }: { party?: PartyRow; onClose: () =
           body: {
             name,
             kind,
-            contactId: party?.contact_id ?? undefined,
+            contactId: contact || undefined,
             phone: phone || undefined,
             email: email || undefined,
             notes: notes || undefined,
@@ -92,6 +102,21 @@ export function PartyModal({ party, onClose }: { party?: PartyRow; onClose: () =
             onChange={(e) => setEmail(e.target.value)}
           />
         </div>
+        {contacts.data && (
+          <SelectField
+            label="Also your customer or supplier (optional)"
+            value={contact}
+            onChange={(e) => setContact(e.target.value)}
+            hint="Needed only when a debt is passed to or from them. The balances stay apart."
+          >
+            <option value="">No</option>
+            {contacts.data.contacts.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </SelectField>
+        )}
         <TextAreaField
           label="Notes (optional)"
           value={notes}
@@ -524,10 +549,12 @@ export interface PickAccount {
 export function EventModal({
   c,
   accounts,
+  contacts,
   onClose,
 }: {
   c: ContractRow;
   accounts: PickAccount[];
+  contacts: ContractContact[];
   onClose: () => void;
 }) {
   const events = Object.entries(sideRule(c.type, c.side).events);
@@ -538,14 +565,20 @@ export function EventModal({
   const [method, setMethod] = useState<'cash' | 'bank_transfer'>('bank_transfer');
   const [bank, setBank] = useState('');
   const [account, setAccount] = useState('');
+  const [contact, setContact] = useState('');
   const [proof, setProof] = useState('');
   const [reference, setReference] = useState('');
   const [note, setNote] = useState('');
   const [repeat, setRepeat] = useState('');
   const { busy, run } = useSave();
   const rule = events.find(([k]) => k === kind)![1];
-  const money =
-    rule.dr === 'MONEY' || rule.cr === 'MONEY' || rule.how === 'payment' || rule.how === 'sell';
+  const sold = rule.how === 'sell' || rule.how === 'pledge_sale';
+  const money = rule.dr === 'MONEY' || rule.cr === 'MONEY' || rule.how === 'payment' || sold;
+  // whose balance this settles, unless it is the other party's own
+  const settles = (['CUSTOMER', 'SUPPLIER'] as const).find(
+    (x) => (rule.dr === x || rule.cr === x) && rule.ofParty !== x,
+  );
+  const balance = (x: ContractContact) => (settles === 'CUSTOMER' ? x.owes_kobo : x.owed_kobo);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -556,7 +589,8 @@ export function EventModal({
           body: {
             kind,
             amountKobo: kobo(amount || '0'),
-            valueKobo: rule.how === 'sell' && value ? kobo(value) : undefined,
+            valueKobo: sold && value ? kobo(value) : undefined,
+            contactId: settles ? contact || undefined : undefined,
             date,
             method: money ? method : undefined,
             bankAccountId: money && method === 'bank_transfer' && bank ? bank : undefined,
@@ -584,6 +618,8 @@ export function EventModal({
           value={kind}
           onChange={(e) => {
             setKind(e.target.value);
+            setAccount('');
+            setContact('');
             setRepeat('');
           }}
         >
@@ -595,7 +631,7 @@ export function EventModal({
         </SelectField>
         <div className="form-row">
           <MoneyField
-            label={rule.how === 'sell' ? 'Money received' : 'Amount'}
+            label={sold ? 'Money received' : rule.how === 'memo' ? 'Value of the goods' : 'Amount'}
             required
             value={amount}
             onChange={(e) => {
@@ -605,7 +641,9 @@ export function EventModal({
             hint={
               rule.how === 'payment'
                 ? 'It is shared between cost and agreed profit for you'
-                : undefined
+                : rule.how === 'memo'
+                  ? 'Kept as a record. It does not change your books.'
+                  : undefined
             }
           />
           <TextField
@@ -617,6 +655,34 @@ export function EventModal({
             onChange={(e) => setDate(e.target.value)}
           />
         </div>
+        {settles && (
+          <SelectField
+            label={
+              settles === 'CUSTOMER' ? 'Customer whose debt it settles' : 'Supplier it settles'
+            }
+            required
+            value={contact}
+            onChange={(e) => setContact(e.target.value)}
+          >
+            <option value="">Choose one</option>
+            {contacts
+              .filter((x) => BigInt(balance(x)) > 0n)
+              .map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}, {plain(balance(x))} {settles === 'CUSTOMER' ? 'owed to you' : 'to pay'}
+                </option>
+              ))}
+          </SelectField>
+        )}
+        {rule.how === 'pledge_sale' && (
+          <MoneyField
+            label="Value of the goods when they were pledged"
+            required
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            hint="The money received is theirs until you use it to settle what they owe. Give the rest back."
+          />
+        )}
         {rule.how === 'sell' && (
           <MoneyField
             label="What it cost you"

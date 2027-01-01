@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { ReportsModule } from '../reports/reports.module.js';
+import { GivingService } from './giving.service.js';
 import { LedgerModule } from '../core/ledger/ledger.module.js';
 import { FundAccountingController } from './fund-accounting.controller.js';
 import { FundAccountingService } from './fund-accounting.service.js';
@@ -15,7 +17,7 @@ import { IslamicInstitutionalController } from './institutional.controller.js';
 import { IslamicInstitutionalService } from './institutional.service.js';
 
 @Module({
-  imports: [LedgerModule],
+  imports: [LedgerModule, ReportsModule],
   controllers: [
     IslamicController,
     FundAccountingController,
@@ -29,6 +31,7 @@ import { IslamicInstitutionalService } from './institutional.service.js';
     IslamicExtensionsService,
     FoundationService,
     FoundationItemsService,
+    GivingService,
     FundAccountingService,
     FinancingService,
     IslamicInstitutionalService,

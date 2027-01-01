@@ -243,7 +243,9 @@ describe('the statements agree with the ledger and with each other', () => {
     expect(whole.expenses.total).toBe('400000');
     expect(whole.netProfit).toBe('2400000');
     const recent = await report(c, `profit-and-loss?from=${TODAY}&to=${TODAY}`);
-    expect(recent.income.total).toBe(String(1_000_000n - 200_000n)); // today: the sale and the credit, not the early invoice
+    // today: the sale and the credit, and the early invoice only when today is the first day of the year
+    const early = TODAY === YEAR_START ? 2_000_000n : 0n;
+    expect(recent.income.total).toBe(String(1_000_000n - 200_000n + early));
     const lone = await report(c, `profit-and-loss?from=2000-01-01&to=2000-12-31`);
     expect(lone).toMatchObject({ netProfit: '0', income: { lines: [] } });
     expect(

@@ -118,3 +118,30 @@ export const taxRefundSchema = z
 export const assignVirtualPaymentSchema = z
   .object({ contactId: z.string().uuid(), allocations: allocationsSchema.optional() })
   .strict();
+
+/** Taxes paid over every month, and when each is usually due. A business checks the day before turning it on. */
+export const MONTHLY_TAXES = {
+  vat: { dueDay: 21, monthsAfter: 1 },
+  wht: { dueDay: 21, monthsAfter: 1 },
+  paye: { dueDay: 10, monthsAfter: 1 },
+  pension: { dueDay: 7, monthsAfter: 1 },
+  nhf: { dueDay: 30, monthsAfter: 1 },
+} as const satisfies Partial<Record<Tax, { dueDay: number; monthsAfter: number }>>;
+export type MonthlyTax = keyof typeof MONTHLY_TAXES;
+export const MONTHLY_TAX_KEYS = Object.keys(MONTHLY_TAXES) as [MonthlyTax, ...MonthlyTax[]];
+
+export const taxCalendarSchema = z
+  .object({
+    tax: z.enum(MONTHLY_TAX_KEYS),
+    dueDay: z.number().int().min(1).max(31),
+    monthsAfter: z.number().int().min(0).max(3),
+    isActive: z.boolean(),
+  })
+  .strict();
+
+/** The due date of a month's tax: the last day of the month where it has no such day. */
+export function taxDueDate(month: string, dueDay: number, monthsAfter: number): string {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const last = new Date(Date.UTC(y, m - 1 + monthsAfter + 1, 0));
+  return `${last.toISOString().slice(0, 8)}${String(Math.min(dueDay, last.getUTCDate())).padStart(2, '0')}`;
+}

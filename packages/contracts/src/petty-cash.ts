@@ -57,3 +57,11 @@ export const pettyCashVoucherSchema = z
     message: 'Choose the expense or asset account for this petty cash voucher',
     path: ['expenseAccountId'],
   });
+
+/** Counting the cash in a fund. A difference is posted once a second person agrees. */
+export const pettyCashCountSchema = z
+  .object({
+    countedKobo: z.string().regex(/^\d{1,15}$/, 'Amount in kobo, digits only'),
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict();

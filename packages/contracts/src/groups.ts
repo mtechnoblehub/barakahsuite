@@ -16,6 +16,11 @@ export const groupJoinSchema = z
         'Ownership must be at least 20% (2000 bp) for an associate or >50% for a subsidiary',
       )
       .max(10_000),
+    /** the day the share was bought; an associate's profit counts from then. Today when left out */
+    ownedFrom: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
   })
   .strict();
 export const groupContactSchema = z.object({ contactId: id, companyId: id.nullable() }).strict();

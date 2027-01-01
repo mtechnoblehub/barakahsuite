@@ -30,7 +30,7 @@ import { membersWithPermission } from '../notifications/recipients.js';
 import { ownMoney } from './fund-accounts.js';
 
 type Line = PostingRequest['lines'][number];
-type Side = Pick<Line, 'accountKey' | 'accountCode'>;
+type Side = Pick<Line, 'accountKey' | 'accountCode' | 'contactId'>;
 
 const refNo = (prefix: string) =>
   `${prefix}-${new Date().getUTCFullYear()}-${randomBytes(3).toString('hex').toUpperCase()}`;
@@ -44,6 +44,7 @@ interface Contract {
   side: FinancingSide;
   title: string;
   party_name: string;
+  party_contact_id: string | null;
   project_id: string | null;
   start_date: string;
   amount_kobo: string;
@@ -57,7 +58,7 @@ interface Position {
   /** outstanding under the contract */
   carry: bigint;
   asset: bigint;
-  /** profit owed to the financier and not yet paid */
+  /** profit or rent that is due and not yet paid: to the financier, or to us when we are the one financing */
   profit: bigint;
   /** agreed profit already counted or given up */
   used: bigint;
@@ -74,6 +75,8 @@ interface EventRow extends Partial<Omit<Position, 'used'>> {
   proof?: string | null;
   note?: string | null;
   basisId?: string | null;
+  customerId?: string | null;
+  supplierId?: string | null;
   entryId: string | null;
   reversesId?: string | null;
 }
@@ -124,12 +127,15 @@ export class FinancingService {
           `SELECT p.id, p.name, p.kind, p.contact_id, c.name AS contact_name, p.phone, p.email, p.notes,
                   (SELECT COUNT(*) FROM financing_contracts f WHERE f.party_id = p.id AND f.status = 'active')::int AS active_contracts,
                   (COALESCE((SELECT SUM(e.carry_delta) FROM financing_events e JOIN financing_contracts f ON f.id = e.contract_id
-                             WHERE f.party_id = p.id AND f.side = 'received'), 0)
+                             WHERE f.party_id = p.id AND (f.side = 'received' OR f.type = 'hawala')), 0)
                    + COALESCE((SELECT SUM(q.principal_kobo - q.repaid_kobo - q.waived_kobo) FROM qard_received q WHERE q.party_id = p.id), 0))::text AS holds_kobo,
                   COALESCE((SELECT SUM(e.profit_delta) FROM financing_events e JOIN financing_contracts f ON f.id = e.contract_id
-                             WHERE f.party_id = p.id), 0)::text AS profit_owed_kobo,
+                             WHERE f.party_id = p.id AND f.side = 'received'), 0)::text AS profit_owed_kobo,
+                  COALESCE((SELECT SUM(e.profit_delta) FROM financing_events e JOIN financing_contracts f ON f.id = e.contract_id
+                             WHERE f.party_id = p.id AND f.side = 'provided'), 0)::text AS profit_due_kobo,
                   COALESCE((SELECT SUM(e.carry_delta) FROM financing_events e JOIN financing_contracts f ON f.id = e.contract_id
-                             WHERE f.party_id = p.id AND f.side = 'provided'), 0)::text AS provided_kobo
+                             -- a guarantee we expect to pay is owed to someone else, and a debt passed on is owed to them
+                             WHERE f.party_id = p.id AND f.side = 'provided' AND f.type NOT IN ('kafala', 'hawala')), 0)::text AS provided_kobo
              FROM financing_parties p LEFT JOIN contacts c ON c.id = p.contact_id ORDER BY lower(p.name)`,
         )
       ).rows,
@@ -270,10 +276,27 @@ export class FinancingService {
       const accounts = (
         await tx.query(
           `SELECT id, code, name, type FROM accounts WHERE is_active AND NOT is_control AND subtype NOT IN ('header', 'cash', 'bank')
-              AND type IN ('asset', 'expense', 'income') ORDER BY code`,
+              AND type IN ('asset', 'expense', 'income', 'liability') ORDER BY code`,
         )
       ).rows;
-      return { contract, events, changes, accounts };
+      // whoever owes us or is owed, for the events that settle it
+      const contacts = Object.values(financingRule(contract.type, contract.side)!.events).some(
+        (e) => [e.dr, e.cr].some((p) => p === 'CUSTOMER' || p === 'SUPPLIER'),
+      )
+        ? (
+            await tx.query(
+              `SELECT c.id, c.name, COALESCE(SUM(l.debit - l.credit) FILTER (WHERE m.key = 'AR_CONTROL'), 0)::text AS owes_kobo,
+                      COALESCE(SUM(l.credit - l.debit) FILTER (WHERE m.key = 'AP_CONTROL'), 0)::text AS owed_kobo
+                 FROM contacts c JOIN journal_lines l ON l.contact_id = c.id
+                 JOIN account_mappings m ON m.account_id = l.account_id AND m.key IN ('AR_CONTROL', 'AP_CONTROL')
+                GROUP BY c.id, c.name
+               HAVING COALESCE(SUM(l.debit - l.credit) FILTER (WHERE m.key = 'AR_CONTROL'), 0) > 0
+                   OR COALESCE(SUM(l.credit - l.debit) FILTER (WHERE m.key = 'AP_CONTROL'), 0) > 0
+                ORDER BY lower(c.name)`,
+            )
+          ).rows
+        : [];
+      return { contract, events, changes, accounts, contacts };
     });
   }
 
@@ -338,7 +361,7 @@ export class FinancingService {
   private async lock(tx: Tx, id: string): Promise<Contract> {
     const c = (
       await tx.query(
-        `SELECT f.id, f.contract_no, f.type, f.side, f.title, p.name AS party_name, f.project_id, f.start_date::text, f.amount_kobo::text,
+        `SELECT f.id, f.contract_no, f.type, f.side, f.title, p.name AS party_name, p.contact_id AS party_contact_id, f.project_id, f.start_date::text, f.amount_kobo::text,
                 f.profit_kobo::text, f.share_bp, f.capital_treatment, f.status, f.created_by
            FROM financing_contracts f JOIN financing_parties p ON p.id = f.party_id WHERE f.id = $1 FOR UPDATE OF f`,
         [id],
@@ -494,15 +517,70 @@ export class FinancingService {
 
   /** What has been recorded against the agreed amount, less anything reversed. */
   private async agreedSoFar(tx: Tx, c: Contract, rule: FinancingSideRule): Promise<bigint> {
-    const kinds = Object.entries(rule.events)
-      .filter(([, e]) => e.withinAgreed)
-      .map(([k]) => k);
+    return this.totalOf(
+      tx,
+      c.id,
+      Object.entries(rule.events)
+        .filter(([, e]) => e.withinAgreed)
+        .map(([k]) => k),
+    );
+  }
+
+  /** What these events of a contract come to, less anything reversed. */
+  private async totalOf(tx: Tx, contractId: string, kinds: string[]): Promise<bigint> {
     const r = await tx.query(
       `SELECT COALESCE(SUM(CASE WHEN reverses_id IS NULL THEN amount_kobo ELSE -amount_kobo END), 0)::text AS v
          FROM financing_events WHERE contract_id = $1 AND kind = ANY($2::text[])`,
-      [c.id, kinds],
+      [contractId, kinds],
     );
     return BigInt(r.rows[0].v);
+  }
+
+  /** What a customer owes or a supplier is owed, lowered here without any money moving. */
+  private async settles(
+    tx: Tx,
+    tenantId: string,
+    c: Contract,
+    rule: FinancingEventRule,
+    who: 'CUSTOMER' | 'SUPPLIER',
+    picked: string | undefined,
+    amount: bigint,
+  ): Promise<string> {
+    const word = who === 'CUSTOMER' ? 'customer' : 'supplier';
+    const contactId = rule.ofParty === who ? c.party_contact_id : picked;
+    if (!contactId)
+      throw rule.ofParty === who
+        ? fail(
+            'PARTY_NOT_LINKED',
+            422,
+            `Link ${c.party_name} to their ${word} record first, so the right balance is lowered.`,
+          )
+        : fail('CONTACT_REQUIRED', 422, `Choose the ${word}.`);
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `ar-ap-offset:${tenantId}:${contactId}`,
+    ]);
+    const name = (await tx.query(`SELECT name FROM contacts WHERE id = $1`, [contactId])).rows[0]
+      ?.name as string | undefined;
+    if (!name) throw fail('NOT_FOUND', 404, `That ${word} was not found.`);
+    const net = BigInt(
+      (
+        await tx.query(
+          `SELECT COALESCE(SUM(l.debit - l.credit), 0)::text AS v FROM journal_lines l JOIN account_mappings m ON m.account_id = l.account_id
+            WHERE l.contact_id = $1 AND m.key = $2`,
+          [contactId, who === 'CUSTOMER' ? 'AR_CONTROL' : 'AP_CONTROL'],
+        )
+      ).rows[0].v,
+    );
+    const open = who === 'CUSTOMER' ? net : -net;
+    if (amount > open)
+      throw fail(
+        'MORE_THAN_OWED',
+        422,
+        who === 'CUSTOMER'
+          ? `${name} owes you ${naira(open > 0n ? open : 0n)}.`
+          : `You owe ${name} ${naira(open > 0n ? open : 0n)}.`,
+      );
+    return contactId;
   }
 
   /** An account a person picked: one that can be posted to and that no register keeps. */
@@ -534,8 +612,8 @@ export class FinancingService {
   private async insertEvent(tx: Tx, tenantId: string, userId: string, e: EventRow) {
     await tx.query(
       `INSERT INTO financing_events (id, tenant_id, contract_id, kind, amount_kobo, carry_delta, asset_delta, profit_delta, agreed_used,
-         event_date, method, reference, proof, note, basis_id, entry_id, reverses_id, created_by)
-       VALUES ($1,$2,$3,$4,$5::bigint,$6::bigint,$7::bigint,$8::bigint,$9::bigint,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+         event_date, method, reference, proof, note, basis_id, entry_id, reverses_id, created_by, customer_id, supplier_id)
+       VALUES ($1,$2,$3,$4,$5::bigint,$6::bigint,$7::bigint,$8::bigint,$9::bigint,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
       [
         e.id,
         tenantId,
@@ -555,6 +633,8 @@ export class FinancingService {
         e.entryId,
         e.reversesId ?? null,
         userId,
+        e.customerId ?? null,
+        e.supplierId ?? null,
       ],
     );
   }
@@ -570,12 +650,6 @@ export class FinancingService {
       const type = financingType(c.type);
       const side = financingRule(c.type, c.side)!;
       const rule = side.events[input.kind];
-      if (type.recordOnly)
-        throw fail(
-          'RECORD_ONLY',
-          422,
-          `${type.label} is kept as a record only, until its accounting has been approved.`,
-        );
       if (!rule) throw fail('VALIDATION_ERROR', 422, 'That cannot happen under this contract.');
       if (c.status !== 'active')
         throw fail('NOT_APPROVED', 409, 'The contract has to be approved first.');
@@ -599,6 +673,13 @@ export class FinancingService {
             `Only ${naira(left)} is left of what was agreed. Change the contract first.`,
           );
       }
+      if (rule.upTo) {
+        const left =
+          (await this.totalOf(tx, id, rule.upTo.kinds)) -
+          (await this.totalOf(tx, id, [input.kind]));
+        if (amount > left)
+          throw fail('MORE_THAN_RECORDED', 422, `Only ${naira(left)} ${rule.upTo.what}.`);
+      }
       if (!input.confirmDuplicate) {
         const twin = await tx.query(
           `SELECT 1 FROM financing_events e WHERE e.contract_id = $1 AND e.kind = $2 AND e.amount_kobo = $3::bigint AND e.event_date = $4::date
@@ -613,11 +694,17 @@ export class FinancingService {
           );
       }
 
+      const settled: { customerId?: string; supplierId?: string } = {};
       const keys = new Set<AccountMappingKey>();
       const own = carryKey(side, c.capital_treatment);
       const to = async (p: PostTo): Promise<Side> => {
         if (p === 'MONEY') return ownMoney(tx, input.method, input.bankAccountId);
         if (p === 'CHOSEN') return this.chosen(tx, rule, input.accountId);
+        if (p === 'CUSTOMER' || p === 'SUPPLIER') {
+          const contactId = await this.settles(tx, tenantId, c, rule, p, input.contactId, amount);
+          settled[p === 'CUSTOMER' ? 'customerId' : 'supplierId'] = contactId;
+          return { accountKey: p === 'CUSTOMER' ? 'AR_CONTROL' : 'AP_CONTROL', contactId };
+        }
         const key = p === 'CARRY' ? own! : p === 'ASSET' ? side.asset! : p;
         keys.add(key);
         return { accountKey: key };
@@ -637,7 +724,7 @@ export class FinancingService {
       if (rule.how === 'move') {
         if (rule.carry === -1) need(pos.carry, amount, 'is outstanding');
         if (rule.asset === -1) need(pos.asset, amount, 'is held for this contract');
-        if (rule.profit === -1) need(pos.profit, amount, 'of profit is owed');
+        if (rule.profit === -1) need(pos.profit, amount, 'is due and unpaid');
         if (rule.whole && amount !== pos.asset)
           throw fail('WHOLE_ONLY', 422, `Everything held, ${naira(pos.asset)}, is sold together.`);
         await put(rule.dr!, amount, 0n);
@@ -688,6 +775,19 @@ export class FinancingService {
         }
         change.carry = -back;
         change.used = fromLeft;
+      } else if (rule.how === 'memo') {
+        if (rule.asset === -1) need(pos.asset, amount, 'is held as a pledge');
+        change.asset = BigInt(rule.asset ?? 0) * amount;
+      } else if (rule.how === 'pledge_sale') {
+        // what the sale brought is theirs until it settles what they owe; the goods leave at the value they came in at
+        if (!input.valueKobo)
+          throw fail('VALIDATION_ERROR', 422, 'Say what the goods were valued at when pledged.');
+        const value = BigInt(input.valueKobo);
+        need(pos.asset, value, 'is held as a pledge');
+        await put('MONEY', amount, 0n);
+        await put('CARRY', 0n, amount);
+        change.carry = amount;
+        change.asset = -value;
       } else {
         const value = input.valueKobo ? BigInt(input.valueKobo) : amount;
         const held = rule.asset ? pos.asset : pos.carry;
@@ -723,7 +823,11 @@ export class FinancingService {
         amount: recorded,
         ...change,
         date: input.date,
-        method: rule.dr === 'MONEY' || rule.cr === 'MONEY' || !rule.dr ? input.method : null,
+        method:
+          rule.how !== 'memo' && (rule.dr === 'MONEY' || rule.cr === 'MONEY' || !rule.dr)
+            ? input.method
+            : null,
+        ...settled,
         reference: input.reference,
         proof: input.proof,
         note: input.note,
@@ -854,6 +958,13 @@ export class FinancingService {
         409,
         'Later entries on this contract depend on this one. Reverse those first.',
       );
+    for (const [kind, r] of Object.entries(financingRule(c.type, c.side)!.events))
+      if (
+        r.upTo?.kinds.includes(e.kind) &&
+        (await this.totalOf(tx, c.id, [kind])) >
+          (await this.totalOf(tx, c.id, r.upTo.kinds)) - BigInt(e.amount_kobo)
+      )
+        throw fail('LATER_ENTRIES_DEPEND', 409, `Reverse "${r.label}" first.`);
     const id = randomUUID();
     const entryId = e.entry_id
       ? (
@@ -877,6 +988,8 @@ export class FinancingService {
       method: e.method,
       note: input.reason,
       basisId: e.basis_id,
+      customerId: e.customer_id,
+      supplierId: e.supplier_id,
       entryId,
       reversesId: eventId,
     });

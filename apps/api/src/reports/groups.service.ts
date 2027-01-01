@@ -7,6 +7,9 @@ import type {
   groupJoinSchema,
 } from '@barakah/contracts';
 import type { z } from 'zod';
+import { EntitlementsService } from '../access/entitlements.service.js';
+import { assertForeign, rateOn } from '../accounting/fx.js';
+import { divideRounded, parseRate } from '../accounting/fx.logic.js';
 import { lagosDate, nextNumber } from '../accounting/shared.js';
 import { AuditService } from '../audit/audit.service.js';
 import { sha256Hex } from '../auth/crypto.js';
@@ -14,7 +17,15 @@ import { Clock } from '../common/clock.js';
 import { DomainError } from '../common/domain-error.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { membersWithPermission } from '../notifications/recipients.js';
-import { type Acc, balanceRows, profitRows, type Row } from './statement-rows.js';
+import {
+  type Acc,
+  addDays,
+  balanceRows,
+  layoutOf,
+  profitRows,
+  type Row,
+  type Special,
+} from './statement-rows.js';
 import { rowDoc, rowJson, StatementsService } from './statements.service.js';
 import type { TableDoc } from './table-doc.js';
 
@@ -29,6 +40,8 @@ interface Company {
   id: string;
   name: string;
   ownershipBp: number;
+  /** when the share was bought: an associate's results count from then */
+  ownedFrom: string | null;
 }
 export type Bare = Omit<Acc, 'net'>;
 /** What one company adds: each account's debits less credits, and what it did with the others in the group. */
@@ -37,7 +50,9 @@ interface Part {
   net: Map<string, bigint>;
   /** balances with, and income and costs from, another company of the group: company, account, net */
   between: Array<{ company: string; account: string; net: bigint }>;
+  special: Special;
 }
+type Dated = Array<{ date: string; lines: EliminationLine[] }>;
 export interface EliminationLine {
   companyId: string;
   company: string;
@@ -98,6 +113,34 @@ const OTHER_OWNERS: Bare = {
   type: 'equity',
   subtype: 'capital',
 };
+const ASSOCIATE_PROFIT: Bare = {
+  id: 'group-associate-profit',
+  code: '',
+  name: 'Share of the profit of associates',
+  type: 'income',
+  subtype: 'associates',
+};
+const ASSOCIATE_VALUE: Bare = {
+  id: 'group-associate-value',
+  code: '1905',
+  name: 'Equity-method investments',
+  type: 'asset',
+  subtype: 'investment',
+};
+const TRANSLATION: Bare = {
+  id: 'group-translation',
+  code: '3113',
+  name: 'Foreign operation translation reserve',
+  type: 'equity',
+  subtype: 'reserve',
+};
+const EARNED: Bare = {
+  id: 'group-earned',
+  code: '',
+  name: 'Results so far',
+  type: 'income',
+  subtype: 'revenue',
+};
 const PROFIT = (a: Bare) => a.type === 'income' || a.type === 'expense';
 
 /**
@@ -111,6 +154,7 @@ export class GroupsService {
     @Inject(StatementsService) private readonly statements: StatementsService,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
+    @Inject(EntitlementsService) private readonly entitlements: EntitlementsService,
   ) {}
   private log(tx: Tx, action: string, id: string, summary: string) {
     return this.audit.record(tx, {
@@ -129,19 +173,23 @@ export class GroupsService {
   }
 
   private async links(tx: Tx) {
-    return (await tx.query(`SELECT * FROM group_links WHERE ended_at IS NULL ORDER BY child_name`))
-      .rows;
+    return (
+      await tx.query(
+        `SELECT *, COALESCE(owned_from, created_at::date)::text AS since FROM group_links WHERE ended_at IS NULL ORDER BY child_name`,
+      )
+    ).rows;
   }
   private async companies(tenantId: string): Promise<Company[]> {
     return this.db.forTenant(tenantId, async (tx) => {
       const me = (await tx.query(`SELECT name FROM tenants LIMIT 1`)).rows[0].name as string;
       const own = (await this.links(tx)).filter((l) => l.parent_id === tenantId);
       return [
-        { id: tenantId, name: me, ownershipBp: 10_000 },
+        { id: tenantId, name: me, ownershipBp: 10_000, ownedFrom: null },
         ...own.map((l) => ({
           id: l.child_id as string,
           name: l.child_name as string,
           ownershipBp: l.ownership_bp as number,
+          ownedFrom: l.since as string,
         })),
       ];
     });
@@ -211,6 +259,8 @@ export class GroupsService {
     const m = CODE.exec(i.code);
     const bad = () => fail('INVALID_CODE', 404, 'That code is wrong, already used or too old');
     if (!m) throw bad();
+    if (i.ownedFrom && i.ownedFrom > lagosDate(this.clock.now()))
+      throw fail('DATE_IN_FUTURE', 422, 'Choose today or an earlier date');
     const [, childId, secret] = m as unknown as [string, string, string];
     if (childId === a.tenantId)
       throw fail('SAME_COMPANY', 422, 'That code is for this company itself');
@@ -239,8 +289,17 @@ export class GroupsService {
       const name = (await tx.query(`SELECT name FROM tenants LIMIT 1`)).rows[0].name as string;
       const id = randomUUID();
       await tx.query(
-        `INSERT INTO group_links (id, parent_id, child_id, parent_name, child_name, ownership_bp, agreed_by) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [id, a.tenantId, childId, me, name, i.ownershipBp, code.created_by],
+        `INSERT INTO group_links (id, parent_id, child_id, parent_name, child_name, ownership_bp, agreed_by, owned_from) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          id,
+          a.tenantId,
+          childId,
+          me,
+          name,
+          i.ownershipBp,
+          code.created_by,
+          i.ownedFrom ?? lagosDate(this.clock.now()),
+        ],
       );
       await tx.query(`UPDATE group_codes SET used_at=$2 WHERE id=$1`, [
         code.id,
@@ -475,6 +534,7 @@ export class GroupsService {
           account: r.account_id as string,
           net: BigInt(r.net),
         })),
+        special: await this.statements.special(tx),
       };
     });
   }
@@ -488,6 +548,7 @@ export class GroupsService {
   ) {
     const n = companies.length;
     const rows = new Map<string, Acc>();
+    const special = { investing: new Set<string>(), quasiEquity: new Set<string>() };
     const put = (a: Bare, col: number, v: bigint) => {
       if (v === 0n) return;
       const key = `${a.code}|${a.type}|${a.subtype}|${a.term ?? ''}|${a.name.toLowerCase()}`;
@@ -499,6 +560,8 @@ export class GroupsService {
       row.net[col]! += v;
       row.net[n + 1]! += v;
       rows.set(key, row);
+      for (const k of ['investing', 'quasiEquity'] as const)
+        if (parts.some((p) => p.special[k].has(a.id))) special[k].add(key);
     };
     const pairs = new Map<string, { a: number; b: number; balance: bigint; result: bigint }>();
     parts.forEach((p, i) => {
@@ -530,6 +593,7 @@ export class GroupsService {
       if (keep(l.account)) put(l.account, n, BigInt(l.debit) - BigInt(l.credit));
     return {
       accounts: [...rows.values()],
+      special,
       differences: [...pairs.values()]
         .filter((p) => p.balance !== 0n)
         .map((p) => ({
@@ -540,44 +604,211 @@ export class GroupsService {
     };
   }
 
-  async combined(a: Actor, q: { from?: string; to?: string }) {
+  /**
+   * A company owned in part is not added line by line. Its owner's share of what it made since the share was bought is
+   * added to profit and to the investment; what it paid out comes off the investment, being that profit received.
+   */
+  private async associateLines(
+    owner: Company,
+    associates: Company[],
+    from: string | null,
+    to: string,
+  ) {
+    const shares: Array<{ company: Company; profit: bigint; share: bigint; dividends: bigint }> =
+      [];
+    for (const c of associates) {
+      const start = from && from > c.ownedFrom! ? from : c.ownedFrom!;
+      let profit = 0n;
+      if (start <= to) {
+        const part = await this.read(c, start, to);
+        const of = new Map(part.accounts.map((x) => [x.id, x]));
+        for (const [id, v] of part.net) if (PROFIT(of.get(id)!)) profit -= v;
+      }
+      shares.push({
+        company: c,
+        profit,
+        share: (profit * BigInt(c.ownershipBp)) / 10_000n,
+        dividends: 0n,
+      });
+    }
+    const lines: EliminationLine[] = [];
+    const line = (c: Company, account: Bare, net: bigint) => {
+      if (net !== 0n)
+        lines.push({
+          companyId: c.id,
+          company: c.name,
+          accountId: account.id,
+          account,
+          debit: (net > 0n ? net : 0n).toString(),
+          credit: (net < 0n ? -net : 0n).toString(),
+        });
+    };
+    if (shares.length) {
+      const mine = await this.read(owner, from, to);
+      const of = new Map(mine.accounts.map((x) => [x.id, x]));
+      for (const x of shares) {
+        line(x.company, ASSOCIATE_PROFIT, -x.share);
+        for (const b of mine.between) {
+          const account = of.get(b.account)!;
+          if (b.company !== x.company.id || account.subtype !== 'other_income') continue;
+          line(x.company, account, -b.net);
+          x.dividends -= b.net;
+        }
+        line(x.company, ASSOCIATE_VALUE, x.share - x.dividends);
+      }
+    }
+    return { shares, lines };
+  }
+
+  /** The rates to show the statements in another currency: given, or from the ones saved. */
+  private async rates(
+    tx: Tx,
+    q: { currency?: string; closing?: string; average?: string; opening?: string },
+    yearStart: string,
+    span: { from: string; to: string },
+  ) {
+    const currency = q.currency && q.currency !== 'NGN' ? q.currency : null;
+    if (!currency) return null;
+    await assertForeign(tx, this.entitlements, currency);
+    const closing = await rateOn(tx, currency, span.to, q.closing);
+    const opening = await rateOn(tx, currency, addDays(yearStart, -1), q.opening);
+    let average = q.average;
+    if (!average) {
+      const saved = (
+        await tx.query(
+          `SELECT round(avg(rate_to_ngn), 8)::text AS r FROM currency_rates WHERE currency_code=$1 AND effective_date BETWEEN $2::date AND $3::date`,
+          [currency, span.from, span.to],
+        )
+      ).rows[0].r as string | null;
+      average =
+        saved ??
+        (
+          await tx.query(`SELECT round(($1::numeric + $2::numeric) / 2, 8)::text AS r`, [
+            opening,
+            closing,
+          ])
+        ).rows[0].r;
+    }
+    return {
+      currency,
+      closing,
+      opening,
+      average: await rateOn(tx, currency, span.to, average as string),
+    };
+  }
+
+  async combined(
+    a: Actor,
+    q: {
+      from?: string;
+      to?: string;
+      currency?: string;
+      closing?: string;
+      average?: string;
+      opening?: string;
+    },
+  ) {
     this.assertWhole(a);
     const allLinked = await this.companies(a.tenantId);
     const companies = allLinked.filter((c) => c.ownershipBp > 5000);
     const associateLinks = allLinked.filter((c) => c.ownershipBp >= 2000 && c.ownershipBp <= 5000);
-    if (companies.length < 2 && associateLinks.length === 0)
+    if (companies.length < 2 && associateLinks.length === 0 && (q.currency ?? 'NGN') === 'NGN')
       throw fail('NO_COMPANIES', 409, 'Add another company to the group first');
-    const { span, yearStart, byHand, bought } = await this.db.forTenant(a.tenantId, async (tx) => {
-      const co = await this.statements.company(tx);
-      const range = this.statements.range(q, co.fyStart);
-      return {
-        span: range,
-        yearStart: this.statements.range({ to: range.to }, co.fyStart).from,
-        byHand: (await this.eliminations(tx)).filter(
-          (e) => e.status === 'approved' && e.date <= range.to,
-        ),
-        bought: await this.acquisitions(tx, companies, range.to),
-      };
-    });
+    const { span, yearStart, byHand, bought, layout, rates, framework } = await this.db.forTenant(
+      a.tenantId,
+      async (tx) => {
+        const co = await this.statements.company(tx);
+        const range = this.statements.range(q, co.fyStart);
+        const start = this.statements.range({ to: range.to }, co.fyStart).from;
+        return {
+          span: range,
+          yearStart: start,
+          layout: layoutOf(co.framework),
+          framework: co.framework,
+          rates: await this.rates(tx, q, start, range),
+          byHand: (await this.eliminations(tx)).filter(
+            (e) => e.status === 'approved' && e.date <= range.to,
+          ),
+          bought: await this.acquisitions(tx, companies, range.to),
+        };
+      },
+    );
     const each = (from: string | null) =>
       companies.reduce<Promise<Part[]>>(
         async (all, c) => [...(await all), await this.read(c, from, span.to)],
         Promise.resolve([]),
       );
-    const lines = (from: string | null) =>
-      [...byHand, ...bought.entries].filter((e) => !from || e.date >= from).flatMap((e) => e.lines);
+    const dated: Dated = [...byHand, ...bought.entries];
+    const share = (from: string | null) =>
+      this.associateLines(companies[0]!, associateLinks, from, span.to);
+    const associated = await share(span.from);
+    const associatedYear = span.from === yearStart ? associated : await share(yearStart);
+    const associatedAll = await share(null);
+    const lines = (from: string | null, more: EliminationLine[]) => [
+      ...dated.filter((e) => !from || e.date >= from).flatMap((e) => e.lines),
+      ...more,
+    ];
     const n = companies.length;
     const labels = [...companies.map((c) => c.name), 'Taken out', 'Group'];
 
-    const pl = this.combine(companies, await each(span.from), lines(span.from), PROFIT);
-    const profit = profitRows(pl.accounts, n + 2);
+    /** An amount at a rate. The group is the sum of its companies, so rounding never leaves the columns apart. */
+    const at = (xs: bigint[], rate: string) => {
+      const scale = parseRate(rate);
+      const out = xs.slice(0, n + 1).map((x) => divideRounded(x * 100_000_000n, scale));
+      return [...out, out.reduce((s, x) => s + x, 0n)];
+    };
+    const pl = this.combine(
+      companies,
+      await each(span.from),
+      lines(span.from, associated.lines),
+      PROFIT,
+    );
+    const profit = profitRows(
+      rates ? pl.accounts.map((x) => ({ ...x, net: at(x.net, rates.average) })) : pl.accounts,
+      n + 2,
+      { layout, special: pl.special },
+    );
     // This year's profit is worked out with the balances, so what was sold inside the group nets to nothing in both.
-    const year = this.combine(companies, await each(yearStart), lines(yearStart), PROFIT);
-    const thisYear = Array.from({ length: n + 2 }, (_, i) =>
+    const year = this.combine(
+      companies,
+      await each(yearStart),
+      lines(yearStart, associatedYear.lines),
+      PROFIT,
+    );
+    const madeThisYear = Array.from({ length: n + 2 }, (_, i) =>
       year.accounts.reduce((s, x) => s - x.net[i]!, 0n),
     );
-    const bs = this.combine(companies, await each(null), lines(null), () => true);
-    const sheet = balanceRows(bs.accounts, thisYear, n + 2);
+    const bs = this.combine(
+      companies,
+      await each(null),
+      lines(null, associatedAll.lines),
+      () => true,
+    );
+    let position = bs.accounts;
+    let thisYear = madeThisYear;
+    let translation: bigint[] | null = null;
+    if (rates) {
+      // what is owned and owed at the last day's rate, this year's profit at the average, and what was there before at
+      // the rate the year opened with. The gap those rates leave is the translation reserve
+      const cols = Array.from({ length: n + 2 }, (_, i) => i);
+      const net = (keep: (x: Acc) => boolean, xs = bs.accounts) =>
+        cols.map((i) => xs.filter(keep).reduce((s, x) => s + x.net[i]!, 0n));
+      const earlier = net(PROFIT).map((x, i) => x + madeThisYear[i]!);
+      thisYear = at(madeThisYear, rates.average);
+      const before = at(earlier, rates.opening);
+      const moved: Acc[] = [
+        ...bs.accounts
+          .filter((x) => !PROFIT(x))
+          .map((x) => ({
+            ...x,
+            net: at(x.net, x.type === 'equity' ? rates.opening : rates.closing),
+          })),
+        { ...EARNED, net: before.map((x, i) => x - thisYear[i]!) },
+      ];
+      translation = net(() => true, moved);
+      position = [...moved, { ...TRANSLATION, net: translation.map((x) => -x) }];
+    }
+    const sheet = balanceRows(position, thisYear, n + 2, false, { layout, special: bs.special });
 
     /** What people outside the group own of a figure, by how much of each company the group does not. */
     const outside = (xs: bigint[]) =>
@@ -601,7 +832,14 @@ export class GroupsService {
     const plRows = [...profit.rows, ...split('profit', profit.netProfit, 'Whose profit it is')];
     const bsRows = [
       ...sheet.rows,
-      ...split('equity', equity, 'Whose equity it is', bought.outside),
+      ...split(
+        'equity',
+        equity,
+        'Whose equity it is',
+        rates
+          ? divideRounded(bought.outside * 100_000_000n, parseRate(rates.opening))
+          : bought.outside,
+      ),
     ];
 
     // Group Cash Flow statement across all controlled companies
@@ -614,41 +852,105 @@ export class GroupsService {
       const row = cfCols[idx]!.json.rows.find((r) => r.key === key);
       return BigInt(row?.amounts?.[0] ?? '0');
     };
-    const cfRow = (key: string, label: string, kind: 'subtotal' | 'total' | 'line'): Row => {
+    // What one company paid another is no cash flow of the group. When both sides call it the same thing it cancels by
+    // itself; money lent is investing for one and financing for the other, and has to be taken out of both.
+    const inside = await Promise.all(
+      companies.map((c) =>
+        this.statements.groupCash(
+          c.id,
+          span,
+          companies.map((x) => x.id),
+        ),
+      ),
+    );
+    const takenOut = {
+      operating: inside.reduce((s, x) => s - x.operating, 0n),
+      investing: inside.reduce((s, x) => s - x.investing, 0n),
+      financing: inside.reduce((s, x) => s - x.financing, 0n),
+    };
+    // recorded by the one who paid and not yet by the one who received, or the other way round
+    const onItsWay = -(takenOut.operating + takenOut.investing + takenOut.financing);
+    const cfRow = (
+      key: string,
+      label: string,
+      kind: 'subtotal' | 'total' | 'line',
+      out = 0n,
+    ): Row => {
       const vals = companies.map((_, i) => cfVal(i, key));
       const total = vals.reduce((s, v) => s + v, 0n);
-      return { kind, key, label, amounts: [...vals, 0n, total] };
+      return { kind, key, label, amounts: [...vals, out, total + out] };
     };
-    const cfRows: Row[] = [
+    const cfOptional = (r: Row): Row[] => (r.amounts!.some((x) => x !== 0n) ? [r] : []);
+    const booksRows: Row[] = [
       { kind: 'heading', label: 'Group cash flow summary' },
-      cfRow('operating', 'Cash from operating activities', 'subtotal'),
-      cfRow('investing', 'Cash from investing activities', 'subtotal'),
-      cfRow('financing', 'Cash from financing activities', 'subtotal'),
+      cfRow('operating', 'Cash from operating activities', 'subtotal', takenOut.operating),
+      cfRow('investing', 'Cash from investing activities', 'subtotal', takenOut.investing),
+      cfRow('financing', 'Cash from financing activities', 'subtotal', takenOut.financing),
+      ...cfOptional(cfRow('exchange', 'Effect of exchange rates on cash held', 'line')),
+      ...cfOptional({
+        kind: 'line',
+        key: 'onItsWay',
+        label: 'Paid between the companies and recorded by only one of them',
+        amounts: [...companies.map(() => 0n), onItsWay, onItsWay],
+      }),
       cfRow('netChange', 'Net change in cash', 'subtotal'),
       cfRow('openingCash', 'Cash at the start of the period', 'line'),
       cfRow('closingCash', 'Cash at the end of the period', 'total'),
     ];
 
-    // Equity-method associates (20%-50%): share of net profit without line-by-line consolidation
-    const associates = await Promise.all(
-      associateLinks.map(async (assoc) => {
-        const part = await this.read(assoc, span.from, span.to);
-        const of = new Map(part.accounts.map((x) => [x.id, x]));
-        let netProfit = 0n;
-        for (const [id, v] of part.net) {
-          const acc = of.get(id);
-          if (acc && PROFIT(acc)) netProfit -= v;
-        }
-        const share = (netProfit * BigInt(assoc.ownershipBp)) / 10_000n;
-        return {
-          companyId: assoc.id,
-          name: assoc.name,
-          ownershipBp: assoc.ownershipBp,
-          netProfitKobo: netProfit.toString(),
-          shareOfProfitKobo: share.toString(),
-        };
-      }),
-    );
+    let cfRows = booksRows;
+    if (rates) {
+      const amounts = (key: string) =>
+        booksRows.find((r) => r.key === key)?.amounts ?? Array.from({ length: n + 2 }, () => 0n);
+      const flow = (key: string) => at(amounts(key), rates.average);
+      const opening = at(amounts('openingCash'), rates.opening);
+      const closing = at(amounts('closingCash'), rates.closing);
+      const moved = new Map([
+        ...['operating', 'investing', 'financing', 'onItsWay'].map((k) => [k, flow(k)] as const),
+        ['openingCash', opening] as const,
+        ['closingCash', closing] as const,
+      ]);
+      const change = closing.map((x, i) => x - opening[i]!);
+      moved.set('netChange', change);
+      const exchange = change.map(
+        (x, i) =>
+          x -
+          ['operating', 'investing', 'financing', 'onItsWay'].reduce(
+            (s, k) => s + moved.get(k)![i]!,
+            0n,
+          ),
+      );
+      cfRows = booksRows
+        .filter((r) => r.key !== 'exchange')
+        .flatMap((r) => [
+          { ...r, ...(r.key ? { amounts: moved.get(r.key)! } : {}) },
+          ...(r.key === 'financing'
+            ? [
+                {
+                  kind: 'line' as const,
+                  key: 'exchange',
+                  label: 'Effect of exchange rates on cash held',
+                  amounts: exchange,
+                },
+              ]
+            : []),
+        ]);
+    }
+    // always told in naira, whatever the statements are shown in: these are the figures of the books
+    const associates = associated.shares.map((x) => {
+      const all = associatedAll.shares.find((y) => y.company.id === x.company.id)!;
+      return {
+        companyId: x.company.id,
+        name: x.company.name,
+        ownershipBp: x.company.ownershipBp,
+        ownedFrom: x.company.ownedFrom,
+        netProfitKobo: x.profit.toString(),
+        shareOfProfitKobo: x.share.toString(),
+        dividendsKobo: x.dividends.toString(),
+        /** added to what was paid for the share since it was bought */
+        addedToInvestmentKobo: (all.share - all.dividends).toString(),
+      };
+    });
 
     const json = {
       company: companies[0]!.name,
@@ -659,6 +961,8 @@ export class GroupsService {
       balanceSheet: bsRows.map(rowJson),
       cashFlow: cfRows.map(rowJson),
       associates,
+      framework,
+      translation: rates ? { ...rates, reserve: translation!.map(String) } : null,
       balanced: sheet.difference.every((d) => d === 0n),
       differences: bs.differences,
       /** sold inside the group and not a cost of the buyer yet: it may still be in their stock */
@@ -674,13 +978,23 @@ export class GroupsService {
             : 'Group profit and loss',
       subtitle: `${
         which === 'balance-sheet' ? `As at ${span.to}` : `${span.from} to ${span.to}`
-      }. ${companies.map((c) => `${c.name} ${c.ownershipBp / 100}%`).join(', ')}. Amounts in naira`,
+      }. ${companies.map((c) => `${c.name} ${c.ownershipBp / 100}%`).join(', ')}. Amounts in ${
+        rates
+          ? `${rates.currency}, at ${rates.closing} naira on the last day, ${rates.average} on average and ${rates.opening} when the year opened`
+          : 'naira'
+      }`,
       slug: `group-${which}-${span.to}`,
       ...rowDoc(
         which === 'balance-sheet' ? bsRows : which === 'cash-flow' ? cfRows : plRows,
         labels,
       ),
-      notes: json.balanced ? [] : ['WARNING: assets do not equal liabilities plus equity.'],
+      notes: [
+        ...(json.balanced ? [] : ['WARNING: assets do not equal liabilities plus equity.']),
+        ...associates.map(
+          (x) =>
+            `${x.name} is an associate, ${x.ownershipBp / 100}% owned since ${x.ownedFrom}. Its share of profit is included.`,
+        ),
+      ],
     });
     return { json, doc };
   }

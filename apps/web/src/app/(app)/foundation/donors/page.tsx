@@ -14,6 +14,7 @@ import {
 } from '@barakah/ui';
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { GivingPlans } from '@/components/foundation/giving-plans';
 import { DonorModal } from '@/components/foundation/forms';
 import { SearchBox } from '@/components/list-kit';
 import { downloadCsv, koboToPlain, showDate } from '@/lib/foundation';
@@ -168,6 +169,7 @@ export default function DonorsPage() {
           </div>
         )}
       </Card>
+      <GivingPlans />
       <DonorModal open={open} onClose={() => setOpen(false)} />
     </>
   );

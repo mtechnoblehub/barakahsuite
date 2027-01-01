@@ -85,6 +85,12 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         label: 'Bad debts',
         permission: 'accounting:payment:read',
       },
+      {
+        key: 'deposits',
+        href: '/accounting/deposits',
+        label: 'Security deposits',
+        permission: 'accounting:payment:read',
+      },
     ],
   },
   {
@@ -204,6 +210,18 @@ const GROUPS: Array<{ key: SubnavKey; label: string; tabs: AccountingTab[] }> = 
         href: '/accounting/group',
         label: 'Group of companies',
         permission: 'accounting:period:read',
+      },
+      {
+        key: 'yearEndRecords',
+        href: '/accounting/year-end-records',
+        label: 'Segments, shares & going concern',
+        permission: 'reports:report:read',
+      },
+      {
+        key: 'cashForecast',
+        href: '/accounting/cash-forecast',
+        label: 'Cash forecast',
+        permission: 'reports:report:read',
       },
       {
         key: 'memorandum',

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LEASE_PAID_IN, leaseRate } from './leases.js';
 
 const kobo = z
   .string()
@@ -112,11 +113,18 @@ export const createLeaseSchema = z
     lessorName: z.string().trim().min(2).max(200),
     commencementDate: date,
     termMonths: z.number().int().min(1).max(360),
-    initialValueKobo: kobo,
     monthlyPaymentKobo: kobo,
+    /** what the payments are worth on the first day; worked out from the rate when left out */
+    initialValueKobo: kobo.optional(),
+    annualRateBp: leaseRate.optional(),
+    paidIn: z.enum(LEASE_PAID_IN).optional(),
     notes: z.string().trim().max(1000).optional(),
   })
-  .strict();
+  .strict()
+  .refine((v) => v.initialValueKobo !== undefined || v.annualRateBp !== undefined, {
+    message: 'Give the value of the lease, or a yearly rate to work it out from',
+    path: ['initialValueKobo'],
+  });
 
 export const leasePaymentSchema = z
   .object({
@@ -169,10 +177,19 @@ export const cwipCommissionSchema = z
 export const assetRevaluationSchema = z
   .object({
     kind: z.enum(['revaluation_up', 'impairment']),
-    assetAccountId: z.string().uuid(),
+    /** the asset in the register; its depreciation follows the new value */
+    assetId: z.string().uuid().optional(),
+    /** only for something of value that is not in the register */
+    assetAccountId: z.string().uuid().optional(),
+    /** how long it will still be used; left out, the months it had left stay */
+    monthsLeft: z.number().int().min(1).max(600).optional(),
     date,
     amountKobo: kobo,
     valuer: z.string().trim().min(2).max(200),
     basis: z.string().trim().min(3).max(500),
   })
-  .strict();
+  .strict()
+  .refine((v) => Boolean(v.assetId) !== Boolean(v.assetAccountId), {
+    message: 'Choose the asset, or an account for something that is not in the asset register',
+    path: ['assetId'],
+  });

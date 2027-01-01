@@ -14,6 +14,7 @@ import { currentContext } from '../common/request-context.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { addMonths } from '../reports/statement-rows.js';
 import { WorkflowService } from '../workflow/workflow.service.js';
+import { PostingExceptionsService } from './posting-exceptions.service.js';
 import { JournalsService } from './journals.service.js';
 import type { Actor } from './sales.service.js';
 import { fail, lagosDate } from './shared.js';
@@ -40,7 +41,12 @@ export class JournalTemplatesService {
     @Inject(WorkflowService) private readonly wf: WorkflowService,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
-  ) {}
+    @Inject(PostingExceptionsService) private readonly exceptions: PostingExceptionsService,
+  ) {
+    this.exceptions.handle('journal_template', (a, id) =>
+      this.db.forTenant(a.tenantId, (tx) => this.runOne(tx, a.tenantId, id)),
+    );
+  }
   private today = () => lagosDate(this.clock.now());
 
   private async view(tx: Tx, id?: string) {
@@ -245,13 +251,27 @@ export class JournalTemplatesService {
     const problems: Array<{ id: string; message: string }> = [];
     for (const id of due) {
       try {
-        const r = await run((tx) => this.runOne(tx, tenantId, id));
+        const r = await run(async (tx) => {
+          const made = await this.runOne(tx, tenantId, id);
+          await this.exceptions.clear(tx, 'journal_template', id);
+          return made;
+        });
         created += r.created;
         posted += r.posted;
       } catch (e) {
         // one that cannot be made (an account since closed) must not stop the others
         if (!(e instanceof DomainError)) throw e;
         problems.push({ id, message: e.message });
+        const reason = e.message;
+        await run(async (tx) => {
+          const t = await this.load(tx, id);
+          await this.exceptions.report(tx, tenantId, {
+            source: 'journal_template',
+            sourceId: id,
+            title: t.name as string,
+            reason,
+          });
+        });
       }
     }
     return { created, posted, problems };

@@ -1622,6 +1622,101 @@ export class InventoryService {
     return this.getStockEntryIn(tx, entryId);
   }
 
+  /**
+   * Undoes the stock of an entry that came from something larger, at exactly the value it moved, so the books and the
+   * stores still agree. Stock that came in has to be there still, untouched. The ledger entry is reversed by the caller.
+   */
+  async undoStockEntryIn(
+    tx: Tx,
+    a: { tenantId: string; userId: string },
+    id: string,
+    on: { date: string; note: string },
+  ): Promise<string | null> {
+    const e = (await tx.query(`SELECT * FROM stock_entries WHERE id = $1`, [id])).rows[0];
+    if (!e) throw fail('STOCK_ENTRY_NOT_FOUND', 404, 'Stock entry not found');
+    const lines = (
+      await tx.query(
+        `SELECT l.*, i.name FROM stock_entry_lines l JOIN items i ON i.id = l.item_id WHERE l.stock_entry_id = $1 ORDER BY l.item_id, l.line_no`,
+        [id],
+      )
+    ).rows;
+    for (const l of lines) {
+      const qty = BigInt(l.base_quantity_milli);
+      const value = BigInt(l.value);
+      const cur = await this.lockBalance(tx, a.tenantId, l.item_id, e.warehouse_id);
+      if (qty > 0n) {
+        const layer = await tx.query(
+          `UPDATE stock_layers SET qty_remaining_milli = 0
+            WHERE source_type = 'stock_entry_line' AND source_id = $1 AND qty_remaining_milli = $2 AND qty_in_milli = $2`,
+          [l.id, qty.toString()],
+        );
+        const left = cur.quantityMilli - qty;
+        if (
+          !layer.rowCount ||
+          left < 0n ||
+          cur.value < value ||
+          (left === 0n && cur.value !== value)
+        )
+          throw fail(
+            'STOCK_USED',
+            409,
+            `Some of the ${l.name} has been sold, moved or revalued since, so this cannot be undone`,
+          );
+      } else
+        await addLayer(tx, {
+          tenantId: a.tenantId,
+          itemId: l.item_id,
+          warehouseId: e.warehouse_id,
+          date: on.date,
+          // stock that only fills a shortfall below zero is already gone
+          qtyMilli: cur.quantityMilli < 0n ? cur.quantityMilli - qty : -qty,
+          unitCost: BigInt(l.unit_cost),
+          sourceType: 'stock_entry_line',
+          sourceId: l.id,
+        });
+      const quantityMilli = cur.quantityMilli - qty;
+      const nextValue = cur.value - value;
+      await this.saveBalance(tx, l.item_id, e.warehouse_id, {
+        quantityMilli,
+        avgCost:
+          quantityMilli > 0n && nextValue > 0n
+            ? divHalfUp(nextValue * 1000n, quantityMilli)
+            : cur.avgCost,
+        value: nextValue,
+      });
+      await tx.query(
+        `INSERT INTO stock_movements
+             (id, tenant_id, item_id, warehouse_id, movement_date, quantity_milli, kind,
+              unit_cost, value, balance_qty_milli, source_type, source_id, entry_id, note, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,'cancellation',$7,$8,$9,'stock_entry',$10,$11,$12,$13)`,
+        [
+          randomUUID(),
+          a.tenantId,
+          l.item_id,
+          e.warehouse_id,
+          on.date,
+          (-qty).toString(),
+          l.unit_cost,
+          (-value).toString(),
+          quantityMilli.toString(),
+          id,
+          e.journal_entry_id,
+          on.note,
+          a.userId,
+        ],
+      );
+    }
+    await this.audit.record(tx, {
+      module: 'inventory',
+      action: 'stock_entry_undone',
+      category: 'financial',
+      entityType: 'stock_entry',
+      entityId: id,
+      summary: `Stock entry ${e.number} undone: ${on.note}`,
+    });
+    return (e.journal_entry_id as string | null) ?? null;
+  }
+
   async listStockEntries(
     tenantId: string,
     q: {

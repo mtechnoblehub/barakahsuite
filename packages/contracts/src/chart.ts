@@ -8,6 +8,16 @@ export const accountCode = z
   .trim()
   .regex(/^[0-9A-Za-z.-]{2,12}$/, 'Use 2 to 12 letters, digits, dots or dashes');
 
+/** What an account can insist every line names. */
+export const LINE_DIMENSIONS = {
+  contact: 'Customer or supplier',
+  project: 'Project',
+  fund: 'Fund',
+  branch: 'Branch',
+  department: 'Department',
+} as const;
+export type LineDimension = keyof typeof LINE_DIMENSIONS;
+
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
 /** What an account will take. Null clears a rule. */
 const accountRules = {
@@ -20,6 +30,11 @@ const accountRules = {
   /** the first and last day it may be posted to */
   validFrom: day.nullable().optional(),
   validTo: day.nullable().optional(),
+  /** what every new line on it must name */
+  requiredDimensions: z
+    .array(z.enum(Object.keys(LINE_DIMENSIONS) as [LineDimension, ...LineDimension[]]))
+    .max(5)
+    .optional(),
 };
 
 export const accountSchema = z
@@ -56,4 +71,11 @@ export const importAccountsSchema = z
   .object({ csv: z.string().min(1).max(400_000), commit: z.boolean() })
   .strict();
 
-export const setMappingSchema = z.object({ accountId: z.string().uuid() }).strict();
+export const setMappingSchema = z
+  .object({
+    accountId: z.string().uuid(),
+    /** the first day it applies; today when left out */
+    effectiveFrom: day.optional(),
+    reason: z.string().trim().min(3).max(300).optional(),
+  })
+  .strict();

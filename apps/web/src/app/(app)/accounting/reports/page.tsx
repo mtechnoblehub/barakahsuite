@@ -122,6 +122,8 @@ const OPTIONS: Record<string, readonly string[]> = {
   'balance-sheet': ['compareDate', 'branchId'],
   'trial-balance': ['view', 'category', 'compare', ...EVERY],
   'general-ledger': EVERY,
+  'receivables-ageing': ['branchId', 'currency', 'bands'],
+  'payables-ageing': ['branchId', 'currency', 'bands'],
 };
 interface Named {
   id: string;
@@ -374,6 +376,17 @@ function Reports() {
               ? [['NGN', 'Naira'], ...filters.data!.currencies.map((c): [string, string] => [c, c])]
               : [],
             'Any currency',
+          )}
+          {pickOne(
+            'bands',
+            'Late by',
+            [
+              ['7,14,30', '7, 14 and 30 days'],
+              ['15,30,60', '15, 30 and 60 days'],
+              ['30,90,180', '30, 90 and 180 days'],
+              ['90,180,365', '90, 180 and 365 days'],
+            ],
+            '30, 60 and 90 days',
           )}
           {can('reports:report:export') && (
             <div className="toolbar-end">

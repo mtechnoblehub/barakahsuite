@@ -692,7 +692,9 @@
     "project_manager": "Project Manager",
     "foundation_admin": "Foundation Admin",
     "read_only": "Read-only",
-    "staff": "Staff"
+    "staff": "Staff",
+    "auditor": "Auditor",
+    "shariah_reviewer": "Shariah Reviewer"
   },
   "subnav": {
     "sales": "Sales",
@@ -733,7 +735,10 @@
     "foreignBalances": "Foreign balances",
     "cooperative": "Cooperative",
     "groupStatements": "Group of companies",
+    "yearEndRecords": "Segments, shares & going concern",
+    "cashForecast": "Cash forecast",
     "badDebts": "Bad debts",
+    "deposits": "Security deposits",
     "recurringBills": "Recurring bills",
     "landedCosts": "Landed costs",
     "reconciliation": "Reconciliation",

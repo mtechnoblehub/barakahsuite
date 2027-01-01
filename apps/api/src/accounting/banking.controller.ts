@@ -22,6 +22,7 @@ import {
   bookQuerySchema,
   importStatementSchema,
   matchSchema,
+  matchSeveralSchema,
   reconciliationSchema,
   transferSchema,
   updateBankAccountSchema,
@@ -173,6 +174,15 @@ export class BankingController {
     @Body(new ZodValidationPipe(rangeQuery)) b: z.infer<typeof rangeQuery>,
   ) {
     return this.banking.autoMatch(actor(), id, b);
+  }
+  @Post('bank-accounts/:id/match-several')
+  @HttpCode(200)
+  @RequirePermission('accounting:bank_reconciliation:create')
+  matchSeveral(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(matchSeveralSchema)) b: z.infer<typeof matchSeveralSchema>,
+  ) {
+    return this.banking.matchSeveral(actor(), id, b);
   }
   @Get('statement-lines/:lineId/suggestions')
   @RequirePermission('accounting:bank_reconciliation:read')

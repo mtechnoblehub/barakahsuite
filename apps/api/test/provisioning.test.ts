@@ -74,6 +74,16 @@ describe('fiscal periods', () => {
   });
 });
 
+describe('signing up at the turn of the year', () => {
+  it('opens the year it already is in Nigeria', async () => {
+    const { tenantId } = await signUp('New Year Ltd', { today: new Date('2026-12-31T23:30:00Z') });
+    const r = await db.forTenant(tenantId, (tx) =>
+      tx.query(`SELECT min(start_date)::text AS s FROM fiscal_periods`),
+    );
+    expect(r.rows[0].s).toBe('2027-01-01');
+  });
+});
+
 describe('default chart', () => {
   it('has unique codes and every parent and mapping exists', () => {
     const codes = DEFAULT_CHART.map((a) => a.code);

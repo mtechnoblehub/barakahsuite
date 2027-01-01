@@ -1,3 +1,4 @@
+import { type AgeingOptions, ageingReport } from './ageing.js';
 import { EntitlementsService } from '../access/entitlements.service.js';
 import {
   assertForeign,
@@ -47,9 +48,7 @@ import {
   likePattern,
 } from './shared.js';
 import {
-  ageingBucket,
   autoAllocate,
-  BUCKETS,
   billPostingLines,
   DEFAULT_VAT_BP,
   documentTotals,
@@ -1538,101 +1537,52 @@ export class PurchasesService implements OnModuleInit {
 
   // ----------------------------------------------------------------- ageing
 
-  async ageing(tenantId: string, asOf?: string) {
+  async ageing(tenantId: string, asOf?: string, o: AgeingOptions = {}) {
     return this.db.forTenant(tenantId, async (tx) => {
       const date = asOf ?? this.today();
+      const only = [date, o.branchId ?? null, o.currency ?? null];
       const bills = (
         await tx.query(
-          `SELECT b.id, b.number, b.supplier_ref, b.bill_date::text AS issued, b.contact_id, c.name, b.due_date::text AS due, b.total - COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.bill_id=b.id AND a.created_at::date <= $1::date),0) AS outstanding FROM bills b JOIN contacts c ON c.id=b.contact_id AND c.tenant_id=b.tenant_id WHERE b.posted_at::date <= $1::date AND (b.status='posted' OR (b.status='cancelled' AND b.cancelled_at::date > $1::date))`,
-          [date],
+          `SELECT b.id, b.number, b.supplier_ref, b.bill_date::text AS issued, b.contact_id, c.name, b.due_date::text AS due, b.total - COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.bill_id=b.id AND a.created_at::date <= $1::date),0) AS outstanding
+             FROM bills b JOIN contacts c ON c.id=b.contact_id AND c.tenant_id=b.tenant_id
+            WHERE b.posted_at::date <= $1::date AND (b.status='posted' OR (b.status='cancelled' AND b.cancelled_at::date > $1::date))
+              AND ($2::uuid IS NULL OR b.branch_id = $2) AND ($3::text IS NULL OR b.currency = $3)`,
+          only,
         )
       ).rows;
-      type Row = {
-        contactId: string;
-        name: string;
-        buckets: Record<string, bigint>;
-        total: bigint;
-        credit: bigint;
-        docs: Array<{
-          id: string;
-          number: string;
-          issued: string;
-          due: string;
-          bucket: string;
-          outstanding: string;
-        }>;
-      };
-      const by = new Map<string, Row>();
-      const row = (id: string, name: string) => {
-        let r = by.get(id);
-        if (!r)
-          by.set(
-            id,
-            (r = {
-              contactId: id,
-              name,
-              buckets: Object.fromEntries(BUCKETS.map((b) => [b, 0n])),
-              total: 0n,
-              credit: 0n,
-              docs: [],
-            }),
-          );
-        return r;
-      };
-      for (const x of bills) {
-        const o = BigInt(x.outstanding);
-        if (o <= 0n) continue;
-        const r = row(x.contact_id, x.name);
-        const bucket = ageingBucket(x.due, date);
-        r.buckets[bucket]! += o;
-        r.total += o;
-        r.docs.push({
+      const PAID = `($2::uuid IS NULL OR p.branch_id = $2) AND ($3::text IS NULL OR p.currency = $3)`;
+      // a credit note from a supplier need not name a bill; then it is in naira
+      const NOTE = `($2::uuid IS NULL OR COALESCE(n.branch_id, (SELECT b.branch_id FROM bills b WHERE b.id = n.bill_id)) = $2)
+               AND ($3::text IS NULL OR COALESCE((SELECT b.currency FROM bills b WHERE b.id = n.bill_id), 'NGN') = $3)`;
+      const credit = (
+        await tx.query(
+          `SELECT s.contact_id, c.name, SUM(s.amount - s.applied) AS credit FROM (
+          SELECT p.contact_id, p.amount, COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.source_type='payment' AND a.source_id=p.id AND a.created_at::date <= $1::date),0) AS applied FROM supplier_payments p WHERE p.status='posted' AND p.expense_account_id IS NULL AND p.payment_date <= $1::date AND ${PAID}
+          UNION ALL
+          SELECT n.contact_id, n.total, COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.source_type='credit_note' AND a.source_id=n.id AND a.created_at::date <= $1::date),0) FROM supplier_credit_notes n WHERE n.status='issued' AND n.issued_at::date <= $1::date AND ${NOTE}
+          UNION ALL
+          SELECT f.contact_id, 0, f.amount FROM refunds f WHERE f.side='supplier' AND f.status='posted' AND f.refund_date <= $1::date
+             AND (($2::uuid IS NULL AND $3::text IS NULL)
+               OR EXISTS (SELECT 1 FROM supplier_payments p WHERE f.source_type='payment' AND p.id = f.source_id AND ${PAID})
+               OR EXISTS (SELECT 1 FROM supplier_credit_notes n WHERE f.source_type='supplier_credit_note' AND n.id = f.source_id AND ${NOTE}))
+        ) s JOIN contacts c ON c.id=s.contact_id GROUP BY s.contact_id, c.name HAVING SUM(s.amount - s.applied) <> 0`,
+          only,
+        )
+      ).rows;
+      return ageingReport(
+        date,
+        bills.map((x) => ({
           id: x.id,
           number: x.number ?? x.supplier_ref ?? 'Bill',
           issued: x.issued,
           due: x.due,
-          bucket,
-          outstanding: o.toString(),
-        });
-      }
-      const credit = (
-        await tx.query(
-          `SELECT s.contact_id, c.name, SUM(s.amount - s.applied) AS credit FROM (
-          SELECT p.contact_id, p.amount, COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.source_type='payment' AND a.source_id=p.id AND a.created_at::date <= $1::date),0) AS applied FROM supplier_payments p WHERE p.status='posted' AND p.expense_account_id IS NULL AND p.payment_date <= $1::date
-          UNION ALL
-          SELECT n.contact_id, n.total, COALESCE((SELECT SUM(a.amount) FROM payables_allocations a WHERE a.source_type='credit_note' AND a.source_id=n.id AND a.created_at::date <= $1::date),0) FROM supplier_credit_notes n WHERE n.status='issued' AND n.issued_at::date <= $1::date
-          UNION ALL
-          SELECT f.contact_id, 0, f.amount FROM refunds f WHERE f.side='supplier' AND f.status='posted' AND f.refund_date <= $1::date
-        ) s JOIN contacts c ON c.id=s.contact_id GROUP BY s.contact_id, c.name HAVING SUM(s.amount - s.applied) <> 0`,
-          [date],
-        )
-      ).rows;
-      for (const x of credit) row(x.contact_id, x.name).credit += BigInt(x.credit);
-      const rows = [...by.values()].sort((p, q) => p.name.localeCompare(q.name));
-      const sum = (f: (r: Row) => bigint) => rows.reduce((s, r) => s + f(r), 0n);
-      const str = (b: Record<string, bigint>) =>
-        Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.toString()]));
-      const total = sum((r) => r.total);
-      const unapplied = sum((r) => r.credit);
-      return {
-        asOf: date,
-        buckets: BUCKETS,
-        rows: rows.map((r) => ({
-          contactId: r.contactId,
-          name: r.name,
-          ...str(r.buckets),
-          total: r.total.toString(),
-          unappliedCredit: r.credit.toString(),
-          net: (r.total - r.credit).toString(),
-          documents: r.docs.sort((p, q) => p.due.localeCompare(q.due)),
+          contactId: x.contact_id,
+          name: x.name,
+          outstanding: BigInt(x.outstanding),
         })),
-        totals: {
-          ...str(Object.fromEntries(BUCKETS.map((b) => [b, sum((r) => r.buckets[b]!)]))),
-          total: total.toString(),
-          unappliedCredit: unapplied.toString(),
-          net: (total - unapplied).toString(),
-        },
-      };
+        credit.map((x) => ({ contactId: x.contact_id, name: x.name, credit: BigInt(x.credit) })),
+        o,
+      );
     });
   }
 

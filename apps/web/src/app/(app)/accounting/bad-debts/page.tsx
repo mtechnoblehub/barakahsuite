@@ -2,6 +2,7 @@
 import { Button, Money, PageHead, Stat } from '@barakah/ui';
 import { useState } from 'react';
 import { AdjustmentList, AdjustmentModal, type NewAdjustment } from '@/components/adjustments';
+import { BadDebtEstimate } from '@/components/bad-debt-estimate';
 import { useSession } from '@/lib/session';
 
 export default function BadDebtsPage() {
@@ -20,6 +21,7 @@ export default function BadDebtsPage() {
           ) : undefined
         }
       />
+      <BadDebtEstimate />
       <AdjustmentList
         group="bad_debt"
         caption="Bad debts"

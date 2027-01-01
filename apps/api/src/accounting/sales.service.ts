@@ -1,3 +1,4 @@
+import { type AgeingOptions, ageingReport } from './ageing.js';
 import { EntitlementsService } from '../access/entitlements.service.js';
 import {
   assertForeign,
@@ -19,6 +20,7 @@ import { FreeTierQuotaService } from '../billing/free-tier-quota.service.js';
 import type { z } from 'zod';
 import type {
   allocationsSchema,
+  moveAllocationSchema,
   creditNoteSchema,
   debitNoteSchema,
   invoiceSchema,
@@ -46,9 +48,7 @@ import {
   likePattern,
 } from './shared.js';
 import {
-  ageingBucket,
   autoAllocate,
-  BUCKETS,
   creditNoteLines,
   DEFAULT_VAT_BP,
   documentTotals,
@@ -1254,7 +1254,8 @@ export class SalesService implements OnModuleInit {
     if (!r) throw fail('RECEIPT_NOT_FOUND', 404, 'Receipt not found');
     const al = (
       await tx.query(
-        `SELECT a.invoice_id, a.amount, i.number FROM allocations a JOIN sales_invoices i ON i.id=a.invoice_id WHERE a.source_type='receipt' AND a.source_id=$1 ORDER BY a.created_at, a.id`,
+        `SELECT a.invoice_id, SUM(a.amount) AS amount, i.number FROM allocations a JOIN sales_invoices i ON i.id=a.invoice_id WHERE a.source_type='receipt' AND a.source_id=$1
+          GROUP BY a.invoice_id, i.number HAVING SUM(a.amount) <> 0 ORDER BY MIN(a.created_at), i.number`,
         [id],
       )
     ).rows;
@@ -1414,6 +1415,122 @@ export class SalesService implements OnModuleInit {
           contact: { id: x.contact_id, name: x.contact_name },
         })),
       };
+    });
+  }
+
+  /** Takes part of a receipt off an invoice: onto another of the customer's invoices, or back to their credit. */
+  async moveAllocation(a: Actor, id: string, i: z.infer<typeof moveAllocationSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const pre = (await tx.query(`SELECT contact_id FROM receipts WHERE id=$1`, [id])).rows[0];
+      if (!pre) throw fail('RECEIPT_NOT_FOUND', 404, 'Receipt not found');
+      await this.lockContact(tx, pre.contact_id, 'any');
+      const r = (
+        await tx.query(`SELECT *, received_date::text AS d FROM receipts WHERE id=$1 FOR UPDATE`, [
+          id,
+        ])
+      ).rows[0];
+      if (r.status === 'reversed')
+        throw fail('RECEIPT_REVERSED', 409, 'This receipt has been reversed');
+      if (r.settlement_channel === 'marketplace')
+        throw fail(
+          'MARKETPLACE_RECEIPT',
+          409,
+          'This came from a marketplace order, and stays with its own invoice',
+        );
+      const disputed = await tx.query(
+        `SELECT 1 FROM document_adjustments WHERE receipt_id=$1 AND status IN ('posted','requested')`,
+        [id],
+      );
+      if (disputed.rowCount)
+        throw fail('RECEIPT_DISPUTED', 409, 'This payment has a dispute. Settle the dispute first');
+      const from = (
+        await tx.query(
+          `SELECT number, currency, status FROM sales_invoices WHERE id=$1 AND contact_id=$2 FOR UPDATE`,
+          [i.fromInvoiceId, r.contact_id],
+        )
+      ).rows[0];
+      if (!from) throw fail('INVOICE_NOT_FOUND', 404, 'Invoice not found for this customer');
+      const to = i.toInvoiceId
+        ? (
+            await tx.query(`SELECT number, currency FROM sales_invoices WHERE id=$1`, [
+              i.toInvoiceId,
+            ])
+          ).rows[0]
+        : null;
+      if ([r, from, to].some((x) => x && x.currency !== 'NGN'))
+        throw fail(
+          'FOREIGN_CURRENCY',
+          409,
+          'A payment in another currency has its own exchange difference. Reverse the receipt and record it again',
+        );
+      const amount = BigInt(i.amount);
+      const on = BigInt(
+        (
+          await tx.query(
+            `SELECT COALESCE(SUM(amount),0) AS s FROM allocations WHERE source_type='receipt' AND source_id=$1 AND invoice_id=$2`,
+            [id, i.fromInvoiceId],
+          )
+        ).rows[0].s,
+      );
+      if (amount > on)
+        throw fail(
+          'MORE_THAN_APPLIED',
+          409,
+          `Only ${formatNaira(on)} of this receipt is on ${from.number}`,
+        );
+      let entryId: string | null = null;
+      if (!i.toInvoiceId) {
+        await ensureMapped(tx, a.tenantId, ['CUSTOMER_ADVANCES']);
+        const own = { contactId: r.contact_id as string, branchId: r.branch_id ?? undefined };
+        entryId = (
+          await this.posting.post(tx, a.tenantId, {
+            entryDate: r.d > this.today() ? r.d : this.today(),
+            sourceType: 'receipt_unapplied',
+            sourceId: randomUUID(),
+            branchId: r.branch_id ?? undefined,
+            currency: 'NGN',
+            memo: `${r.number} taken off ${from.number}: ${i.reason}`,
+            postedBy: a.userId,
+            journalType: 'J21',
+            lines: [
+              { accountKey: 'AR_CONTROL', debit: amount, ...own },
+              { accountKey: 'CUSTOMER_ADVANCES', credit: amount, ...own },
+            ],
+          })
+        ).id;
+        await tx.query(`UPDATE receipts SET advance_held = advance_held + $2 WHERE id=$1`, [
+          id,
+          amount.toString(),
+        ]);
+      }
+      // the first allocation stays as history; this one takes it away
+      await tx.query(
+        `INSERT INTO allocations (id, tenant_id, invoice_id, contact_id, source_type, source_id, amount, created_by, entry_id) VALUES ($1,$2,$3,$4,'receipt',$5,$6,$7,$8)`,
+        [
+          randomUUID(),
+          a.tenantId,
+          i.fromInvoiceId,
+          r.contact_id,
+          id,
+          (-amount).toString(),
+          a.userId,
+          entryId,
+        ],
+      );
+      if (i.toInvoiceId)
+        await this.allocate(tx, a, r.contact_id, 'receipt', id, [
+          { invoiceId: i.toInvoiceId, amount },
+        ]);
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'receipt_moved',
+        category: 'financial',
+        entityType: 'receipt',
+        entityId: id,
+        summary: `${formatNaira(amount)} of ${r.number} moved from ${from.number} to ${to ? to.number : 'credit'}: ${i.reason}`,
+        changes: { amount: { from: null, to: amount.toString() } },
+      });
+      return this.receiptIn(tx, id);
     });
   }
 
@@ -1755,104 +1872,67 @@ export class SalesService implements OnModuleInit {
 
   // ----------------------------------------------------------------- ageing
 
-  async ageing(tenantId: string, asOf?: string) {
+  /** Says what an ageing report was narrowed to, for the exported copy. */
+  async ageingFilters(tenantId: string, o: AgeingOptions) {
+    const branch = o.branchId
+      ? await this.db.forTenant(
+          tenantId,
+          async (tx) =>
+            (await tx.query(`SELECT name FROM branches WHERE id=$1`, [o.branchId])).rows[0]
+              ?.name as string | undefined,
+        )
+      : undefined;
+    return [branch && `Branch: ${branch}`, o.currency && `Recorded in ${o.currency}`]
+      .filter(Boolean)
+      .join('. ');
+  }
+
+  async ageing(tenantId: string, asOf?: string, o: AgeingOptions = {}) {
     return this.db.forTenant(tenantId, async (tx) => {
       const date = asOf ?? this.today();
+      const only = [date, o.branchId ?? null, o.currency ?? null];
       const inv = (
         await tx.query(
           `SELECT i.id, i.number, i.issue_date::text AS issued, i.contact_id, c.name AS contact_name, i.due_date::text AS due,
                   i.total - COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.invoice_id=i.id AND a.created_at::date <= $1::date),0) AS outstanding
              FROM sales_invoices i JOIN contacts c ON c.id=i.contact_id AND c.tenant_id=i.tenant_id
-            WHERE i.issued_at::date <= $1::date AND (i.status = 'issued' OR (i.status = 'cancelled' AND i.cancelled_at::date > $1::date))`,
-          [date],
+            WHERE i.issued_at::date <= $1::date AND (i.status = 'issued' OR (i.status = 'cancelled' AND i.cancelled_at::date > $1::date))
+              AND ($2::uuid IS NULL OR i.branch_id = $2) AND ($3::text IS NULL OR i.currency = $3)`,
+          only,
         )
       ).rows;
-      type Row = {
-        contactId: string;
-        name: string;
-        buckets: Record<string, bigint>;
-        total: bigint;
-        credit: bigint;
-        docs: Array<{
-          id: string;
-          number: string;
-          issued: string;
-          due: string;
-          bucket: string;
-          outstanding: string;
-        }>;
-      };
-      const byContact = new Map<string, Row>();
-      const row = (id: string, name: string): Row => {
-        let r = byContact.get(id);
-        if (!r) {
-          r = {
-            contactId: id,
-            name,
-            buckets: Object.fromEntries(BUCKETS.map((b) => [b, 0n])),
-            total: 0n,
-            credit: 0n,
-            docs: [],
-          };
-          byContact.set(id, r);
-        }
-        return r;
-      };
-      for (const x of inv) {
-        const o = BigInt(x.outstanding);
-        if (o <= 0n) continue;
-        const r = row(x.contact_id, x.contact_name);
-        const bucket = ageingBucket(x.due, date);
-        r.buckets[bucket]! += o;
-        r.total += o;
-        r.docs.push({
+      // Customer credit: money received or credited that has not been applied to an invoice.
+      const RECEIPT = `($2::uuid IS NULL OR r.branch_id = $2) AND ($3::text IS NULL OR r.currency = $3)`;
+      const NOTE = `($2::uuid IS NULL OR COALESCE(n.branch_id, i.branch_id) = $2) AND ($3::text IS NULL OR i.currency = $3)`;
+      const credit = (
+        await tx.query(
+          `SELECT s.contact_id, c.name, SUM(s.amount - s.applied) AS credit FROM (
+              SELECT r.contact_id, r.amount, COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='receipt' AND a.source_id=r.id AND a.created_at::date <= $1::date),0) AS applied FROM receipts r WHERE r.status = 'posted' AND r.received_date <= $1::date AND ${RECEIPT}
+              UNION ALL
+              SELECT n.contact_id, n.total, COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='credit_note' AND a.source_id=n.id AND a.created_at::date <= $1::date),0) FROM credit_notes n JOIN sales_invoices i ON i.id = n.invoice_id WHERE n.status='issued' AND n.issued_at::date <= $1::date AND ${NOTE}
+              UNION ALL
+              SELECT f.contact_id, 0, f.amount FROM refunds f WHERE f.side='customer' AND f.status='posted' AND f.refund_date <= $1::date
+                 AND (($2::uuid IS NULL AND $3::text IS NULL)
+                   OR EXISTS (SELECT 1 FROM receipts r WHERE f.source_type='receipt' AND r.id = f.source_id AND ${RECEIPT})
+                   OR EXISTS (SELECT 1 FROM credit_notes n JOIN sales_invoices i ON i.id = n.invoice_id WHERE f.source_type='credit_note' AND n.id = f.source_id AND ${NOTE}))
+           ) s JOIN contacts c ON c.id = s.contact_id GROUP BY s.contact_id, c.name HAVING SUM(s.amount - s.applied) <> 0`,
+          only,
+        )
+      ).rows;
+      return ageingReport(
+        date,
+        inv.map((x) => ({
           id: x.id,
           number: x.number,
           issued: x.issued,
           due: x.due,
-          bucket,
-          outstanding: o.toString(),
-        });
-      }
-      // Customer credit: money received or credited that has not been applied to an invoice.
-      const credit = (
-        await tx.query(
-          `SELECT s.contact_id, c.name, SUM(s.amount - s.applied) AS credit FROM (
-              SELECT r.contact_id, r.amount, COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='receipt' AND a.source_id=r.id AND a.created_at::date <= $1::date),0) AS applied FROM receipts r WHERE r.status = 'posted' AND r.received_date <= $1::date
-              UNION ALL
-              SELECT n.contact_id, n.total, COALESCE((SELECT SUM(a.amount) FROM allocations a WHERE a.source_type='credit_note' AND a.source_id=n.id AND a.created_at::date <= $1::date),0) FROM credit_notes n WHERE n.status='issued' AND n.issued_at::date <= $1::date
-              UNION ALL
-              SELECT f.contact_id, 0, f.amount FROM refunds f WHERE f.side='customer' AND f.status='posted' AND f.refund_date <= $1::date
-           ) s JOIN contacts c ON c.id = s.contact_id GROUP BY s.contact_id, c.name HAVING SUM(s.amount - s.applied) <> 0`,
-          [date],
-        )
-      ).rows;
-      for (const x of credit) row(x.contact_id, x.name).credit += BigInt(x.credit);
-      const rows = [...byContact.values()].sort((p, q) => p.name.localeCompare(q.name));
-      const sum = (f: (r: Row) => bigint) => rows.reduce((s, r) => s + f(r), 0n);
-      const str = (b: Record<string, bigint>) =>
-        Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.toString()]));
-      const total = sum((r) => r.total);
-      const unapplied = sum((r) => r.credit);
-      return {
-        asOf: date,
-        buckets: BUCKETS,
-        rows: rows.map((r) => ({
-          contactId: r.contactId,
-          name: r.name,
-          ...str(r.buckets),
-          total: r.total.toString(),
-          unappliedCredit: r.credit.toString(),
-          net: (r.total - r.credit).toString(),
-          documents: r.docs.sort((p, q) => p.due.localeCompare(q.due)),
+          contactId: x.contact_id,
+          name: x.contact_name,
+          outstanding: BigInt(x.outstanding),
         })),
-        totals: {
-          ...str(Object.fromEntries(BUCKETS.map((b) => [b, sum((r) => r.buckets[b]!)]))),
-          total: total.toString(),
-          unappliedCredit: unapplied.toString(),
-          net: (total - unapplied).toString(),
-        },
-      };
+        credit.map((x) => ({ contactId: x.contact_id, name: x.name, credit: BigInt(x.credit) })),
+        o,
+      );
     });
   }
 }

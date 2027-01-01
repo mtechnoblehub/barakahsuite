@@ -692,7 +692,9 @@
     "project_manager": "Manajan ayyuka",
     "foundation_admin": "Mai gudanar da gidauniya",
     "read_only": "Mai dubawa kawai",
-    "staff": "Ma'aikaci"
+    "staff": "Ma'aikaci",
+    "auditor": "Mai binciken kuɗi",
+    "shariah_reviewer": "Mai duba bin Shari’a"
   },
   "subnav": {
     "sales": "Tallace-tallace",
@@ -733,7 +735,10 @@
     "foreignBalances": "Kuɗin ƙasashen waje",
     "cooperative": "Ƙungiyar haɗin gwiwa",
     "groupStatements": "Rukunin kamfanoni",
+    "yearEndRecords": "Sassa, hannun jari da dorewar kasuwanci",
+    "cashForecast": "Hasashen kuɗi",
     "badDebts": "Basussukan da ba a biya ba",
+    "deposits": "Kudin ajiya na tabbaci",
     "recurringBills": "Takardun kuɗi masu maimaitawa",
     "landedCosts": "Kuɗin shigo da kaya",
     "reconciliation": "Daidaita littattafai",

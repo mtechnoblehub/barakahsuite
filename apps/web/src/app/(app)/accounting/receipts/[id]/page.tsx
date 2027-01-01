@@ -32,6 +32,7 @@ import {
   type NewAdjustment,
   useAdjustments,
 } from '@/components/adjustments';
+import { ActionForm, type FormAction } from '@/components/action-form';
 import { CreditRefund } from '@/components/credit-refund';
 import { ReceiptPrintButton } from '@/components/receipt-print';
 
@@ -48,10 +49,15 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
   const open = useApi<{ invoices: InvoiceRow[] }>(
     '/accounting/invoices',
     { contactId: q.data?.contact.id, limit: 100 },
-    { enabled: hasLeft && can('accounting:payment:create') },
+    {
+      enabled:
+        (hasLeft && can('accounting:payment:create')) ||
+        (q.data?.status !== 'reversed' && can('accounting:payment:approve')),
+    },
   );
   const [invoiceId, setInvoiceId] = useState('');
   const [amount, setAmount] = useState('');
+  const [moving, setMoving] = useState<FormAction | null>(null);
   const [reverseOpen, setReverseOpen] = useState(false);
   const [reverseReason, setReverseReason] = useState('');
   const act = useSubmit();
@@ -70,6 +76,33 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
   const owing = (open.data?.invoices ?? []).filter((i) =>
     ['submitted', 'partially_paid', 'overdue'].includes(i.status),
   );
+  const move = (from: Receipt['allocations'][number]): FormAction => ({
+    title: `Move money off invoice ${from.invoice}`,
+    intro: `${formatNaira(from.amount)} of this receipt is on invoice ${from.invoice}. What you move off is owed again there.`,
+    path: `/accounting/receipts/${r.id}/move`,
+    extra: { fromInvoiceId: from.invoiceId },
+    submit: 'Move it',
+    done: 'Receipt moved',
+    fields: [
+      {
+        name: 'toInvoiceId',
+        label: 'Move it to',
+        kind: 'select',
+        optional: true,
+        hint: 'Choose None to keep the money as the customer’s credit.',
+        options: owing
+          .filter((i) => i.id !== from.invoiceId)
+          .map((i) => ({ value: i.id, label: `${i.number}, owing ${formatNaira(i.outstanding)}` })),
+      },
+      {
+        name: 'amount',
+        label: 'Amount (₦)',
+        kind: 'money',
+        value: formatNaira(from.amount, { symbol: false }),
+      },
+      { name: 'reason', label: 'Reason', min: 3 },
+    ],
+  });
   const chosen = owing.find((i) => i.id === invoiceId);
   const kobo = parseNairaToKobo(amount);
   const max = chosen
@@ -244,7 +277,19 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
                 <Link className="link" href={`/accounting/invoices/${a.invoiceId}`}>
                   Invoice {a.invoice}
                 </Link>
-                <Money kobo={a.amount} />
+                <span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
+                  <Money kobo={a.amount} />
+                  {!isReversed && !r.foreign && can('accounting:payment:approve') && (
+                    <Button
+                      small
+                      variant="ghost"
+                      aria-label={`Move money off invoice ${a.invoice}`}
+                      onClick={() => setMoving(move(a))}
+                    >
+                      Move
+                    </Button>
+                  )}
+                </span>
               </li>
             ))}
           </ul>
@@ -316,6 +361,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
         </Card>
       )}
       <DocumentAdjustments rows={adjustments.data?.adjustments ?? []} />
+      {moving && <ActionForm action={moving} onClose={() => setMoving(null)} />}
       {disputing && <AdjustmentModal of={disputing} onClose={() => setDisputing(null)} />}
       {!isReversed && (
         <CreditRefund

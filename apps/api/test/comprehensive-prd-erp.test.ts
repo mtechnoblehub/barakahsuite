@@ -107,7 +107,7 @@ describe('Comprehensive PRD — Global Search, Documents, Budgeting, QHSE & Full
       date: today,
       memo: 'Operations utilities spend',
       lines: [
-        { accountId: expenseAcc.id, debit: '2500000' },
+        { accountId: expenseAcc.id, debit: '2500000', departmentId: dept.body.id },
         { accountId: cashOrAssetAcc.id, credit: '2500000' },
       ],
     }).expect(201);

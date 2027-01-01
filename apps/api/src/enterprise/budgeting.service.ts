@@ -43,12 +43,23 @@ export class BudgetingService {
                     b.category_label, b.budget_amount_kobo::text, b.revision_no, b.status, b.notes,
                     b.approved_at::text, b.created_at::text,
                     COALESCE((
-                      SELECT SUM(jl.debit)
+                      -- what the department spent or earned: reversals and refunds come off, and closing a year is neither
+                      SELECT SUM(CASE WHEN a.type IN ('expense', 'asset') THEN jl.debit - jl.credit ELSE jl.credit - jl.debit END)
                         FROM journal_lines jl
                         JOIN journal_entries je ON je.id = jl.entry_id
                        WHERE jl.account_id = b.account_id
                          AND je.entry_date BETWEEN bp.start_date AND bp.end_date
-                    ), 0)::text AS actual_amount_kobo
+                         AND je.source_type <> 'year_end_close'
+                         AND (jl.department_id = b.department_id OR (jl.department_id IS NULL AND EXISTS (
+                               SELECT 1 FROM entry_departments ed
+                                WHERE ed.source_type = je.source_type AND ed.source_id = je.source_id AND ed.department_id = b.department_id)))
+                    ), 0)::text AS actual_amount_kobo,
+                    -- promised and not paid yet: once it is paid it is in what was spent
+                    COALESCE((
+                      SELECT SUM(r.amount) FROM requisitions r JOIN workflow_instances w ON w.id = r.workflow_id
+                       WHERE w.state = 'approved' AND r.paid_at IS NULL AND r.department_id = b.department_id AND r.account_id = b.account_id
+                         AND COALESCE(r.needed_by, r.created_at::date) BETWEEN bp.start_date AND bp.end_date
+                    ), 0)::text AS committed_amount_kobo
                FROM department_budgets b
                JOIN budget_periods bp ON bp.id = b.period_id
                JOIN departments d ON d.id = b.department_id
@@ -61,6 +72,7 @@ export class BudgetingService {
 
       let totalBudget = 0n;
       let totalActual = 0n;
+      let totalCommitted = 0n;
       const enriched = budgets.map((row) => {
         const budget = BigInt(row.budget_amount_kobo as string);
         const actual = BigInt(row.actual_amount_kobo as string);
@@ -68,10 +80,13 @@ export class BudgetingService {
         const utilizationPct =
           budget > 0n ? Math.round((Number(actual) / Number(budget)) * 1000) / 10 : 0;
         totalBudget += budget;
+        const committed = BigInt(row.committed_amount_kobo as string);
         totalActual += actual;
+        totalCommitted += committed;
         return {
           ...row,
           variance_kobo: variance.toString(),
+          available_kobo: (variance - committed).toString(),
           utilization_pct: utilizationPct,
         };
       });
@@ -87,8 +102,22 @@ export class BudgetingService {
         [activePeriodId],
       );
 
+      // approved requests that no budget line holds: no account was given, or nothing was budgeted for it
+      const { rows: loose } = activePeriodId
+        ? await tx.query(
+            `SELECT r.id, r.number, r.title, r.amount::text AS amount_kobo, d.name AS department_name, a.code || ' ' || a.name AS account_name
+               FROM requisitions r JOIN workflow_instances w ON w.id = r.workflow_id JOIN budget_periods bp ON bp.id = $1
+               LEFT JOIN departments d ON d.id = r.department_id LEFT JOIN accounts a ON a.id = r.account_id
+              WHERE w.state = 'approved' AND r.paid_at IS NULL AND COALESCE(r.needed_by, r.created_at::date) BETWEEN bp.start_date AND bp.end_date
+                AND NOT EXISTS (SELECT 1 FROM department_budgets b WHERE b.period_id = bp.id AND b.department_id = r.department_id AND b.account_id = r.account_id)
+              ORDER BY r.created_at LIMIT 100`,
+            [activePeriodId],
+          )
+        : { rows: [] };
+
       return {
         activePeriodId,
+        unbudgetedCommitments: loose,
         periods,
         departments,
         accounts,
@@ -98,6 +127,8 @@ export class BudgetingService {
           budgetAmountKobo: totalBudget.toString(),
           actualAmountKobo: totalActual.toString(),
           varianceKobo: (totalBudget - totalActual).toString(),
+          committedAmountKobo: totalCommitted.toString(),
+          availableKobo: (totalBudget - totalActual - totalCommitted).toString(),
           utilizationPct:
             totalBudget > 0n
               ? Math.round((Number(totalActual) / Number(totalBudget)) * 1000) / 10

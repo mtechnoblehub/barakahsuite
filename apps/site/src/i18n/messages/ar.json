@@ -465,6 +465,15 @@
       "createContact": "أنشئ عميلًا أو مورّدًا",
       "listPayments": "اعرض المدفوعات المستلمة",
       "getPayment": "دفعة واحدة والفواتير التي سدّدتها",
+      "createJournal": "أنشئ مسودة قيد. أرسل ترويسة Idempotency-Key حتى لا يُسجَّل القيد المكرر مرتين",
+      "submitJournal": "أرسل القيد ليوافق عليه شخص آخر",
+      "postJournal": "رحّل قيدًا تمت الموافقة عليه",
+      "getJournal": "قيد واحد وحالته",
+      "listEntries": "اعرض قيود الدفاتر، الأحدث أولًا",
+      "getEntry": "قيد واحد مع بنوده",
+      "reverseEntry": "اعكس قيدًا",
+      "listBalances": "رصيد كل حساب في يوم محدد",
+      "getStatement": "قائمة مالية: trial-balance أو profit-and-loss أو balance-sheet أو cash-flow أو changes-in-equity",
       "note": "التفاصيل حقلًا بحقل، مع أشكال الطلب والاستجابة، موجودة في <link>وصف OpenAPI</link>. استورده في Postman أو Insomnia أو مولّد شيفرة."
     },
     "webhooks": {

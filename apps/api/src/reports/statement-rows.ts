@@ -43,6 +43,28 @@ const line = (a: Acc, amounts: bigint[]): Row => ({
   amounts,
 });
 
+// ------------------------------------------------------ the framework chosen
+
+/** How a framework sets out its statements. `standard` is the plain layout of a business that follows none. */
+export type Layout = 'standard' | 'ifrs' | 'ifrs18' | 'aaoifi';
+export const layoutOf = (framework: string | null | undefined): Layout =>
+  framework === 'ifrs_18'
+    ? 'ifrs18'
+    : framework === 'aaoifi'
+      ? 'aaoifi'
+      : framework === 'simplified_cash'
+        ? 'standard'
+        : 'ifrs';
+
+/** Accounts the layouts have to tell apart, though their class is the same as others'. */
+export interface Special {
+  /** income and losses of investments, which IFRS 18 keeps out of operating profit */
+  investing: ReadonlySet<string>;
+  /** money of investment account holders and its reserves, which AAOIFI shows between debts and equity */
+  quasiEquity: ReadonlySet<string>;
+}
+const NONE: Special = { investing: new Set(), quasiEquity: new Set() };
+
 // --------------------------------------------------------- profit and loss
 
 /** Which part of the profit and loss an account's class belongs to. Anything unknown is ordinary trading. */
@@ -50,9 +72,10 @@ const PL_PART: Record<string, string> = {
   contra_revenue: 'deductions',
   other_income: 'other',
   other_expense: 'other',
-  finance_cost: 'other',
+  finance_cost: 'finance',
+  associates: 'associates',
   tax_expense: 'tax',
-  zakah_expense: 'tax',
+  zakah_expense: 'zakah',
   cogs: 'cost',
   selling: 'selling',
   technology: 'selling',
@@ -61,9 +84,30 @@ const PL_PART: Record<string, string> = {
 };
 const plPart = (a: Acc) => PL_PART[a.subtype] ?? (a.type === 'income' ? 'revenue' : 'admin');
 
-export function profitRows(accounts: Acc[], n: number) {
+/**
+ * `discontinued` is what the parts of the business being given up made in each account. It leaves the lines and comes
+ * back as one figure after tax, so the profit at the end stays the same.
+ */
+export function profitRows(
+  all: Acc[],
+  n: number,
+  o: { layout?: Layout; special?: Special; discontinued?: Acc[] } = {},
+) {
+  const layout = o.layout ?? 'standard';
+  const special = o.special ?? NONE;
+  const left = new Map((o.discontinued ?? []).map((a) => [a.id, a.net]));
+  const isPl = (a: Acc) => a.type === 'income' || a.type === 'expense';
+  const gone = neg(
+    total(
+      (o.discontinued ?? []).filter(isPl).map((a) => a.net),
+      n,
+    ),
+  );
   const pl = byCode(
-    accounts.filter((a) => (a.type === 'income' || a.type === 'expense') && some(a.net)),
+    all
+      .filter(isPl)
+      .map((a) => (left.has(a.id) ? { ...a, net: sub(a.net, left.get(a.id)!) } : a))
+      .filter((a) => some(a.net)),
   );
   const part = (name: string) => pl.filter((a) => plPart(a) === name);
   /** as income: a credit adds */
@@ -74,8 +118,19 @@ export function profitRows(accounts: Acc[], n: number) {
       rows.map((r) => r.amounts!),
       n,
     );
+  const section = (label: string, rows: Row[], key: string, totalLabel: string): Row[] =>
+    rows.length
+      ? [
+          { kind: 'heading', label },
+          ...rows,
+          { kind: 'subtotal', key, label: totalLabel, amounts: sum(rows) },
+        ]
+      : [];
 
-  const revenue = earned(part('revenue'));
+  const revenueAccounts = part('revenue');
+  const islamic =
+    layout === 'aaoifi' ? revenueAccounts.filter((a) => a.subtype === 'islamic_income') : [];
+  const revenue = earned(revenueAccounts);
   const deductions = earned(part('deductions'));
   const cost = spent(part('cost'));
   const groups = [
@@ -84,24 +139,42 @@ export function profitRows(accounts: Acc[], n: number) {
     { label: 'Depreciation, amortisation and impairment', rows: spent(part('depreciation')) },
     { label: 'Other operating costs', rows: spent(part('otherOperating')) },
   ].filter((g) => g.rows.length);
-  const other = earned(part('other'));
-  const tax = spent(part('tax'));
+  const otherAccounts = part('other');
+  const invested = (a: Acc) =>
+    layout !== 'standard' && layout !== 'ifrs' && special.investing.has(a.id);
+  const investing = earned(otherAccounts.filter(invested));
+  const other = earned(otherAccounts.filter((a) => !invested(a)));
+  const associates = earned(part('associates'));
+  const finance = earned(part('finance'));
+  const taxOnly = spent(part('tax'));
+  const zakah = spent(part('zakah'));
 
   const gross = sum(revenue);
   const netRevenue = add(gross, sum(deductions));
   const costTotal = sum(cost);
   const grossProfit = sub(netRevenue, costTotal);
   const operatingExpenses = sum(groups.flatMap((g) => g.rows));
-  const operatingProfit = sub(grossProfit, operatingExpenses);
-  const otherTotal = sum(other);
-  const beforeTax = add(operatingProfit, otherTotal);
-  const taxTotal = sum(tax);
-  const netProfit = sub(beforeTax, taxTotal);
-  const ebitda = add(operatingProfit, sum(spent(part('depreciation'))));
+  const trading = sub(grossProfit, operatingExpenses);
+  // IFRS 18 leaves nothing between operating profit and the investing and financing parts
+  const operatingProfit = layout === 'ifrs18' ? add(trading, sum(other)) : trading;
+  const outside = [...investing, ...associates, ...finance];
+  const beforeTax = add(add(trading, sum(other)), sum(outside));
+  const taxTotal = add(sum(taxOnly), sum(zakah));
+  const continuing = sub(beforeTax, taxTotal);
+  const netProfit = add(continuing, gone);
+  const depreciation = sum(spent(part('depreciation')));
+  const ebitda = add(operatingProfit, depreciation);
 
-  const rows: Row[] = [
+  const operating: Row[] = [
     { kind: 'heading', label: 'Revenue' },
-    ...revenue,
+    ...(islamic.length
+      ? ([
+          { kind: 'subheading', label: 'Income from Islamic financing and investment' },
+          ...earned(islamic),
+          { kind: 'subheading', label: 'Income from trade and services' },
+          ...earned(revenueAccounts.filter((a) => a.subtype !== 'islamic_income')),
+        ] as Row[])
+      : revenue),
     { kind: 'subtotal', key: 'grossRevenue', label: 'Gross revenue', amounts: gross },
     ...(deductions.length
       ? ([
@@ -122,27 +195,93 @@ export function profitRows(accounts: Acc[], n: number) {
       label: 'Total operating expenses',
       amounts: operatingExpenses,
     },
-    { kind: 'total', key: 'operatingProfit', label: 'Operating profit', amounts: operatingProfit },
-    ...(other.length
+  ];
+  const operatingRow: Row = {
+    kind: 'total',
+    key: 'operatingProfit',
+    label: 'Operating profit',
+    amounts: operatingProfit,
+  };
+  const beforeTaxRow = (label: string): Row => ({
+    kind: 'total',
+    key: 'profitBeforeTax',
+    label,
+    amounts: beforeTax,
+  });
+  const otherSection = (rows: Row[]) =>
+    section('Other income and expenses', rows, 'other', 'Other income less expenses');
+  const investSection = (label: string) =>
+    section(label, [...investing, ...associates], 'investing', 'Result from investing');
+  const financeSection = section('Financing', finance, 'financing', 'Result from financing');
+  const middle: Record<Layout, () => Row[]> = {
+    standard: () => [
+      operatingRow,
+      ...otherSection(byRowCode([...other, ...associates, ...finance])),
+      beforeTaxRow('Profit before tax and Zakah'),
+    ],
+    ifrs: () => [
+      operatingRow,
+      ...otherSection(other),
+      ...section('Finance costs', finance, 'financing', 'Net finance costs'),
+      ...section('Associates', associates, 'associates', 'Share of the profit of associates'),
+      beforeTaxRow('Profit before tax and Zakah'),
+    ],
+    ifrs18: () => [
+      ...otherSection(other),
+      operatingRow,
+      ...investSection('Investing'),
+      {
+        kind: 'total',
+        key: 'beforeFinancing',
+        label: 'Profit before financing and income tax',
+        amounts: sub(beforeTax, sum(finance)),
+      },
+      ...financeSection,
+      beforeTaxRow('Profit before tax and Zakah'),
+    ],
+    aaoifi: () => [
+      operatingRow,
+      ...investSection('Income from investments'),
+      ...otherSection(other),
+      ...section('Return to financiers', finance, 'financing', 'Total return to financiers'),
+      beforeTaxRow('Net income before Zakah and tax'),
+    ],
+  };
+  const taxes: Row[] =
+    layout === 'aaoifi'
+      ? [
+          ...section('Zakah', zakah, 'zakah', 'Total Zakah'),
+          ...section('Tax', taxOnly, 'tax', 'Total tax'),
+        ]
+      : taxOnly.length + zakah.length
+        ? [{ kind: 'heading', label: 'Tax and Zakah' }, ...byRowCode([...taxOnly, ...zakah])]
+        : [];
+  const rows: Row[] = [
+    ...operating,
+    ...middle[layout](),
+    ...taxes,
+    ...(o.discontinued?.length
       ? ([
-          { kind: 'heading', label: 'Other income and expenses' },
-          ...other,
           {
-            kind: 'subtotal',
-            key: 'other',
-            label: 'Other income less expenses',
-            amounts: otherTotal,
+            kind: 'total',
+            key: 'continuing',
+            label: 'Profit from the operations that continue',
+            amounts: continuing,
+          },
+          {
+            kind: 'line',
+            key: 'discontinued',
+            label: 'Result of discontinued operations, after tax',
+            amounts: gone,
           },
         ] as Row[])
       : []),
     {
       kind: 'total',
-      key: 'profitBeforeTax',
-      label: 'Profit before tax and Zakah',
-      amounts: beforeTax,
+      key: 'netProfit',
+      label: layout === 'aaoifi' ? 'Net income' : 'Net profit',
+      amounts: netProfit,
     },
-    ...(tax.length ? ([{ kind: 'heading', label: 'Tax and Zakah' }, ...tax] as Row[]) : []),
-    { kind: 'total', key: 'netProfit', label: 'Net profit', amounts: netProfit },
   ];
   /** percent of net revenue with one decimal, or null without revenue */
   const margin = (xs: bigint[]) =>
@@ -156,6 +295,10 @@ export function profitRows(accounts: Acc[], n: number) {
   return {
     rows,
     netProfit,
+    continuing,
+    discontinued: gone,
+    /** EBITDA back to operating profit, as a measure of management's own has to be explained */
+    bridge: { operatingProfit, depreciation, ebitda },
     measures: {
       grossMargin: margin(grossProfit),
       operatingMargin: margin(operatingProfit),
@@ -164,6 +307,8 @@ export function profitRows(accounts: Acc[], n: number) {
     },
   };
 }
+const byRowCode = (xs: Row[]) =>
+  [...xs].sort((a, b) => ((a.code ?? '') < (b.code ?? '') ? -1 : a.code === b.code ? 0 : 1));
 
 // ----------------------------------------------------------- balance sheet
 
@@ -185,7 +330,14 @@ export const isCurrent = (a: Pick<Acc, 'subtype' | 'term'>) =>
  * `thisYear` is the profit of the financial year each column falls in, so far. What earlier years made and nobody has
  * closed yet is shown apart. Neither is posted anywhere: closing the year does that once.
  */
-export function balanceRows(accounts: Acc[], thisYear: bigint[], n: number, branch = false) {
+export function balanceRows(
+  accounts: Acc[],
+  thisYear: bigint[],
+  n: number,
+  branch = false,
+  o: { layout?: Layout; special?: Special } = {},
+) {
+  const quasiIds = o.layout === 'aaoifi' ? (o.special ?? NONE).quasiEquity : NONE.quasiEquity;
   const live = byCode(accounts.filter((a) => some(a.net)));
   const pick = (type: AccountType, current?: boolean) =>
     live
@@ -200,7 +352,12 @@ export function balanceRows(accounts: Acc[], thisYear: bigint[], n: number, bran
   const fixedAssets = pick('asset', false);
   const currentLiabilities = pick('liability', true);
   const longLiabilities = pick('liability', false);
-  const equity = pick('equity');
+  const equity = live
+    .filter((a) => a.type === 'equity' && !quasiIds.has(a.id))
+    .map((a) => line(a, neg(a.net)));
+  const quasi = live
+    .filter((a) => a.type === 'equity' && quasiIds.has(a.id))
+    .map((a) => line(a, neg(a.net)));
   const earnings = neg(
     total(
       live.filter((a) => a.type === 'income' || a.type === 'expense').map((a) => a.net),
@@ -211,8 +368,9 @@ export function balanceRows(accounts: Acc[], thisYear: bigint[], n: number, bran
   const assets = add(sum(currentAssets), sum(fixedAssets));
   const liabilities = add(sum(currentLiabilities), sum(longLiabilities));
   const equityTotal = add(sum(equity), earnings);
-  const other = sub(sub(assets, liabilities), equityTotal);
-  const totalRight = add(add(liabilities, equityTotal), branch ? other : zero(n));
+  const held = add(liabilities, sum(quasi));
+  const other = sub(sub(assets, held), equityTotal);
+  const totalRight = add(add(held, equityTotal), branch ? other : zero(n));
 
   const block = (label: string, rows: Row[], key: string, totalLabel: string): Row[] =>
     rows.length
@@ -241,7 +399,19 @@ export function balanceRows(accounts: Acc[], thisYear: bigint[], n: number, bran
       'Total non-current liabilities',
     ),
     { kind: 'subtotal', key: 'liabilities', label: 'Total liabilities', amounts: liabilities },
-    { kind: 'heading', label: 'Equity and funds' },
+    ...(quasi.length
+      ? ([
+          { kind: 'heading', label: 'Quasi-equity' },
+          ...quasi,
+          {
+            kind: 'subtotal',
+            key: 'quasiEquity',
+            label: 'Total equity of investment account holders',
+            amounts: sum(quasi),
+          },
+        ] as Row[])
+      : []),
+    { kind: 'heading', label: quasi.length ? 'Owners’ equity and funds' : 'Equity and funds' },
     ...equity,
     ...(some(earlier)
       ? ([

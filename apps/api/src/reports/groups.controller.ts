@@ -29,12 +29,23 @@ import { ReportOutput } from './reports.service.js';
 const Id = () => Param('id', new ParseUUIDPipe());
 const body = <T extends z.ZodType>(s: T) => Body(new ZodValidationPipe(s));
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD');
+const rate = z
+  .string()
+  .regex(/^\d{1,10}(\.\d{1,8})?$/, 'Enter a rate above zero, with at most 8 decimals');
 const query = z
   .object({
     from: day.optional(),
     to: day.optional(),
     statement: z.enum(['profit-and-loss', 'balance-sheet', 'cash-flow']).default('profit-and-loss'),
     format: z.enum(['json', 'xlsx', 'pdf']).optional(),
+    /** another currency to show them in; the rates are the naira for one unit, from the saved ones when left out */
+    currency: z
+      .string()
+      .regex(/^[A-Z]{3}$/)
+      .optional(),
+    closing: rate.optional(),
+    average: rate.optional(),
+    opening: rate.optional(),
   })
   .strict();
 

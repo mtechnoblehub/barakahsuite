@@ -76,6 +76,12 @@ export class V2ExtrasController {
     return this.svc.createSnapshot(actor(), body);
   }
 
+  @Get('v2-extras/snapshots/:id')
+  @RequirePermission('reports:report:read')
+  snapshot(@Param('id', uuid) id: string) {
+    return this.svc.snapshot(actor().tenantId, id);
+  }
+
   @Post('v2-extras/snapshots/:id/restate')
   @HttpCode(200)
   @RequirePermission('accounting:period:approve')

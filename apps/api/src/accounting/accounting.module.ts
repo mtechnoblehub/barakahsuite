@@ -81,6 +81,15 @@ import { RefinementsService } from './refinements.service.js';
 import { AssetsModule } from '../assets/assets.module.js';
 import { PostingRequestsController } from './posting-requests.controller.js';
 import { PostingRequestsService } from './posting-requests.service.js';
+import { PostingExceptionsController } from './posting-exceptions.controller.js';
+import { PostingExceptionsService } from './posting-exceptions.service.js';
+import { LeaseTermsService } from './lease-terms.service.js';
+import { CreditLossService } from './credit-loss.service.js';
+import { SecurityDepositsService } from './security-deposits.service.js';
+import { TaxCalendarService } from './tax-calendar.service.js';
+import { CashForecastService } from './cash-forecast.service.js';
+import { ReportingController } from './reporting.controller.js';
+import { ReportingRecordsService } from './reporting-records.service.js';
 @Module({
   imports: [LedgerModule, ReportsModule, BillingModule, InventoryModule, AssetsModule],
   controllers: [
@@ -112,7 +121,9 @@ import { PostingRequestsService } from './posting-requests.service.js';
     ManagementAccountingController,
     V2ExtrasController,
     RefinementsController,
+    ReportingController,
     PostingRequestsController,
+    PostingExceptionsController,
   ],
   providers: [
     PaymentMethodsService,
@@ -157,6 +168,13 @@ import { PostingRequestsService } from './posting-requests.service.js';
     V2ExtrasService,
     RefinementsService,
     PostingRequestsService,
+    PostingExceptionsService,
+    TaxCalendarService,
+    CashForecastService,
+    ReportingRecordsService,
+    CreditLossService,
+    LeaseTermsService,
+    SecurityDepositsService,
     OldGapsService,
     PeriodsService,
     JournalTemplatesService,
@@ -170,8 +188,12 @@ import { PostingRequestsService } from './posting-requests.service.js';
     PurchasesService,
     RequisitionsService,
     BankingService,
+    JournalsService,
     StockService,
     JournalTemplateJobs,
+    PostingExceptionsService,
+    PostingRequestsService,
+    TaxCalendarService,
   ],
 })
 export class AccountingModule {}

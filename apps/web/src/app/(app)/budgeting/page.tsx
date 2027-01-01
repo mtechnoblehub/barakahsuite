@@ -42,6 +42,8 @@ interface BudgetRow {
   budget_amount_kobo: string;
   actual_amount_kobo: string;
   variance_kobo: string;
+  committed_amount_kobo: string;
+  available_kobo: string;
   utilization_pct: number;
   revision_no: number;
   status: 'draft' | 'approved';
@@ -53,6 +55,14 @@ interface SummaryPayload {
   departments: Array<{ id: string; name: string }>;
   accounts: Array<{ id: string; code: string; name: string; type: string }>;
   budgets: BudgetRow[];
+  unbudgetedCommitments: Array<{
+    id: string;
+    number: string;
+    title: string;
+    amount_kobo: string;
+    department_name: string | null;
+    account_name: string | null;
+  }>;
   revisions: Array<{
     id: string;
     category_label: string;
@@ -66,6 +76,8 @@ interface SummaryPayload {
     budgetAmountKobo: string;
     actualAmountKobo: string;
     varianceKobo: string;
+    committedAmountKobo: string;
+    availableKobo: string;
     utilizationPct: number;
   };
 }
@@ -246,7 +258,9 @@ export default function BudgetingPage() {
                 { title: 'Category', value: (r) => r.category_label },
                 { title: 'Budget', value: (r) => nairaCell(r.budget_amount_kobo) },
                 { title: 'Actual', value: (r) => nairaCell(r.actual_amount_kobo) },
+                { title: 'Promised', value: (r) => nairaCell(r.committed_amount_kobo) },
                 { title: 'Variance', value: (r) => nairaCell(r.variance_kobo) },
+                { title: 'Left to spend', value: (r) => nairaCell(r.available_kobo) },
                 { title: 'Used %', value: (r) => r.utilization_pct },
                 { title: 'Revision', value: (r) => r.revision_no },
                 { title: 'Status', value: (r) => r.status },
@@ -303,6 +317,16 @@ export default function BudgetingPage() {
                   icon="calculator"
                   label="Remaining Variance"
                   value={formatNaira(data.totals.varianceKobo)}
+                />
+                <Stat
+                  icon="calculator"
+                  label="Promised, not paid yet"
+                  value={formatNaira(data.totals.committedAmountKobo)}
+                />
+                <Stat
+                  icon="calculator"
+                  label="Left to spend"
+                  value={formatNaira(data.totals.availableKobo)}
                 />
                 <Stat
                   icon="calculator"
@@ -366,6 +390,8 @@ export default function BudgetingPage() {
                         <th className="num">Budget</th>
                         <th className="num">Actuals</th>
                         <th className="num">Variance</th>
+                        <th className="num">Promised</th>
+                        <th className="num">Left to spend</th>
                         <th className="num">Used %</th>
                         <th>Status</th>
                         <th />
@@ -386,6 +412,8 @@ export default function BudgetingPage() {
                           <td className="num num-col">{formatNaira(b.budget_amount_kobo)}</td>
                           <td className="num num-col">{formatNaira(b.actual_amount_kobo)}</td>
                           <td className="num num-col">{formatNaira(b.variance_kobo)}</td>
+                          <td className="num num-col">{formatNaira(b.committed_amount_kobo)}</td>
+                          <td className="num num-col">{formatNaira(b.available_kobo)}</td>
                           <td className="num">{b.utilization_pct}%</td>
                           <td>
                             <StatusBadge status={b.status} />
@@ -423,6 +451,28 @@ export default function BudgetingPage() {
                   </table>
                 </div>
               )}
+            </Card>
+          )}
+
+          {tab === 'summary' && data.unbudgetedCommitments.length > 0 && (
+            <Card title="Approved requests with no budget line">
+              <p className="muted small">
+                These are not held against any budget. Give the request a department and an account
+                that has a budget in this period.
+              </p>
+              <ul className="list">
+                {data.unbudgetedCommitments.map((r) => (
+                  <li key={r.id}>
+                    <span>
+                      {r.number} {r.title}
+                      <span className="muted small" style={{ display: 'block' }}>
+                        {r.department_name ?? 'No department'}, {r.account_name ?? 'no account'}
+                      </span>
+                    </span>
+                    <span className="num-col">{formatNaira(r.amount_kobo)}</span>
+                  </li>
+                ))}
+              </ul>
             </Card>
           )}
 

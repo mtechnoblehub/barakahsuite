@@ -23,6 +23,7 @@ import { useSession } from '@/lib/session';
 import { useSubmit } from '@/lib/use-submit';
 import { showDate } from '@/lib/invoice-form';
 import { useApi } from '@/lib/queries';
+import { PostingRequests, savedMessage } from '@/components/posting-requests';
 import { type Dimensions, sourceLabel } from '@/lib/journal-ui';
 
 interface Entry {
@@ -42,6 +43,8 @@ interface Entry {
   journalId: string | null;
   reversedBy: string | null;
   reversible: boolean;
+  /** undone together with the record behind it, rather than by a journal */
+  undoesRecord: boolean;
   lines: Array<
     Dimensions & {
       code: string;
@@ -99,6 +102,7 @@ export default function JournalEntryPage({ params }: { params: Promise<{ id: str
           .
         </Alert>
       )}
+      <PostingRequests kinds={['entry_reversal']} />
       {e.memo && <p>{e.memo}</p>}
       <Card>
         <dl className="kv">
@@ -151,28 +155,42 @@ export default function JournalEntryPage({ params }: { params: Promise<{ id: str
       <ConfirmDialog
         open={reversing}
         title={`Reverse entry ${e.number}?`}
-        confirmLabel="Start the reversal"
+        confirmLabel={e.undoesRecord ? 'Reverse' : 'Start the reversal'}
         keepLabel="Not now"
         danger={false}
         pending={s.pending}
         onClose={() => setReversing(false)}
         onConfirm={() =>
           void s.run(async () => {
-            const r = await api<{ id: string }>(`/accounting/journal-entries/${e.id}/reverse`, {
-              method: 'POST',
-              body: { reason: reason.trim() },
-            });
+            const r = await api<{ id?: string; requestId?: string }>(
+              `/accounting/journal-entries/${e.id}/reverse`,
+              { method: 'POST', body: { reason: reason.trim() } },
+            );
             await qc.invalidateQueries();
+            if (!r.id) {
+              setReversing(false);
+              setReason('');
+              toast(savedMessage(r, 'Entry reversed'), 'success');
+              return;
+            }
             toast('Reversal drafted. It needs approval before it is posted.');
             router.push(`/accounting/journals/${r.id}`);
           })
         }
       >
-        <p>
-          This drafts a new journal that undoes the entry, with debits and credits swapped. Nothing
-          changes in the books until someone else approves it and it is posted. The original stays
-          on record.
-        </p>
+        {e.undoesRecord ? (
+          <p>
+            This undoes the entry dated today, and puts the record behind it back to how it was
+            before. If someone else can approve entries, it waits for them first. The original stays
+            on record.
+          </p>
+        ) : (
+          <p>
+            This drafts a new journal that undoes the entry, with debits and credits swapped.
+            Nothing changes in the books until someone else approves it and it is posted. The
+            original stays on record.
+          </p>
+        )}
         {e.source === 'bank_statement_line' && (
           <p>
             It keeps the original date, because the bank’s date does not change. Once it is posted,

@@ -296,7 +296,7 @@ describe('what a new company starts with', () => {
       ),
     );
     const by = Object.fromEntries(rows.rows.map((r) => [r.key, r.n]));
-    expect(Object.keys(by)).toHaveLength(11);
+    expect(Object.keys(by)).toHaveLength(13);
     expect(by.owner).toBe(1); // one wildcard
     expect(by.read_only).toBeGreaterThan(20);
     expect(by.accountant).toBeGreaterThan(by.read_only);

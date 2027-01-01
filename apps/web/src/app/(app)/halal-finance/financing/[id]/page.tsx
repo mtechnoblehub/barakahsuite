@@ -1,5 +1,4 @@
 'use client';
-import { financingType } from '@barakah/contracts';
 import {
   Alert,
   Badge,
@@ -25,6 +24,7 @@ import {
 } from '@/components/islamic/financing-forms';
 import {
   AGREEMENT_LABEL,
+  type ContractContact,
   type ContractRow,
   eventLabel,
   percent,
@@ -32,6 +32,7 @@ import {
   SIGNING_LABEL,
   TREATMENT_LABEL,
   typeLabel,
+  unpaidProfitLabel,
 } from '@/lib/financing';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -61,6 +62,7 @@ interface Detail {
     by_name: string | null;
   }>;
   accounts: PickAccount[];
+  contacts: ContractContact[];
 }
 const FIELD: Record<string, string> = {
   title: 'What it is for',
@@ -103,9 +105,8 @@ export default function ContractPage() {
     );
   if (q.isPending) return <Skeleton lines={8} />;
   if (q.isError) return <Alert tone="danger">{q.error.message}</Alert>;
-  const { contract: c, events, changes, accounts } = q.data;
+  const { contract: c, events, changes, accounts, contacts } = q.data;
   const rule = sideRule(c.type, c.side);
-  const recordOnly = Boolean(financingType(c.type).recordOnly);
   const live = c.status === 'draft' || c.status === 'active';
   const approver = can('islamic:financing:approve');
   const close = () => setOpen(null);
@@ -118,7 +119,7 @@ export default function ContractPage() {
       c.capital_treatment && TREATMENT_LABEL[c.capital_treatment],
       Boolean(c.capital_treatment),
     ],
-    ['Outstanding now', <Money key="o" kobo={c.outstanding_kobo} />, !recordOnly],
+    ['Outstanding now', <Money key="o" kobo={c.outstanding_kobo} />],
     ['Asset or goods held', <Money key="h" kobo={c.asset_kobo} />, c.asset_kobo !== '0'],
     [
       'Agreed profit not yet counted',
@@ -126,7 +127,7 @@ export default function ContractPage() {
       Boolean(rule.priced),
     ],
     [
-      'Profit owed to them',
+      unpaidProfitLabel(c.side),
       <Money key="w" kobo={c.profit_owed_kobo} />,
       Boolean(rule.partnership) || c.profit_owed_kobo !== '0',
     ],
@@ -183,7 +184,7 @@ export default function ContractPage() {
             {c.status === 'draft' && approver && (
               <Button onClick={() => setOpen('approve')}>Approve</Button>
             )}
-            {c.status === 'active' && !recordOnly && can('islamic:financing:create') && (
+            {c.status === 'active' && can('islamic:financing:create') && (
               <Button onClick={() => setOpen('event')}>Record</Button>
             )}
           </div>
@@ -193,11 +194,6 @@ export default function ContractPage() {
         <Alert tone="info">
           This is a draft. Nothing can be recorded on it until it is approved, with its Shariah
           approval, by someone other than the person who wrote it.
-        </Alert>
-      )}
-      {recordOnly && (
-        <Alert tone="info">
-          {typeLabel(c.type)} is kept as a record only. It does not change your books.
         </Alert>
       )}
       <Card title={`Contract ${c.contract_no}`}>
@@ -214,72 +210,70 @@ export default function ContractPage() {
             ))}
         </dl>
       </Card>
-      {!recordOnly && (
-        <Card title="What has happened">
-          {events.length === 0 ? (
-            <EmptyState icon="scale" title="Nothing recorded yet">
-              Money received, payments and shares of profit appear here.
-            </EmptyState>
-          ) : (
-            <div className="table-wrap stack">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>What</th>
-                    <th className="num-col">Amount</th>
-                    <th className="num-col">Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {events.map((e) => {
-                    const label = eventLabel(c.type, c.side, e.kind);
-                    const details = [e.basis_no, e.reference, e.proof, e.note, e.by_name].filter(
-                      Boolean,
-                    );
-                    return (
-                      <tr key={e.id}>
-                        <td>{e.event_date}</td>
-                        <td>
-                          {e.reverses_id ? `Undone: ${label}` : label}{' '}
-                          {e.reversed && <Badge tone="neutral">Reversed</Badge>}
-                          <div className="small muted">{details.join(', ')}</div>
-                        </td>
-                        <td className="num num-col">
-                          <Money kobo={e.amount_kobo} />
-                          {e.agreed_used !== '0' && e.kind === 'payment' && (
-                            <div className="small muted">
-                              Profit in it: <Money kobo={e.agreed_used} />
-                            </div>
+      <Card title="What has happened">
+        {events.length === 0 ? (
+          <EmptyState icon="scale" title="Nothing recorded yet">
+            Money received, payments and shares of profit appear here.
+          </EmptyState>
+        ) : (
+          <div className="table-wrap stack">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>What</th>
+                  <th className="num-col">Amount</th>
+                  <th className="num-col">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {events.map((e) => {
+                  const label = eventLabel(c.type, c.side, e.kind);
+                  const details = [e.basis_no, e.reference, e.proof, e.note, e.by_name].filter(
+                    Boolean,
+                  );
+                  return (
+                    <tr key={e.id}>
+                      <td>{e.event_date}</td>
+                      <td>
+                        {e.reverses_id ? `Undone: ${label}` : label}{' '}
+                        {e.reversed && <Badge tone="neutral">Reversed</Badge>}
+                        <div className="small muted">{details.join(', ')}</div>
+                      </td>
+                      <td className="num num-col">
+                        <Money kobo={e.amount_kobo} />
+                        {e.agreed_used !== '0' && e.kind === 'payment' && (
+                          <div className="small muted">
+                            Profit in it: <Money kobo={e.agreed_used} />
+                          </div>
+                        )}
+                      </td>
+                      <td className="num-col">
+                        {approver &&
+                          c.status === 'active' &&
+                          !e.reversed &&
+                          !e.reverses_id &&
+                          !e.basis_id && (
+                            <RowActions
+                              title={label}
+                              actions={[
+                                {
+                                  label: 'Reverse',
+                                  danger: true,
+                                  onSelect: () => setUndo(e),
+                                },
+                              ]}
+                            />
                           )}
-                        </td>
-                        <td className="num-col">
-                          {approver &&
-                            c.status === 'active' &&
-                            !e.reversed &&
-                            !e.reverses_id &&
-                            !e.basis_id && (
-                              <RowActions
-                                title={label}
-                                actions={[
-                                  {
-                                    label: 'Reverse',
-                                    danger: true,
-                                    onSelect: () => setUndo(e),
-                                  },
-                                ]}
-                              />
-                            )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
-      )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
       {changes.length > 0 && (
         <Card title="Changes to the terms">
           <ul style={{ listStyle: 'none', padding: 0, display: 'grid', gap: 12 }}>
@@ -307,7 +301,9 @@ export default function ContractPage() {
       />
       {open === 'approve' && <ApproveModal c={c} onClose={close} />}
       {open === 'amend' && <AmendModal c={c} onClose={close} />}
-      {open === 'event' && <EventModal c={c} accounts={accounts} onClose={close} />}
+      {open === 'event' && (
+        <EventModal c={c} accounts={accounts} contacts={contacts} onClose={close} />
+      )}
       {open === 'close' && (
         <ReasonModal
           title={c.status === 'draft' ? 'Cancel this contract' : 'Close this contract'}

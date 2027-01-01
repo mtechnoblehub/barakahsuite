@@ -65,6 +65,14 @@ export const STATEMENT_NOTES = {
   restrictions: 'Restrictions on cash and assets',
   related_parties: 'Related parties',
   commitments: 'Commitments and contingencies',
+  events: 'Events after the year end',
+  risks: 'Financial risks',
+  segments: 'Segments',
+  measures: 'Management’s own performance measures',
+  shariah: 'Shariah supervision and compliance',
+  zakah: 'Zakah',
+  account_holders: 'Investment account holders',
+  charity: 'Income given away',
   other: 'Other information',
 } as const;
 export type StatementNoteKey = keyof typeof STATEMENT_NOTES;
@@ -72,4 +80,13 @@ export const STATEMENT_NOTE_KEYS = Object.keys(STATEMENT_NOTES) as [
   StatementNoteKey,
   ...StatementNoteKey[],
 ];
-export const statementNoteSchema = z.object({ body: z.string().trim().max(5000) }).strict();
+export const statementNoteSchema = z
+  .object({
+    body: z.string().trim().max(5000),
+    /** any day of the financial year the note is for; today when left out */
+    to: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+  })
+  .strict();

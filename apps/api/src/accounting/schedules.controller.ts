@@ -9,11 +9,14 @@ import {
   Post,
 } from '@nestjs/common';
 import {
+  cancelScheduleSchema,
   cancelSchema,
+  changeScheduleSchema,
   createProvisionSchema,
   createScheduleSchema,
   provisionMovementSchema,
   runDueSchedulesSchema,
+  scheduleAutoSchema,
 } from '@barakah/contracts';
 import type { z } from 'zod';
 import { RequireModule, RequirePermission } from '../access/require.decorators.js';
@@ -51,6 +54,36 @@ export class SchedulesController {
     body: z.infer<typeof runDueSchedulesSchema>,
   ) {
     return this.svc.runDue(actor(), body.upTo);
+  }
+
+  @Post('schedules/:id/auto')
+  @HttpCode(200)
+  @RequirePermission('accounting:journal:approve')
+  auto(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(scheduleAutoSchema)) body: z.infer<typeof scheduleAutoSchema>,
+  ) {
+    return this.svc.setAuto(actor(), id, body.allow);
+  }
+
+  @Post('schedules/:id/cancel')
+  @HttpCode(200)
+  @RequirePermission('accounting:journal:approve')
+  cancel(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(cancelScheduleSchema)) body: z.infer<typeof cancelScheduleSchema>,
+  ) {
+    return this.svc.cancelSchedule(actor(), id, body);
+  }
+
+  @Post('schedules/:id/change')
+  @HttpCode(200)
+  @RequirePermission('accounting:journal:approve')
+  change(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(changeScheduleSchema)) body: z.infer<typeof changeScheduleSchema>,
+  ) {
+    return this.svc.changeSchedule(actor(), id, body);
   }
 
   @Post('schedules/:id/lines/:lineId/post')

@@ -21,6 +21,12 @@ const TABS = [
     exact: false,
   },
   {
+    href: '/payroll/benefits',
+    label: 'Leave and gratuity',
+    permission: 'payroll:run:read',
+    exact: false,
+  },
+  {
     href: '/payroll/statutory',
     label: 'Statutory tables',
     permission: 'payroll:setup:read',

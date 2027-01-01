@@ -27,6 +27,7 @@ import { api, ApiError } from '@/lib/api';
 import { ASSET_STATUS_TONE, type FixedAssetDetail } from '@/lib/assets-types';
 import type { Employee } from '@/lib/hr-types';
 import { lagosToday, showDate } from '@/lib/invoice-form';
+import { AssetParts } from '@/components/asset-parts';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { useSubmit } from '@/lib/use-submit';
@@ -223,6 +224,16 @@ export default function AssetDetailPage() {
           label="Accum. depreciation"
           value={<Money kobo={a.accumulatedDepreciation} />}
         />
+        {a.revaluation !== '0' && (
+          <Stat icon="coins" label="Added by revaluation" value={<Money kobo={a.revaluation} />} />
+        )}
+        {a.impairment !== '0' && (
+          <Stat
+            icon="coins"
+            label="Lost value (impairment)"
+            value={<Money kobo={a.impairment} />}
+          />
+        )}
         <Stat icon="coins" label="Net book value" value={<Money kobo={a.netBookValue} />} />
         <Stat icon="coins" label="Residual value" value={<Money kobo={a.residualValue} />} />
       </div>
@@ -310,6 +321,16 @@ export default function AssetDetailPage() {
           </div>
         </Card>
       )}
+
+      {a.parent && (
+        <p>
+          Part of{' '}
+          <Link className="link" href={`/assets/${a.parent.id}`}>
+            {a.parent.code} {a.parent.name}
+          </Link>
+        </p>
+      )}
+      <AssetParts a={a} open={openAsset} />
 
       <Card>
         <div className="card-head">

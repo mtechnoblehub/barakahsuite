@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type {
+  classifySurplusSchema,
+  pettyCashCountSchema,
   pettyCashFundSchema,
   pettyCashVoucherSchema,
   updatePettyCashFundSchema,
@@ -10,12 +12,20 @@ import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
-import { bankCodeFor, fail, lagosDate, nextNumber } from './shared.js';
+import { PostingRequestsService } from './posting-requests.service.js';
+import { bankCodeFor, ensureMapped, fail, lagosDate, nextNumber } from './shared.js';
 import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
   userId: string;
+}
+interface CountPayload {
+  fundId: string;
+  expected: string;
+  counted: string;
+  note: string | null;
+  at: string;
 }
 
 /** Petty cash imprest floats, expense vouchers and replenishment transfers (TX043-TX045). */
@@ -26,7 +36,10 @@ export class PettyCashService {
     @Inject(PostingEngine) private readonly posting: PostingEngine,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(Clock) private readonly clock: Clock,
-  ) {}
+    @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
+  ) {
+    this.requests.handle('petty_cash_count', (tx, a, p: CountPayload) => this.countIn(tx, a, p));
+  }
 
   private async accountBalance(tx: Tx, accountId: string): Promise<bigint> {
     const r = await tx.query(
@@ -79,7 +92,31 @@ export class PettyCashService {
         )
       ).rows;
 
+      const counts = (
+        await tx.query(
+          `SELECT c.*, c.counted_on::text AS d, f.name AS fund_name, u.name AS by_name, a.code, a.name AS account_name
+             FROM petty_cash_counts c JOIN petty_cash_funds f ON f.id = c.fund_id AND f.tenant_id = c.tenant_id
+             LEFT JOIN users u ON u.id = c.created_by LEFT JOIN accounts a ON a.id = c.surplus_account_id
+            ORDER BY c.created_at DESC LIMIT 50`,
+        )
+      ).rows;
+
       return {
+        counts: counts.map((c) => ({
+          id: c.id as string,
+          number: c.number as string,
+          fundId: c.fund_id as string,
+          fundName: c.fund_name as string,
+          date: c.d as string,
+          expectedKobo: String(c.expected_kobo),
+          countedKobo: String(c.counted_kobo),
+          differenceKobo: (BigInt(c.counted_kobo) - BigInt(c.expected_kobo)).toString(),
+          note: c.note as string | null,
+          countedBy: c.by_name as string | null,
+          /** extra cash nobody has explained yet */
+          surplusHeld: String(c.surplus_held),
+          surplusWas: c.code ? `${c.code} ${c.account_name}` : null,
+        })),
         funds: funds.map((f) => {
           const bal = BigInt(f.balance_kobo ?? '0');
           const limit = BigInt(f.float_limit_kobo);
@@ -374,6 +411,178 @@ export class PettyCashService {
       });
 
       return { id, number, kind: input.kind, amountKobo: amount.toString(), entryId };
+    });
+  }
+
+  /** Someone counts the cash. When it differs from the books, a second person agrees before the books follow. */
+  async count(a: Actor, fundId: string, i: z.infer<typeof pettyCashCountSchema>) {
+    const payload = await this.db.forTenant(a.tenantId, async (tx) => {
+      const f = (
+        await tx.query(
+          `SELECT f.*, EXISTS (SELECT 1 FROM petty_cash_funds o WHERE o.account_id = f.account_id AND o.id <> f.id AND o.is_active) AS shared,
+                  EXISTS (SELECT 1 FROM posting_requests r WHERE r.kind = 'petty_cash_count' AND r.status = 'requested' AND r.payload->>'fundId' = f.id::text) AS waiting
+             FROM petty_cash_funds f WHERE f.id=$1`,
+          [fundId],
+        )
+      ).rows[0];
+      if (!f) throw fail('PETTY_CASH_FUND_NOT_FOUND', 404, 'Petty cash fund not found');
+      if (f.shared)
+        throw fail(
+          'SHARED_ACCOUNT',
+          409,
+          'Another fund uses the same account, so the books cannot say what this one should hold. Give each fund an account of its own',
+        );
+      if (f.waiting)
+        throw fail('COUNT_WAITING', 409, 'The last count of this fund still waits for approval');
+      const expected = await this.accountBalance(tx, f.account_id as string);
+      if (expected !== BigInt(i.countedKobo) && !i.note)
+        throw fail(
+          'NOTE_REQUIRED',
+          422,
+          `The books show ${formatNaira(expected)}. Say what you know about the difference`,
+        );
+      return {
+        title: `Petty cash count, ${f.name}`,
+        body: {
+          fundId,
+          expected: expected.toString(),
+          counted: i.countedKobo,
+          note: i.note ?? null,
+          at: this.clock.now().toISOString(),
+        } satisfies CountPayload,
+      };
+    });
+    const diff = BigInt(payload.body.counted) - BigInt(payload.body.expected);
+    if (diff === 0n)
+      return this.db.forTenant(a.tenantId, (tx) => this.countIn(tx, a, payload.body));
+    return this.requests.submit(a, 'petty_cash_count', payload.body, {
+      title: `${payload.title}: ${formatNaira(diff < 0n ? -diff : diff)} ${diff < 0n ? 'short' : 'over'}`,
+      amount: diff < 0n ? -diff : diff,
+    });
+  }
+
+  private async countIn(tx: Tx, a: Actor, p: CountPayload) {
+    await tx.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [
+      `petty-cash:${a.tenantId}:${p.fundId}`,
+    ]);
+    const f = (
+      await tx.query(
+        `SELECT f.name, a.code FROM petty_cash_funds f JOIN accounts a ON a.id = f.account_id AND a.tenant_id = f.tenant_id WHERE f.id=$1`,
+        [p.fundId],
+      )
+    ).rows[0];
+    const diff = BigInt(p.counted) - BigInt(p.expected);
+    const size = diff < 0n ? -diff : diff;
+    const id = randomUUID();
+    const number = await nextNumber(tx, a.tenantId, 'petty_cash_count', 'PCC-');
+    const date = lagosDate(new Date(p.at));
+    let entryId: string | null = null;
+    if (size > 0n) {
+      // short is a cost; over belongs to someone, and waits as money of unknown origin until that is known
+      const other = diff < 0n ? ('CASH_VARIANCE' as const) : ('UNIDENTIFIED_RECEIPTS' as const);
+      await ensureMapped(tx, a.tenantId, [other]);
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: date,
+        sourceType: 'petty_cash_count',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `Petty cash ${diff < 0n ? 'short' : 'over'} at count ${number}, ${f.name}`,
+        postedBy: a.userId,
+        journalType: 'J21',
+        lines:
+          diff < 0n
+            ? [
+                { accountKey: other, debit: size },
+                { accountCode: f.code as string, credit: size },
+              ]
+            : [
+                { accountCode: f.code as string, debit: size },
+                { accountKey: other, credit: size },
+              ],
+      });
+      entryId = entry.id;
+    }
+    await tx.query(
+      `INSERT INTO petty_cash_counts (id, tenant_id, fund_id, number, counted_on, expected_kobo, counted_kobo, note, entry_id, surplus_held, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [
+        id,
+        a.tenantId,
+        p.fundId,
+        number,
+        date,
+        p.expected,
+        p.counted,
+        p.note,
+        entryId,
+        (diff > 0n ? diff : 0n).toString(),
+        a.userId,
+      ],
+    );
+    await this.audit.record(tx, {
+      module: 'accounting',
+      action: 'petty_cash_counted',
+      category: 'financial',
+      entityType: 'petty_cash_count',
+      entityId: id,
+      summary: `${f.name} counted: ${size === 0n ? 'agrees with the books' : `${formatNaira(size)} ${diff < 0n ? 'short' : 'over'}`}`,
+      changes: { cash: { from: p.expected, to: p.counted } },
+    });
+    return { id, number, differenceKobo: diff.toString(), entryId };
+  }
+
+  /** What extra cash found at a count turned out to be. */
+  explainSurplus(a: Actor, id: string, i: z.infer<typeof classifySurplusSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const c = (
+        await tx.query(
+          `SELECT *, counted_on::text AS d FROM petty_cash_counts WHERE id=$1 FOR UPDATE`,
+          [id],
+        )
+      ).rows[0];
+      if (!c) throw fail('COUNT_NOT_FOUND', 404, 'Petty cash count not found');
+      const held = BigInt(c.surplus_held);
+      if (held === 0n)
+        throw fail('NOTHING_HELD', 409, 'No extra cash from this count is waiting to be explained');
+      const today = lagosDate(this.clock.now());
+      const date = i.date ?? today;
+      if (date > today) throw fail('FUTURE_DATE', 422, 'Choose today or an earlier date');
+      if (date < c.d) throw fail('INVALID_DATE', 422, `The cash was counted on ${c.d}`);
+      const to = (
+        await tx.query(
+          `SELECT id, code, name FROM accounts WHERE id=$1 AND type IN ('income','liability') AND is_active AND NOT is_control
+              AND subtype IS DISTINCT FROM 'header' AND id IS DISTINCT FROM (SELECT account_id FROM account_mappings WHERE key='UNIDENTIFIED_RECEIPTS')`,
+          [i.accountId],
+        )
+      ).rows[0];
+      if (!to)
+        throw fail('INVALID_ACCOUNT', 422, 'Choose an income account, or one for money you owe');
+      const entry = await this.posting.post(tx, a.tenantId, {
+        entryDate: date,
+        sourceType: 'petty_cash_surplus',
+        sourceId: id,
+        currency: 'NGN',
+        memo: `Extra petty cash at ${c.number}: ${i.note}`,
+        postedBy: a.userId,
+        journalType: 'J21',
+        lines: [
+          { accountKey: 'UNIDENTIFIED_RECEIPTS', debit: held },
+          { accountCode: to.code as string, credit: held },
+        ],
+      });
+      await tx.query(
+        `UPDATE petty_cash_counts SET surplus_held=0, surplus_entry_id=$2, surplus_account_id=$3 WHERE id=$1`,
+        [id, entry.id, to.id],
+      );
+      await this.audit.record(tx, {
+        module: 'accounting',
+        action: 'petty_cash_surplus_explained',
+        category: 'financial',
+        entityType: 'petty_cash_count',
+        entityId: id,
+        summary: `Extra cash at count ${c.number} moved to ${to.code} ${to.name}: ${i.note}`,
+      });
+      return { id, entryId: entry.id };
     });
   }
 

@@ -116,7 +116,11 @@ test('leases, capital projects, shared costs and revaluations are recorded on th
   await expect(page.getByText('Cost shared between the departments')).toBeVisible();
 
   await button(page, 'Revalue an asset').click();
-  await form.getByLabel('Asset account').selectOption(b.id('1502'));
+  const asset = form.getByLabel('Asset', { exact: true });
+  await asset.selectOption({
+    label: await asset.locator('option', { hasText: 'Cold room' }).innerText(),
+  });
+  await form.getByLabel('Months of use left').fill('100');
   await form.getByLabel('Change in value').fill('50000');
   await form.getByLabel('Valued by').fill('Kano Valuers');
   await form.getByLabel('How it was valued').fill('Market price');
@@ -127,6 +131,72 @@ test('leases, capital projects, shared costs and revaluations are recorded on th
 
   await page.getByRole('link', { name: 'See the asset' }).click();
   await expect(page.getByText('Cold room').first()).toBeVisible();
+  await expect(page.getByText('Added by revaluation')).toBeVisible();
+  await expect(page.getByText('₦250,000.00').first()).toBeVisible();
+
+  // the valuation was a mistake: undone from its entry, and the asset is worth what it was
+  await page.goto('/accounting/management');
+  const row = page.getByRole('row', { name: /Kano Valuers/ });
+  await row.getByRole('link').click();
+  await button(page, 'Reverse this entry').click();
+  await form.getByLabel('Why is it being reversed?').fill('Wrong valuation report');
+  await expectAccessible(page);
+  await form.getByRole('button', { name: 'Reverse', exact: true }).click();
+  await expect(page.getByText('This entry has been reversed.')).toBeVisible();
+  await page.goto('/accounting/management');
+  await expect(row.getByText('Reversed')).toBeVisible();
+  await page.getByRole('link', { name: 'See the asset' }).click();
+  await expect(page.getByText('Net book value')).toBeVisible();
+  await expect(page.getByText('Added by revaluation')).toHaveCount(0);
+});
+
+test('expected cash, a signed-off report and extra cash in a till are shown on the screen', async ({
+  page,
+  request,
+}) => {
+  const b = await business(page, request, 'Corner Shop');
+  await page.goto('/accounting/management');
+  const steps = page.getByRole('region', { name: 'Expected cash' });
+  await expect(steps.getByRole('row', { name: /90 days/ })).toContainText('₦1,000,000.00');
+  await page.getByLabel('From', { exact: true }).fill('2020-01-01');
+  await page.getByLabel('To', { exact: true }).fill('2020-12-31');
+  await expect(steps.getByRole('row', { name: /90 days/ })).toContainText('₦0.00');
+  await expectAccessible(page);
+
+  for (const statementType of ['balance_sheet', 'oci'])
+    await b.post('/accounting/v2-extras/snapshots', {
+      statementType,
+      periodLabel: `Year (${statementType})`,
+      fromDate: `${today.slice(0, 4)}-01-01`,
+      asOfDate: today,
+    });
+  await page.goto('/accounting/standards');
+  await button(page, 'Signed-off reports').click();
+  const form = page.getByRole('dialog');
+  const report = (type: string) => page.getByRole('row', { name: new RegExp(`\\(${type}\\)`) });
+  await report('balance_sheet').getByRole('button', { name: /^Open/ }).click();
+  await expect(form.getByText('Balanced')).toBeVisible();
+  await expect(form.getByText('₦1,000,000.00').first()).toBeVisible();
+  await expectAccessible(page);
+  await page.keyboard.press('Escape');
+  await report('oci').getByRole('button', { name: /^Open/ }).click();
+  await expect(form.getByText('Total income for the period')).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  const till = await b.post('/accounting/till', { openingFloat: '0' });
+  await b.post(`/accounting/till/${till.id}/close`, { counted: '150000', note: 'Counted twice' });
+  await b.post(`/accounting/till/${till.id}/decide`, { decision: 'approved' });
+  await page.goto('/accounting/till');
+  await expect(page.getByText('Extra cash not explained yet')).toBeVisible();
+  await page.getByRole('button', { name: /^Explain the extra cash/ }).click();
+  await form.getByLabel('Where it belongs').selectOption(b.id('4101'));
+  await form.getByLabel('What happened').fill('A sale that was not rung up');
+  await expectAccessible(page);
+  await form.getByRole('button', { name: 'Move it' }).click();
+  await expect(page.getByText('Extra cash explained')).toBeVisible();
+  await expect(page.getByText('Extra cash not explained yet')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expectNoHorizontalScroll(page);
 });
 
 test('investment pools and investor accounts are run from the screen', async ({

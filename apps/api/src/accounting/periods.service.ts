@@ -173,6 +173,14 @@ export class PeriodsService {
           'till difference',
           `SELECT COUNT(*) AS n FROM till_sessions WHERE status='counted' AND (closed_at AT TIME ZONE 'Africa/Lagos')::date BETWEEN $1::date AND $2::date`,
         ],
+        [
+          // one with no date of its own counts from the day it was asked for
+          'entry waiting for a second person',
+          `SELECT COUNT(*) AS n FROM posting_requests r
+            WHERE r.status = 'requested' AND $1::date IS NOT NULL
+              AND COALESCE(r.payload->>'date', r.payload->'input'->>'date', r.payload->>'commencementDate', r.payload->>'acquisitionDate',
+                           r.payload->>'asOfDate', (r.created_at AT TIME ZONE 'Africa/Lagos')::date::text) <= $2::date::text`,
+        ],
       ] as const;
       const waiting: string[] = [];
       for (const [name, sql] of drafts) {
@@ -208,6 +216,38 @@ export class PeriodsService {
           : dueInvoices
             ? '/accounting/recurring-invoices'
             : '/accounting/recurring-bills',
+      );
+      const stuck = (
+        await tx.query(
+          `SELECT title FROM posting_exceptions WHERE status = 'open' ORDER BY first_at LIMIT 11`,
+        )
+      ).rows.map((x) => x.title as string);
+      add(
+        'exceptions',
+        'Nothing is waiting because it could not be posted',
+        stuck.length
+          ? `Not posted: ${stuck.slice(0, 10).join(', ')}${stuck.length > 10 ? ' and others' : ''}`
+          : null,
+        '/accounting/reconciliation',
+      );
+      const dueLines = (
+        await tx.query(
+          `SELECT s.number, COUNT(*) AS n FROM accounting_schedule_lines l JOIN accounting_schedules s ON s.id = l.schedule_id AND s.tenant_id = l.tenant_id
+            WHERE l.status = 'pending' AND s.status <> 'cancelled' AND l.due_date <= $1::date GROUP BY s.number ORDER BY s.number`,
+          [p.end],
+        )
+      ).rows;
+      add(
+        'schedules',
+        'Prepayments, accruals and deferred income are up to date',
+        dueLines.length
+          ? `Due and not posted: ${dueLines
+              .slice(0, 10)
+              .map((x) => `${x.number} (${count(Number(x.n), 'period')})`)
+              .join(', ')}${dueLines.length > 10 ? ` and ${dueLines.length - 10} more` : ''}`
+          : null,
+        'Everything due is posted',
+        '/accounting/schedules',
       );
       const banks = (
         await tx.query(
@@ -338,7 +378,7 @@ export class PeriodsService {
         await tx.query(
           `SELECT to_char(m, 'YYYY-MM') AS month FROM generate_series(date_trunc('month', $1::date), $2::date, '1 month') m
             WHERE EXISTS (SELECT 1 FROM fixed_assets f WHERE f.status IN ('active','under_maintenance') AND f.capitalisation_date <= m
-                            AND f.accumulated_depreciation < f.purchase_cost - f.residual_value)
+                            AND f.accumulated_depreciation < f.purchase_cost + f.revaluation_kobo - f.impairment_kobo - f.residual_value)
               AND m <= $3::date
               AND NOT EXISTS (SELECT 1 FROM depreciation_runs d WHERE d.period_year = EXTRACT(YEAR FROM m) AND d.period_month = EXTRACT(MONTH FROM m))`,
           [p.start, p.end, this.today()],

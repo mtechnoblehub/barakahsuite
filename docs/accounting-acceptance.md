@@ -182,8 +182,27 @@ The screens that were missing are also built: capital projects, revaluations and
 
 Still open: sending e-invoices to NRS; associates' profit in the group totals; the Free plan's yearly reset, which can remove books younger than the retention period when there is no legal hold. "Pass" in the table above means the named tests pass, not that every line of the PDF is built.
 
+### Corrections to things that gave wrong results (Phase 24)
+
+A third comparison, on 31 December 2026, found ten things that were built but gave wrong figures or could not be put right. They are corrected in migration `0184_accounting_corrections.sql` and tested in `accounting-framework-phase24.test.ts`, with changed expectations in the phase 4, 19 and `comprehensive-prd-erp` tests.
+
+| Item | What was wrong | Now |
+|---|---|---|
+| Budgets | "Actual" counted every department's spending and ignored refunds | Only the budget's own department counts, and refunds and reversals come off |
+| Break-even and expected cash | No dates could be chosen, and expected cash ignored when money is due | Worked out for chosen dates; cash is shown at 30, 60 and 90 days from due dates |
+| Revaluation and impairment (AT98) | The asset register and depreciation did not change | Recorded against one asset; its value and later depreciation follow |
+| Reversals | Leases, capital projects, valuations, shared costs, provisions, tax accruals, production, development costs, investment pools, investor accounts and custody fees could not be reversed | Reversed from the entry, with a second person's approval when there is one; the record behind the entry goes back too |
+| Month-end checklist | Schedule periods that were due and entries waiting for approval were missed | Both are listed |
+| Signed-off reports (AT69) | They were kept but could not be opened | Opened exactly as signed off |
+| Notes to the statements | One text for every year | Kept for each year; an earlier year's text carries over until it is changed |
+| Group cash flow (AT72) | Payments between the companies were counted | Taken out, with a separate line when only one company has recorded a payment |
+| Unadjusted trial balance | It included some adjustments | Adjustments and their reversals are left out |
+| Extra cash in a till | It lowered expenses | Held as money of unknown origin until someone says what it was |
+
+Points for Finance to confirm: when a revalued asset is sold, what is left of its revaluation reserve moves to retained earnings, not to profit; reversing a valuation keeps the depreciation already recorded; spending with no department counts in no department's budget. Valuations recorded before this change against an account, not an asset, do not reach the register until they are reversed and recorded again.
+
 Run all v2.0 suites together once the test database is running:
 
 ```bash
-pnpm --filter @barakah/api test -- test/accounting-framework-phase15.test.ts test/accounting-framework-phase16.test.ts test/accounting-framework-phase17.test.ts test/accounting-framework-phase18.test.ts test/accounting-framework-phase19.test.ts test/accounting-framework-phase20.test.ts test/accounting-framework-phase21.test.ts test/accounting-framework-phase22.test.ts test/accounting-framework-phase23.test.ts
+pnpm --filter @barakah/api test -- test/accounting-framework-phase15.test.ts test/accounting-framework-phase16.test.ts test/accounting-framework-phase17.test.ts test/accounting-framework-phase18.test.ts test/accounting-framework-phase19.test.ts test/accounting-framework-phase20.test.ts test/accounting-framework-phase21.test.ts test/accounting-framework-phase22.test.ts test/accounting-framework-phase23.test.ts test/accounting-framework-phase24.test.ts
 ```

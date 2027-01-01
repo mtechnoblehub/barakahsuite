@@ -31,6 +31,13 @@ const SHARED_ACCOUNTS: readonly AccountMappingKey[] = [
   'RIGHT_OF_USE',
   'PREPAID_TAKAFUL',
   'TAKAFUL_CLAIMS',
+  'GUARANTEE_OBLIGATION',
+  'GUARANTEE_RECEIVABLE',
+  'GUARANTOR_OWED',
+  'PLEDGE_RECEIVED',
+  'PLEDGE_PAID',
+  'HAWALA_PAYABLE',
+  'HAWALA_RECEIVABLE',
 ];
 
 /** Which posting names, and which kinds of contract, stand behind each check. */
@@ -128,11 +135,16 @@ export class ControlChecksService {
       const arApOffsetTotal = await one(
         `SELECT COALESCE(SUM(amount_kobo), 0) AS v FROM ar_ap_offsets WHERE status = 'posted'`,
       );
+      // settled by a guarantee, a pledge or a transfer of debt, with no money from the customer or to the supplier
+      const settledBy = (who: 'customer_id' | 'supplier_id') =>
+        one(
+          `SELECT SUM(CASE WHEN reverses_id IS NULL THEN amount_kobo ELSE -amount_kobo END) AS v FROM financing_events WHERE ${who} IS NOT NULL`,
+        );
       add(
         'receivables',
         'What customers owe, less credit held',
         await this.books(tx, CUSTOMER_KEYS),
-        BigInt(receivables.totals.net) - arApOffsetTotal,
+        BigInt(receivables.totals.net) - arApOffsetTotal - (await settledBy('customer_id')),
         'Receivables ageing',
         '/accounting/reports?r=receivables-ageing',
       );
@@ -150,7 +162,7 @@ export class ControlChecksService {
         'payables',
         'What is owed to suppliers, less credit held',
         -(await this.books(tx, SUPPLIER_KEYS)),
-        BigInt(payables.totals.net) - arApOffsetTotal,
+        BigInt(payables.totals.net) - arApOffsetTotal - (await settledBy('supplier_id')),
         'Payables ageing',
         '/accounting/reports?r=payables-ageing',
       );
@@ -181,11 +193,25 @@ export class ControlChecksService {
           `asset_account_id FROM asset_categories WHERE asset_account_id IS NOT NULL`,
         ),
         await one(
-          `SELECT COALESCE((SELECT SUM(purchase_cost) FROM fixed_assets WHERE status IN ('active','under_maintenance')), 0)
+          `SELECT COALESCE((SELECT SUM(purchase_cost + revaluation_kobo) FROM fixed_assets WHERE status IN ('active','under_maintenance')), 0)
                 + COALESCE((SELECT SUM(r.amount_kobo) FROM asset_revaluations r
-                             WHERE r.kind = 'revaluation_up' AND (
+                             WHERE r.kind = 'revaluation_up' AND r.asset_id IS NULL AND r.reversed_at IS NULL AND (
                                    r.asset_account_id IN (SELECT asset_account_id FROM asset_categories WHERE asset_account_id IS NOT NULL)
                                 OR r.asset_account_id IN (SELECT account_id FROM account_mappings WHERE key IN ('FIXED_ASSET_COST', 'INTANGIBLE_COST')))), 0) AS v`,
+        ),
+        'Asset register',
+        '/assets',
+      );
+      add(
+        'impairment',
+        'Value written off assets',
+        -(await one(
+          `SELECT SUM(l.debit - l.credit) AS v FROM journal_lines l JOIN accounts a ON a.id = l.account_id
+            WHERE a.code = '1513' AND EXISTS (SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1')`,
+        )),
+        await one(
+          `SELECT COALESCE((SELECT SUM(impairment_kobo) FROM fixed_assets WHERE status IN ('active','under_maintenance')), 0)
+                + COALESCE((SELECT SUM(amount_kobo) FROM asset_revaluations WHERE kind = 'impairment' AND asset_id IS NULL AND reversed_at IS NULL), 0) AS v`,
         ),
         'Asset register',
         '/assets',
@@ -212,6 +238,78 @@ export class ControlChecksService {
         'Payroll runs approved and not yet paid',
         '/payroll/runs',
       );
+      // ------------------------------------------------ taxes: what the documents say, less what was paid over
+      const PAID = (tax: string) =>
+        `COALESCE((SELECT SUM(settled) FROM tax_payments WHERE tax = '${tax}' AND status = 'posted'), 0)`;
+      // A person may correct a tax account with a journal. It is counted here, so only an unexplained difference shows.
+      const BY_HAND = (key: string) =>
+        `COALESCE((SELECT SUM(l.credit - l.debit) FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+                    WHERE e.source_type = 'manual_journal' AND l.account_id = (SELECT account_id FROM account_mappings WHERE key = '${key}')), 0)`;
+      const RUNS = (sum: string) =>
+        `COALESCE((SELECT SUM(${sum}) FROM payroll_runs WHERE posting_journal_id IS NOT NULL AND status IN ('posted', 'paid')), 0)`;
+      for (const [tax, key, label, records, source] of [
+        [
+          'vat',
+          'VAT_OUTPUT',
+          'VAT charged on sales, less VAT paid over',
+          `COALESCE((SELECT SUM(vat_total) FROM sales_invoices WHERE status = 'issued' AND entry_id IS NOT NULL), 0)
+           - COALESCE((SELECT SUM(vat_total) FROM credit_notes WHERE status = 'issued' AND entry_id IS NOT NULL), 0)
+           + COALESCE((SELECT SUM(commission_vat) FROM marketplace_orders WHERE role = 'agent' AND returned = 0), 0)`,
+          'Invoices, credit notes, VAT payments and journals',
+        ],
+        [
+          'wht',
+          'WHT_PAYABLE',
+          'Withholding tax kept from payments',
+          `COALESCE((SELECT SUM(wht_total) FROM supplier_payments WHERE status = 'posted'), 0)
+           + COALESCE((SELECT SUM(wht) FROM commission_payments WHERE status = 'posted'), 0)
+           + COALESCE((SELECT SUM(wht) FROM owner_entries WHERE status = 'posted'), 0)`,
+          'Payments to suppliers, agents and owners, tax payments and journals',
+        ],
+        [
+          'paye',
+          'PAYE_PAYABLE',
+          'PAYE to pay',
+          RUNS('total_paye'),
+          'Payroll runs, tax payments and journals',
+        ],
+        [
+          'pension',
+          'PENSION_PAYABLE',
+          'Pension to pay',
+          RUNS('total_pension_employee + total_pension_employer'),
+          'Payroll runs, pension payments and journals',
+        ],
+        [
+          'nhf',
+          'NHF_PAYABLE',
+          'National Housing Fund to pay',
+          RUNS('total_nhf'),
+          'Payroll runs, tax payments and journals',
+        ],
+      ] as const)
+        add(
+          `tax_${tax}`,
+          label,
+          -(await this.books(tx, [key])),
+          await one(`SELECT (${records}) - ${PAID(tax)} + ${BY_HAND(key)} AS v`),
+          source,
+          '/accounting/tax',
+        );
+      add(
+        'tax_vat_input',
+        'VAT paid to suppliers, not yet used',
+        await this.books(tx, ['VAT_INPUT']),
+        await one(
+          `SELECT COALESCE((SELECT SUM(vat_total) FROM bills WHERE status = 'posted' AND entry_id IS NOT NULL), 0)
+                - COALESCE((SELECT SUM(vat_total) FROM supplier_credit_notes WHERE status = 'issued' AND entry_id IS NOT NULL), 0)
+                - COALESCE((SELECT SUM((credits->>'VAT_INPUT')::bigint) FROM tax_payments WHERE status = 'posted'), 0)
+                - COALESCE((SELECT SUM(amount) FROM tax_refunds WHERE source = 'VAT_INPUT' AND status = 'posted'), 0)
+                - ${BY_HAND('VAT_INPUT')} AS v`,
+        ),
+        'Bills, supplier credit notes, tax payments, refunds and journals',
+        '/accounting/tax',
+      );
       add(
         'settlement',
         'Card and online money not yet paid out',
@@ -227,9 +325,11 @@ export class ControlChecksService {
         'Money received, sender not yet known',
         -(await this.books(tx, ['UNIDENTIFIED_RECEIPTS'])),
         await one(
-          `SELECT SUM(amount) AS v FROM virtual_account_payments WHERE entry_id IS NOT NULL AND reversal_entry_id IS NULL AND receipt_id IS NULL`,
+          `SELECT COALESCE((SELECT SUM(amount) FROM virtual_account_payments WHERE entry_id IS NOT NULL AND reversal_entry_id IS NULL AND receipt_id IS NULL), 0)
+                + COALESCE((SELECT SUM(surplus_held) FROM till_sessions), 0)
+                + COALESCE((SELECT SUM(surplus_held) FROM petty_cash_counts), 0) AS v`,
         ),
-        'Virtual account payments not matched',
+        'Virtual account payments not matched, and extra cash in tills and petty cash',
         '/banking',
       );
       const ADJ = (plus: string, minus: string) =>
@@ -273,6 +373,46 @@ export class ControlChecksService {
         'Card disputes',
         '/banking/settlements',
       );
+      add(
+        'stock_written_down',
+        'Stock written down to what it will bring in',
+        -(await this.books(tx, ['INVENTORY_ALLOWANCE'])),
+        await one(
+          `SELECT COALESCE((SELECT SUM(change_kobo) FROM stock_write_downs WHERE reversed_at IS NULL), 0) + ${BY_HAND('INVENTORY_ALLOWANCE')} AS v`,
+        ),
+        'Stock reviews and journals',
+        '/inventory/value',
+      );
+      add(
+        'staff_benefits',
+        'Leave and gratuity owed to staff',
+        -(await this.books(tx, ['EMPLOYEE_BENEFIT_PAYABLE'])),
+        await one(
+          `SELECT COALESCE((SELECT SUM(change_kobo) FROM employee_benefit_runs WHERE reversed_at IS NULL), 0)
+                - COALESCE((SELECT SUM(amount) FROM employee_benefit_payments WHERE reversed_at IS NULL), 0)
+                + ${BY_HAND('EMPLOYEE_BENEFIT_PAYABLE')} AS v`,
+        ),
+        'Leave and gratuity records and journals',
+        '/payroll/benefits',
+      );
+      for (const [dir, key, label] of [
+        ['paid', 'SECURITY_DEPOSIT_PAID', 'Security deposits paid, to come back'],
+        ['received', 'SECURITY_DEPOSIT_RECEIVED', 'Security deposits held, to give back'],
+      ] as const) {
+        const sign = dir === 'paid' ? 1n : -1n;
+        const byHand = await one(`SELECT ${BY_HAND(key)} AS v`);
+        add(
+          `deposits_${dir}`,
+          label,
+          sign * (await this.books(tx, [key])),
+          (await one(
+            `SELECT SUM(amount - settled) AS v FROM security_deposits WHERE status = 'posted' AND direction = '${dir}'`,
+          )) -
+            sign * byHand,
+          'Deposit records and journals',
+          '/accounting/deposits',
+        );
+      }
       add(
         'marketplace',
         'Marketplace money not yet paid out',
@@ -453,7 +593,7 @@ export class ControlChecksService {
         );
       const CONTRACTS = '/halal-finance/financing';
       const leaseLiabilities = await one(
-        `SELECT COALESCE(SUM(carrying_liability_kobo), 0) AS v FROM lease_contracts WHERE status <> 'terminated'`,
+        `SELECT COALESCE(SUM(carrying_liability_kobo), 0) AS v FROM lease_contracts WHERE status NOT IN ('terminated', 'reversed')`,
       );
       add(
         'financing_received',
@@ -483,7 +623,9 @@ export class ControlChecksService {
         'financier_profit',
         'Profit owed to financiers',
         -(await this.books(tx, ['FINANCIER_PROFIT'])),
-        await one(`SELECT SUM(profit_delta) AS v FROM financing_events`),
+        await one(
+          `SELECT SUM(e.profit_delta) AS v FROM financing_events e JOIN financing_contracts f ON f.id = e.contract_id WHERE f.side = 'received'`,
+        ),
         'Islamic contracts',
         CONTRACTS,
       );

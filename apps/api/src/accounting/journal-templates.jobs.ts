@@ -3,11 +3,13 @@ import { Clock } from '../common/clock.js';
 import { type Env, ENV } from '../config/env.js';
 import { Logger } from '../logger/logger.js';
 import { WorkerDbService } from '../notifications/worker-db.service.js';
+import { ChartService } from './chart.service.js';
 import { JournalTemplatesService } from './journal-templates.service.js';
 import { RecurringDocumentsService } from './recurring-documents.service.js';
+import { SchedulesService } from './schedules.service.js';
 import { lagosDate } from './shared.js';
 
-/** Makes the recurring journals, invoices and bills that have come due, for every business. */
+/** Makes the recurring journals, invoices and bills that have come due, and posts due schedules, for every business. */
 @Injectable()
 export class JournalTemplateJobs implements OnApplicationBootstrap, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
@@ -18,6 +20,8 @@ export class JournalTemplateJobs implements OnApplicationBootstrap, OnModuleDest
     @Inject(WorkerDbService) private readonly worker: WorkerDbService,
     @Inject(JournalTemplatesService) private readonly templates: JournalTemplatesService,
     @Inject(RecurringDocumentsService) private readonly documents: RecurringDocumentsService,
+    @Inject(ChartService) private readonly chart: ChartService,
+    @Inject(SchedulesService) private readonly schedules: SchedulesService,
     @Inject(Clock) private readonly clock: Clock,
     @Inject(Logger) private readonly log: Logger,
   ) {}
@@ -38,6 +42,21 @@ export class JournalTemplateJobs implements OnApplicationBootstrap, OnModuleDest
     if (this.running || !this.worker.enabled) return out;
     this.running = true;
     try {
+      const rules = (
+        await this.worker.run((tx) =>
+          tx.query<{ tenant_id: string }>(
+            `SELECT DISTINCT tenant_id FROM posting_rule_versions WHERE applied_at IS NULL AND cancelled_at IS NULL AND effective_from <= $1::date`,
+            [lagosDate(this.clock.now())],
+          ),
+        )
+      ).rows;
+      for (const { tenant_id } of rules) {
+        try {
+          await this.chart.applyRulesFor(tenant_id);
+        } catch (err) {
+          this.log.error({ err, tenantId: tenant_id }, 'posting rules failed for a business');
+        }
+      }
       const due = (
         await this.worker.run((tx) =>
           tx.query<{ tenant_id: string }>(
@@ -74,6 +93,21 @@ export class JournalTemplateJobs implements OnApplicationBootstrap, OnModuleDest
             this.log.warn({ tenantId: tenant_id, ...p }, 'recurring document could not be made');
         } catch (err) {
           this.log.error({ err, tenantId: tenant_id }, 'recurring documents failed for a business');
+        }
+      }
+      const scheduled = (
+        await this.worker.run((tx) =>
+          tx.query<{ tenant_id: string }>(
+            `SELECT DISTINCT tenant_id FROM accounting_schedules WHERE status = 'active' AND auto_post_by IS NOT NULL AND start_date <= $1::date`,
+            [lagosDate(this.clock.now())],
+          ),
+        )
+      ).rows;
+      for (const { tenant_id } of scheduled) {
+        try {
+          out.posted += (await this.schedules.postDueByItself(tenant_id)).posted;
+        } catch (err) {
+          this.log.error({ err, tenantId: tenant_id }, 'schedules failed for a business');
         }
       }
       return out;

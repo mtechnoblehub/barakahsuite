@@ -14,20 +14,43 @@ import {
   type runAllocationSchema,
   allocateByBasisPoints,
   computeBreakEven,
+  leaseValue,
 } from '@barakah/contracts';
 import type { z } from 'zod';
 import { AssetsService } from '../assets/assets.service.js';
 import { AuditService } from '../audit/audit.service.js';
+import {
+  addRegisterEvent,
+  EntryUndoRegistry,
+  freshSource,
+  hasRegisterEvent,
+  undoRegisterEvent,
+  usedSince,
+  type UndoEntry,
+} from '../core/ledger/entry-undo.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { PostingRequestsService } from './posting-requests.service.js';
-import { bankCodeFor, fail, nextNumber } from './shared.js';
+import { StatementsService } from '../reports/statements.service.js';
+import { accountNumbered, bankCodeFor, fail, nextNumber } from './shared.js';
+import { expectedCash } from './expected-cash.js';
 import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
   tenantId: string;
   userId: string;
 }
+
+/** What a new lease is recorded at: the value given, or its payments at the yearly rate. */
+const leaseWorth = (i: z.infer<typeof createLeaseSchema>) =>
+  i.initialValueKobo !== undefined
+    ? BigInt(i.initialValueKobo)
+    : leaseValue({
+        paymentKobo: BigInt(i.monthlyPaymentKobo),
+        months: i.termMonths,
+        annualRateBp: i.annualRateBp!,
+        paidIn: i.paidIn ?? 'arrears',
+      });
 
 /** Cost allocation profiles (AT74), IFRS 16 leases (AT64), CWIP (AT62), PPE revaluations (AT98) & management KPIs. */
 @Injectable()
@@ -38,25 +61,35 @@ export class ManagementAccountingService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(AssetsService) private readonly assets: AssetsService,
     @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
+    @Inject(StatementsService) private readonly statements: StatementsService,
+    @Inject(EntryUndoRegistry) undo: EntryUndoRegistry,
   ) {
+    undo.handle('lease_recognition', { undo: (tx, _a, e) => this.undoLease(tx, e) });
+    undo.handle(['lease_payment', 'lease_depreciation'], {
+      undo: (tx, _a, e) => this.undoLeaseEvent(tx, e),
+    });
+    undo.handle('cwip_spend', {
+      can: hasRegisterEvent,
+      undo: (tx, _a, e) => this.undoCwipSpend(tx, e),
+    });
+    undo.handle('cwip_commission', { undo: (tx, _a, e) => this.undoCommission(tx, e) });
+    undo.handle(['asset_revaluation', 'asset_impairment'], {
+      undo: (tx, _a, e) => this.undoRevaluation(tx, e),
+    });
+    undo.handle('cost_allocation', {
+      undo: async (tx, _a, e) => {
+        await tx.query(`UPDATE cost_allocation_runs SET reversed_at = now() WHERE entry_id = $1`, [
+          e.id,
+        ]);
+        return {};
+      },
+    });
     this.requests.handle('lease', (tx, a, i: z.infer<typeof createLeaseSchema>) =>
       this.createLeaseIn(tx, a, i),
     );
     this.requests.handle('revaluation', (tx, a, i: z.infer<typeof assetRevaluationSchema>) =>
       this.recordRevaluationIn(tx, a, i),
     );
-  }
-
-  private async accountByCode(tx: Tx, code: string) {
-    const r = (
-      await tx.query(
-        `SELECT id, code, name, type FROM accounts
-          WHERE code = $1 AND is_active AND NOT COALESCE((flags->>'header')::boolean, false)`,
-        [code],
-      )
-    ).rows[0];
-    if (!r) throw fail('ACCOUNT_MISSING', 422, `Required account ${code} is not active`);
-    return r as { id: string; code: string; name: string; type: string };
   }
 
   private async resolveBank(tx: Tx, bankAccountId?: string) {
@@ -74,8 +107,10 @@ export class ManagementAccountingService {
     return bankAcc as { id: string; code: string };
   }
 
-  overview(tenantId: string) {
+  overview(tenantId: string, q: { from?: string; to?: string } = {}) {
     return this.db.forTenant(tenantId, async (tx) => {
+      const co = await this.statements.company(tx);
+      const span = this.statements.range(q, co.fyStart);
       const [profiles, runs, leases, cwip, revals, glAgg] = await Promise.all([
         tx.query(
           `SELECT p.*, a.code AS acc_code, a.name AS acc_name
@@ -90,7 +125,7 @@ export class ManagementAccountingService {
             ORDER BY r.run_date DESC, r.created_at DESC LIMIT 50`,
         ),
         tx.query(
-          `SELECT l.*, l.commencement_date::text AS cd
+          `SELECT l.*, l.commencement_date::text AS cd, l.ended_on::text AS eo
              FROM lease_contracts l
             ORDER BY l.status ASC, l.commencement_date DESC LIMIT 50`,
         ),
@@ -101,17 +136,22 @@ export class ManagementAccountingService {
             ORDER BY c.status ASC, c.created_at DESC LIMIT 50`,
         ),
         tx.query(
-          `SELECT r.*, r.valuation_date::text AS vd, a.code AS acc_code, a.name AS acc_name
+          `SELECT r.*, r.valuation_date::text AS vd, a.code AS acc_code, a.name AS acc_name, f.code AS asset_code, f.name AS asset_name
              FROM asset_revaluations r
              JOIN accounts a ON a.id = r.asset_account_id AND a.tenant_id = r.tenant_id
+             LEFT JOIN fixed_assets f ON f.id = r.asset_id AND f.tenant_id = r.tenant_id
             ORDER BY r.valuation_date DESC, r.created_at DESC LIMIT 50`,
         ),
-        // Working capital & break-even summary from posted GL
+        // Balances on the last day, and sales and costs of the period. Closing a year moves its profit, it is no cost.
         tx.query(
           `SELECT a.type, a.subtype, COALESCE(SUM(l.debit - l.credit), 0) AS net
              FROM journal_lines l
+             JOIN journal_entries e ON e.id = l.entry_id AND e.tenant_id = l.tenant_id
              JOIN accounts a ON a.id = l.account_id AND a.tenant_id = l.tenant_id
+            WHERE e.entry_date <= $2::date
+              AND (a.type NOT IN ('income', 'expense') OR (e.entry_date >= $1::date AND e.source_type <> 'year_end_close'))
             GROUP BY a.type, a.subtype`,
+          [span.from, span.to],
         ),
       ]);
 
@@ -145,19 +185,21 @@ export class ManagementAccountingService {
 
       const breakEven = computeBreakEven(fixedCostsKobo, netRevenueKobo, variableCostsKobo);
       const netWorkingCapitalKobo = cashKobo + arKobo + inventoryKobo - apKobo;
-      // Rolling cash forecast (non-GL estimate): current cash + open AR - open AP
-      const projectedCashKobo =
-        cashKobo + (arKobo > 0n ? arKobo : 0n) - (apKobo > 0n ? apKobo : 0n);
+      const expected = await expectedCash(tx, span.to, cashKobo);
 
       return {
         analytics: {
           label: 'Analytical & Forecast Summary (separate from statutory GL)',
+          from: span.from,
+          to: span.to,
           cashKobo: cashKobo.toString(),
           receivablesKobo: arKobo.toString(),
           inventoryKobo: inventoryKobo.toString(),
           payablesKobo: apKobo.toString(),
           netWorkingCapitalKobo: netWorkingCapitalKobo.toString(),
-          projectedCashKobo: projectedCashKobo.toString(),
+          /** in the bank and by hand once everything due in 90 days is received and paid */
+          projectedCashKobo: expected.at(-1)!.cashKobo,
+          expectedCash: expected,
           netRevenueKobo: netRevenueKobo.toString(),
           variableCostsKobo: variableCostsKobo.toString(),
           fixedCostsKobo: fixedCostsKobo.toString(),
@@ -180,9 +222,10 @@ export class ManagementAccountingService {
           date: r.rd as string,
           amountKobo: String(r.amount_kobo),
           entryId: r.entry_id as string,
+          reversed: r.reversed_at !== null,
         })),
         leases: leases.rows.map((l) => {
-          const init = BigInt(l.initial_value_kobo);
+          const init = BigInt(l.initial_value_kobo) + BigInt(l.rou_change_kobo);
           const accum = BigInt(l.accum_rou_dep_kobo);
           return {
             id: l.id as string,
@@ -191,11 +234,18 @@ export class ManagementAccountingService {
             lessorName: l.lessor_name as string,
             commencementDate: l.cd as string,
             termMonths: Number(l.term_months),
-            initialValueKobo: init.toString(),
-            rouCarryingKobo: (init > accum ? init - accum : 0n).toString(),
+            initialValueKobo: String(l.initial_value_kobo),
+            annualRateBp: l.annual_rate_bp === null ? null : Number(l.annual_rate_bp),
+            paidIn: l.paid_in as 'arrears' | 'advance',
+            endedOn: (l.eo as string | null) ?? null,
+            rouCarryingKobo: (l.status !== 'reversed' && l.status !== 'terminated' && init > accum
+              ? init - accum
+              : 0n
+            ).toString(),
             carryingLiabilityKobo: String(l.carrying_liability_kobo),
             monthlyPaymentKobo: String(l.monthly_payment_kobo),
-            status: l.status as 'active' | 'completed' | 'terminated',
+            status: l.status as 'active' | 'completed' | 'terminated' | 'reversed',
+            initialEntryId: l.initial_entry_id as string,
           };
         }),
         cwipProjects: cwip.rows.map((c) => ({
@@ -216,11 +266,15 @@ export class ManagementAccountingService {
           kind: r.kind as 'revaluation_up' | 'impairment',
           assetAccountCode: r.acc_code as string,
           assetAccountName: r.acc_name as string,
+          assetId: (r.asset_id as string | null) ?? null,
+          assetCode: (r.asset_code as string | null) ?? null,
+          assetName: (r.asset_name as string | null) ?? null,
           date: r.vd as string,
           amountKobo: String(r.amount_kobo),
           valuer: r.valuer as string,
           basis: r.basis as string,
           entryId: r.entry_id as string,
+          reversed: r.reversed_at !== null,
         })),
       };
     });
@@ -338,19 +392,20 @@ export class ManagementAccountingService {
   createLease(a: Actor, input: z.infer<typeof createLeaseSchema>) {
     return this.requests.submit(a, 'lease', input, {
       title: `${input.title} (${input.lessorName})`,
-      amount: BigInt(input.initialValueKobo),
+      amount: leaseWorth(input),
     });
   }
 
   private async createLeaseIn(tx: Tx, a: Actor, input: z.infer<typeof createLeaseSchema>) {
-    const rouAcc = await this.accountByCode(tx, '1606');
-    const rouDepAcc = await this.accountByCode(tx, '1611');
-    const liabAcc = await this.accountByCode(tx, '2303');
-    const costAcc = await this.accountByCode(tx, '7304');
+    const rouAcc = await accountNumbered(tx, '1606');
+    const rouDepAcc = await accountNumbered(tx, '1611');
+    const liabAcc = await accountNumbered(tx, '2303');
+    const costAcc = await accountNumbered(tx, '7304');
 
     const id = randomUUID();
     const number = await nextNumber(tx, a.tenantId, 'lease_contract', 'LSE-');
-    const val = BigInt(input.initialValueKobo);
+    const paidIn = input.paidIn ?? 'arrears';
+    const val = leaseWorth(input);
 
     // TX101: Dr 1606 Right-of-use asset / Cr 2303 Recognised lease liability
     const entry = await this.posting.post(tx, a.tenantId, {
@@ -371,8 +426,8 @@ export class ManagementAccountingService {
       `INSERT INTO lease_contracts
            (id, tenant_id, number, title, lessor_name, commencement_date, term_months,
             rou_asset_account_id, rou_accum_dep_account_id, liability_account_id, cost_account_id,
-            initial_value_kobo, carrying_liability_kobo, monthly_payment_kobo, initial_entry_id, notes, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16)`,
+            initial_value_kobo, carrying_liability_kobo, monthly_payment_kobo, initial_entry_id, notes, created_by, annual_rate_bp, paid_in)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17,$18)`,
       [
         id,
         a.tenantId,
@@ -390,6 +445,8 @@ export class ManagementAccountingService {
         entry.id,
         input.notes ?? null,
         a.userId,
+        input.annualRateBp ?? null,
+        paidIn,
       ],
     );
 
@@ -409,6 +466,8 @@ export class ManagementAccountingService {
         )
       ).rows[0];
       if (!l) throw fail('LEASE_NOT_FOUND', 404, 'Lease contract not found');
+      if (l.status === 'reversed') throw fail('LEASE_REVERSED', 409, `${l.number} was reversed`);
+      if (l.status === 'terminated') throw fail('LEASE_ENDED', 409, `${l.number} has ended`);
       const principal = BigInt(input.principalKobo);
       const cost = BigInt(input.costKobo ?? '0');
       const carrying = BigInt(l.carrying_liability_kobo);
@@ -442,8 +501,8 @@ export class ManagementAccountingService {
 
       const nextLiab = carrying - principal;
       await tx.query(
-        `INSERT INTO lease_events (id, tenant_id, lease_id, kind, event_date, principal_kobo, cost_kobo, entry_id, notes, created_by)
-         VALUES ($1,$2,$3,'payment',$4,$5,$6,$7,$8,$9)`,
+        `INSERT INTO lease_events (id, tenant_id, lease_id, kind, event_date, principal_kobo, cost_kobo, entry_id, notes, created_by, plan_no)
+         VALUES ($1,$2,$3,'payment',$4,$5,$6,$7,$8,$9,$10)`,
         [
           evId,
           a.tenantId,
@@ -454,6 +513,7 @@ export class ManagementAccountingService {
           entry.id,
           input.notes ?? null,
           a.userId,
+          l.plan_no,
         ],
       );
       await tx.query(
@@ -485,8 +545,11 @@ export class ManagementAccountingService {
         )
       ).rows[0];
       if (!l) throw fail('LEASE_NOT_FOUND', 404, 'Lease contract not found');
+      if (l.status === 'reversed') throw fail('LEASE_REVERSED', 409, `${l.number} was reversed`);
+      if (l.status === 'terminated') throw fail('LEASE_ENDED', 409, `${l.number} has ended`);
       const amt = BigInt(input.amountKobo);
-      const remaining = BigInt(l.initial_value_kobo) - BigInt(l.accum_rou_dep_kobo);
+      const remaining =
+        BigInt(l.initial_value_kobo) + BigInt(l.rou_change_kobo) - BigInt(l.accum_rou_dep_kobo);
       if (amt > remaining) {
         throw fail(
           'EXCEEDS_ROU_CARRYING',
@@ -495,7 +558,7 @@ export class ManagementAccountingService {
         );
       }
 
-      const depExp = await this.accountByCode(tx, '6501');
+      const depExp = await accountNumbered(tx, '6501');
       const evId = randomUUID();
 
       // TX103: Dr 6501 Depreciation / Cr 1611 Accumulated ROU depreciation
@@ -537,11 +600,63 @@ export class ManagementAccountingService {
     });
   }
 
+  private async undoLease(tx: Tx, e: UndoEntry) {
+    const l = (
+      await tx.query(
+        `SELECT id, number FROM lease_contracts WHERE initial_entry_id = $1 FOR UPDATE`,
+        [e.id],
+      )
+    ).rows[0];
+    if (!l) throw fail('LEASE_NOT_FOUND', 404, 'Lease contract not found');
+    const live = await tx.query(
+      `SELECT 1 FROM lease_events WHERE lease_id = $1 AND reversed_at IS NULL LIMIT 1`,
+      [l.id],
+    );
+    if (live.rowCount)
+      throw usedSince(`Reverse the payments and depreciation of ${l.number} first, then the lease`);
+    await tx.query(
+      `UPDATE lease_contracts SET status = 'reversed', carrying_liability_kobo = 0, updated_at = now() WHERE id = $1`,
+      [l.id],
+    );
+    return {};
+  }
+
+  private async undoLeaseEvent(tx: Tx, e: UndoEntry) {
+    const later = await tx.query(
+      `SELECT l.number FROM lease_events v JOIN lease_events c ON c.lease_id = v.lease_id AND c.kind IN ('change', 'end')
+              AND c.reversed_at IS NULL AND c.created_at > v.created_at JOIN lease_contracts l ON l.id = v.lease_id
+        WHERE v.entry_id = $1 LIMIT 1`,
+      [e.id],
+    );
+    if (later.rowCount)
+      throw usedSince(
+        `${later.rows[0].number} was changed or ended after this. Reverse that first`,
+      );
+    const v = (
+      await tx.query(
+        `UPDATE lease_events SET reversed_at = now() WHERE entry_id = $1 AND reversed_at IS NULL
+         RETURNING lease_id, kind, principal_kobo, cost_kobo`,
+        [e.id],
+      )
+    ).rows[0];
+    if (!v) throw fail('ALREADY_REVERSED', 409, 'This entry has already been reversed');
+    await tx.query(
+      v.kind === 'payment'
+        ? `UPDATE lease_contracts
+              SET carrying_liability_kobo = carrying_liability_kobo + $2,
+                  status = CASE WHEN status = 'completed' AND $2::bigint > 0 THEN 'active' ELSE status END, updated_at = now()
+            WHERE id = $1`
+        : `UPDATE lease_contracts SET accum_rou_dep_kobo = accum_rou_dep_kobo - $2, updated_at = now() WHERE id = $1`,
+      [v.lease_id, v.kind === 'payment' ? v.principal_kobo : v.cost_kobo],
+    );
+    return {};
+  }
+
   // ------------------------------------------------------------------ Capital WIP (AT62, TX091-TX092)
 
   createCwip(a: Actor, input: z.infer<typeof createCwipSchema>) {
     return this.db.forTenant(a.tenantId, async (tx) => {
-      const cwipAcc = await this.accountByCode(tx, '1511');
+      const cwipAcc = await accountNumbered(tx, '1511');
       const target = (
         await tx.query(
           `SELECT id, type, is_active, COALESCE((flags->>'header')::boolean, false) AS is_header
@@ -612,6 +727,13 @@ export class ManagementAccountingService {
         ],
       });
 
+      await addRegisterEvent(tx, a, {
+        id: spendId,
+        kind: 'cwip_spend',
+        ownerId: projectId,
+        amount: amt,
+        entryId: entry.id,
+      });
       const nextAcc = BigInt(p.accumulated_kobo) + amt;
       await tx.query(
         `UPDATE capital_wip_projects SET accumulated_kobo = $2, updated_at = now() WHERE id = $1`,
@@ -644,7 +766,7 @@ export class ManagementAccountingService {
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: input.date,
         sourceType: 'cwip_commission',
-        sourceId: projectId,
+        sourceId: await freshSource(tx, 'cwip_commission', projectId),
         currency: 'NGN',
         memo: `Commissioned ${p.number}: ${p.title}`,
         postedBy: a.userId,
@@ -686,6 +808,41 @@ export class ManagementAccountingService {
     });
   }
 
+  private async undoCwipSpend(tx: Tx, e: UndoEntry) {
+    const v = await undoRegisterEvent(tx, e);
+    const p = (
+      await tx.query(`SELECT number, status FROM capital_wip_projects WHERE id = $1 FOR UPDATE`, [
+        v.ownerId,
+      ])
+    ).rows[0]!;
+    if (p.status !== 'in_progress')
+      throw usedSince(`${p.number} is finished. Reverse its finishing entry first`);
+    await tx.query(
+      `UPDATE capital_wip_projects SET accumulated_kobo = accumulated_kobo - $2, updated_at = now() WHERE id = $1`,
+      [v.ownerId, v.amount.toString()],
+    );
+    return {};
+  }
+
+  /** The project is open again, and the asset it became leaves the register. */
+  private async undoCommission(tx: Tx, e: UndoEntry) {
+    const p = (
+      await tx.query(
+        `SELECT id, asset_id, accumulated_kobo FROM capital_wip_projects WHERE commission_entry_id = $1 FOR UPDATE`,
+        [e.id],
+      )
+    ).rows[0];
+    if (!p) throw fail('CWIP_NOT_FOUND', 404, 'Capital project not found');
+    if (p.asset_id) await this.assets.removeBuilt(tx, p.asset_id, BigInt(p.accumulated_kobo));
+    await tx.query(
+      `UPDATE capital_wip_projects
+          SET status = 'in_progress', commissioned_date = NULL, commission_entry_id = NULL, updated_at = now()
+        WHERE id = $1`,
+      [p.id],
+    );
+    return {};
+  }
+
   // ------------------------------------------------------------------ PPE Revaluation & Impairment (AT98, TX094-TX095)
 
   recordRevaluation(a: Actor, input: z.infer<typeof assetRevaluationSchema>) {
@@ -700,11 +857,27 @@ export class ManagementAccountingService {
     a: Actor,
     input: z.infer<typeof assetRevaluationSchema>,
   ) {
+    const change = input.assetId
+      ? await this.assets.remeasure(tx, {
+          assetId: input.assetId,
+          kind: input.kind,
+          amount: BigInt(input.amountKobo),
+          date: input.date,
+          monthsLeft: input.monthsLeft,
+        })
+      : null;
+    const accountId = change?.costAccountId ?? input.assetAccountId!;
+    if (!change && (await this.assets.inAccount(tx, accountId)))
+      throw fail(
+        'ASSET_REQUIRED',
+        422,
+        'The asset register has assets in this account. Choose which asset changed in value, so its depreciation follows',
+      );
     const asset = (
       await tx.query(
         `SELECT id, code, type, is_active, COALESCE((flags->>'header')::boolean, false) AS is_header
              FROM accounts WHERE id = $1`,
-        [input.assetAccountId],
+        [accountId],
       )
     ).rows[0];
     if (!asset || !asset.is_active || asset.is_header || asset.type !== 'asset') {
@@ -718,13 +891,14 @@ export class ManagementAccountingService {
     let entryId: string;
     if (input.kind === 'revaluation_up') {
       // TX095 (J46): Dr Asset / Cr 3110 Revaluation reserves (OCI — never inflates P&L!)
-      const revReserve = await this.accountByCode(tx, '3110');
+      const revReserve = await accountNumbered(tx, '3110');
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: input.date,
         sourceType: 'asset_revaluation',
         sourceId: id,
         currency: 'NGN',
-        memo: `PPE upward revaluation ${number} by ${input.valuer}`,
+        memo: `PPE upward revaluation ${number}${change ? ` of ${change.code}` : ''} by ${input.valuer}`,
+        branchId: change?.branchId,
         postedBy: a.userId,
         journalType: 'J46',
         lines: [
@@ -735,14 +909,15 @@ export class ManagementAccountingService {
       entryId = entry.id;
     } else {
       // TX094 (J40): Dr 6503 Asset impairment / Cr 1513 Accumulated PPE impairment
-      const impExp = await this.accountByCode(tx, '6503');
-      const impAccum = await this.accountByCode(tx, '1513');
+      const impExp = await accountNumbered(tx, '6503');
+      const impAccum = await accountNumbered(tx, '1513');
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: input.date,
         sourceType: 'asset_impairment',
         sourceId: id,
         currency: 'NGN',
-        memo: `PPE impairment ${number} by ${input.valuer}`,
+        memo: `PPE impairment ${number}${change ? ` of ${change.code}` : ''} by ${input.valuer}`,
+        branchId: change?.branchId,
         postedBy: a.userId,
         journalType: 'J40',
         lines: [
@@ -755,20 +930,25 @@ export class ManagementAccountingService {
 
     await tx.query(
       `INSERT INTO asset_revaluations
-           (id, tenant_id, number, kind, asset_account_id, valuation_date, amount_kobo, valuer, basis, entry_id, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+           (id, tenant_id, number, kind, asset_account_id, valuation_date, amount_kobo, valuer, basis, entry_id, created_by,
+            asset_id, base_after, base_before, life_before)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
       [
         id,
         a.tenantId,
         number,
         input.kind,
-        input.assetAccountId,
+        accountId,
         input.date,
         amt.toString(),
         input.valuer,
         input.basis,
         entryId,
         a.userId,
+        input.assetId ?? null,
+        change?.baseAfter.toString() ?? null,
+        change?.baseBefore ?? null,
+        change?.lifeBefore ?? null,
       ],
     );
 
@@ -782,5 +962,33 @@ export class ManagementAccountingService {
     });
 
     return { id, number, kind: input.kind, amountKobo: amt.toString(), entryId };
+  }
+
+  private async undoRevaluation(tx: Tx, e: UndoEntry) {
+    const r = (
+      await tx.query(
+        `UPDATE asset_revaluations SET reversed_at = now() WHERE entry_id = $1 AND reversed_at IS NULL RETURNING *`,
+        [e.id],
+      )
+    ).rows[0];
+    if (!r) throw fail('ALREADY_REVERSED', 409, 'This entry has already been reversed');
+    // one kept against an account alone never reached the register
+    if (!r.asset_id) return {};
+    const later = (
+      await tx.query(
+        `SELECT number FROM asset_revaluations WHERE asset_id = $1 AND reversed_at IS NULL AND created_at > $2 ORDER BY created_at DESC LIMIT 1`,
+        [r.asset_id, r.created_at],
+      )
+    ).rows[0];
+    if (later) throw usedSince(`Reverse the later change in value ${later.number} first`);
+    await this.assets.undoRemeasure(tx, {
+      assetId: r.asset_id,
+      kind: r.kind,
+      amount: BigInt(r.amount_kobo),
+      baseAfter: BigInt(r.base_after),
+      baseBefore: r.base_before,
+      lifeBefore: r.life_before,
+    });
+    return {};
   }
 }

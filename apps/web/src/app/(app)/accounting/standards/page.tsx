@@ -27,6 +27,7 @@ import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
 import { useSubmit } from '@/lib/use-submit';
+import { SignedOffReport } from '@/components/signed-off-report';
 import { SignedInput } from '@/components/signed-input';
 import { lagosToday } from '@/lib/invoice-form';
 
@@ -67,7 +68,7 @@ interface ProductionBatchRow {
   overhead_kobo: string;
   finished_goods_kobo: string;
   abnormal_waste_kobo: string;
-  status: 'in_progress' | 'completed';
+  status: 'in_progress' | 'completed' | 'reversed';
   notes: string | null;
 }
 
@@ -160,6 +161,7 @@ export default function StandardsAndProductionPage() {
   const [snapAsOf, setSnapAsOf] = useState(today());
   const [restateTarget, setRestateTarget] = useState<SnapshotRow | null>(null);
   const [restateReason, setRestateReason] = useState('');
+  const [openId, setOpenId] = useState<string | null>(null);
 
   // Manufacturing modals
   const [showBatch, setShowBatch] = useState(false);
@@ -361,6 +363,8 @@ export default function StandardsAndProductionPage() {
         </Card>
       )}
 
+      {openId && <SignedOffReport id={openId} onClose={() => setOpenId(null)} />}
+
       {/* 2. REPORT SNAPSHOTS & RESTATEMENTS (AT69) */}
       {tab === 'snapshots' && (
         <Card>
@@ -375,8 +379,8 @@ export default function StandardsAndProductionPage() {
             <div>
               <strong>Signed-off reports and corrections</strong>
               <div className="muted" style={{ fontSize: 12 }}>
-                Signed-off financial statements are archived verbatim; restatements create a linked
-                new version with comparative audit history.
+                Each one is kept exactly as it was signed off. A correction makes a new version and
+                keeps the old one.
               </div>
             </div>
             {canApprovePeriod && (
@@ -421,18 +425,28 @@ export default function StandardsAndProductionPage() {
                       </td>
                       <td>{s.restatement_reason ?? '—'}</td>
                       <td>
-                        {canApprovePeriod && s.status === 'signed_off' && (
+                        <div className="actions">
                           <Button
                             small
                             variant="secondary"
-                            onClick={() => {
-                              setRestateTarget(s);
-                              setRestateReason('');
-                            }}
+                            aria-label={`Open ${s.number}`}
+                            onClick={() => setOpenId(s.id)}
                           >
-                            Restate
+                            Open
                           </Button>
-                        )}
+                          {canApprovePeriod && s.status === 'signed_off' && (
+                            <Button
+                              small
+                              variant="secondary"
+                              onClick={() => {
+                                setRestateTarget(s);
+                                setRestateReason('');
+                              }}
+                            >
+                              Restate
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -508,8 +522,16 @@ export default function StandardsAndProductionPage() {
                         <Money kobo={b.finished_goods_kobo} />
                       </td>
                       <td>
-                        <Badge tone={b.status === 'completed' ? 'success' : 'warning'}>
-                          {b.status === 'completed' ? 'Completed' : 'In progress'}
+                        <Badge
+                          tone={
+                            b.status === 'completed'
+                              ? 'success'
+                              : b.status === 'reversed'
+                                ? 'neutral'
+                                : 'warning'
+                          }
+                        >
+                          {plainLabel(b.status)}
                         </Badge>
                       </td>
                       <td style={{ display: 'flex', gap: 6 }}>

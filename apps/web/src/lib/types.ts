@@ -1,3 +1,5 @@
+import type { LineDimension } from '@barakah/contracts';
+
 /** An invoice or bill in another currency: its own amounts, in that currency's smallest unit. */
 export interface ForeignDocument {
   currency: string;
@@ -522,6 +524,7 @@ export interface Requisition {
   employee?: { id: string; name: string } | null;
   payee: { id: string; name: string } | null;
   department?: { id: string; name: string } | null;
+  account?: { id: string; name: string } | null;
   neededBy: string | null;
   workflowId: string;
   paidAt: string | null;
@@ -703,13 +706,17 @@ export interface StatementLine {
   reference: string | null;
   amount: string;
   balance: string | null;
+  /** the entry is left out when several are set against the line: see `parts` */
   matched: {
-    journalLineId: string;
+    journalLineId: string | null;
     entryNo: number | null;
     memo: string | null;
-    at: string;
+    at: string | null;
     booked: boolean;
   } | null;
+  /** what is left to match */
+  open: string;
+  parts: Array<{ entryNo: number; memo: string | null; amount: string }>;
   /** days it has waited for a match; null once matched */
   waiting: number | null;
   /** who is finding out about it */
@@ -723,6 +730,8 @@ export interface LedgerLine {
   type: string;
   entryNo: number;
   reversal: boolean;
+  /** part of it is matched already; the amount is the rest */
+  partly?: boolean;
 }
 export interface Suggestion extends LedgerLine {
   score: number;
@@ -893,6 +902,8 @@ export interface ChartAccount {
   fund: { id: string; name: string } | null;
   validFrom: string | null;
   validTo: string | null;
+  /** what every line on it has to name */
+  requiredDimensions: LineDimension[];
   /** its number before the business moved to the standard chart */
   formerCode: string | null;
 

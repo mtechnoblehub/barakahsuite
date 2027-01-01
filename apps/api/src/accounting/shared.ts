@@ -379,6 +379,12 @@ export const LATER_MAPPINGS = {
   FX_LOSS: 6744,
   FX_OPEN_BALANCES: 1776,
   DIVIDEND_PAYABLE: 2740,
+  SECURITY_DEPOSIT_RECEIVED: 2741,
+  SECURITY_DEPOSIT_PAID: 1777,
+  INVENTORY_ALLOWANCE: 1778,
+  INVENTORY_WRITE_DOWN: 6725,
+  EMPLOYEE_BENEFIT_PAYABLE: 2742,
+  EMPLOYEE_BENEFIT_EXPENSE: 6726,
   COOP_REFUNDABLE: 2730,
   COOP_SAVINGS: 2731,
   COOP_AJO: 2732,
@@ -387,6 +393,16 @@ export const LATER_MAPPINGS = {
   COOP_SHARES: 3270,
   COOP_SURPLUS: 3271,
   COOP_FEES: 4171,
+  RENT_RECEIVABLE: 1779,
+  INVESTMENT_INCOME_DUE: 1780,
+  GUARANTEE_RECEIVABLE: 1781,
+  PLEDGE_PAID: 1782,
+  HAWALA_RECEIVABLE: 1783,
+  GUARANTEE_OBLIGATION: 2743,
+  GUARANTOR_OWED: 2744,
+  PLEDGE_RECEIVED: 2745,
+  HAWALA_PAYABLE: 2746,
+  GUARANTEE_COST: 6745,
 } satisfies Partial<Record<AccountMappingKey, number>>;
 export type LaterMapping = keyof typeof LATER_MAPPINGS;
 
@@ -401,6 +417,31 @@ const CLASSIC_FUNDS: Partial<Record<LaterMapping, string>> = {
  * Makes sure these postings have an account, for a business set up before they existed: the framework's own account
  * where the business has it, otherwise a new one under the classic numbering.
  */
+/**
+ * The account a posting always uses, by its number in the framework chart. The older chart uses some of the same numbers
+ * for other things, so there the name has to match as well.
+ */
+export async function accountNumbered(tx: Tx, code: string) {
+  const r = (
+    await tx.query(
+      `SELECT a.id, a.code, a.name, a.type,
+              EXISTS (SELECT 1 FROM tenant_settings WHERE chart_version = 'framework_v1') AS framework
+         FROM accounts a
+        WHERE a.code = $1 AND a.is_active AND NOT COALESCE((a.flags->>'header')::boolean, false)`,
+      [code],
+    )
+  ).rows[0];
+  const def = DEFAULT_CHART.find((a) => a.code === code);
+  const same = (x: string) => x.trim().toLowerCase();
+  if (!r || (def && !r.framework && same(r.name) !== same(def.name)))
+    throw fail(
+      'ACCOUNT_MISSING',
+      422,
+      `This needs the account ${code}${def ? ` (${def.name})` : ''}, which your chart of accounts does not have in use. Add or activate it, or move to the new chart, then try again`,
+    );
+  return r as { id: string; code: string; name: string; type: string };
+}
+
 export async function ensureMapped(tx: Tx, tenantId: string, keys: LaterMapping[]): Promise<void> {
   const missing = async () => {
     const have = new Set(

@@ -15,6 +15,7 @@ import { api } from '@/lib/api';
 import { showDate } from '@/lib/invoice-form';
 import { useSession } from '@/lib/session';
 import { ExportRows } from '@/components/list-export';
+import { TaxCalendar } from '@/components/tax-calendar';
 import { TaxToPay } from '@/components/tax-to-pay';
 
 interface TaxRate {
@@ -189,6 +190,7 @@ export default function TaxSettingsPage() {
       />
 
       <TaxToPay />
+      <TaxCalendar />
 
       {loading && <Skeleton lines={5} />}
 

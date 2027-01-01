@@ -4,13 +4,14 @@ type Json = Record<string, any>;
 const k = (v: unknown) => BigInt(String(v));
 
 export function ageingDoc(company: string, title: string, slugPrefix: string, j: Json): TableDoc {
+  const [current, first, second, third, over] = j.bandLabels as string[];
   const cols = [
     { key: 'name', label: 'Name', weight: 4 },
-    { key: 'current', label: 'Current', kind: 'money' as const, weight: 2 },
-    { key: 'd1_30', label: '1-30 days', kind: 'money' as const, weight: 2 },
-    { key: 'd31_60', label: '31-60', kind: 'money' as const, weight: 2 },
-    { key: 'd61_90', label: '61-90', kind: 'money' as const, weight: 2 },
-    { key: 'over_90', label: 'Over 90', kind: 'money' as const, weight: 2 },
+    { key: 'current', label: current!, kind: 'money' as const, weight: 2 },
+    { key: 'd1_30', label: first!, kind: 'money' as const, weight: 2 },
+    { key: 'd31_60', label: second!, kind: 'money' as const, weight: 2 },
+    { key: 'd61_90', label: third!, kind: 'money' as const, weight: 2 },
+    { key: 'over_90', label: over!, kind: 'money' as const, weight: 2 },
     { key: 'total', label: 'Total', kind: 'money' as const, weight: 2 },
     { key: 'credit', label: 'Credit held', kind: 'money' as const, weight: 2 },
     { key: 'net', label: 'Net', kind: 'money' as const, weight: 2 },
@@ -29,7 +30,7 @@ export function ageingDoc(company: string, title: string, slugPrefix: string, j:
   return {
     company,
     title,
-    subtitle: `As at ${j.asOf}. Amounts in naira`,
+    subtitle: `As at ${j.asOf}${j.filters ? `. ${j.filters}` : ''}. Amounts in naira`,
     slug: `${slugPrefix}-${j.asOf}`,
     columns: cols,
     rows: [
@@ -37,7 +38,7 @@ export function ageingDoc(company: string, title: string, slugPrefix: string, j:
       { style: 'total' as const, cells: line(j.totals, 'Total') },
     ],
     notes: [
-      'Net is the amount owing less any credit held (money received or credited and not yet applied). It equals the control account in the ledger.',
+      `Net is the amount owing less any credit held (money received or credited and not yet applied).${j.filters ? '' : ' It equals the control account in the ledger.'}`,
     ],
   };
 }

@@ -11,6 +11,8 @@ import {
 } from '@nestjs/common';
 import {
   cancelSchema,
+  classifySurplusSchema,
+  pettyCashCountSchema,
   pettyCashFundSchema,
   pettyCashVoucherSchema,
   updatePettyCashFundSchema,
@@ -71,5 +73,25 @@ export class PettyCashController {
     @Body(new ZodValidationPipe(cancelSchema)) body: z.infer<typeof cancelSchema>,
   ) {
     return this.svc.reverseVoucher(actor(), id, body.reason);
+  }
+
+  @Post('funds/:id/count')
+  @RequirePermission('accounting:payment:create')
+  count(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(pettyCashCountSchema)) body: z.infer<typeof pettyCashCountSchema>,
+  ) {
+    return this.svc.count(actor(), id, body);
+  }
+
+  @Post('counts/:id/surplus')
+  @HttpCode(200)
+  @RequirePermission('accounting:payment:approve')
+  explain(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(classifySurplusSchema))
+    body: z.infer<typeof classifySurplusSchema>,
+  ) {
+    return this.svc.explainSurplus(actor(), id, body);
   }
 }

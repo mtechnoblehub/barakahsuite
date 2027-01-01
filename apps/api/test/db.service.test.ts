@@ -82,7 +82,7 @@ describe('a database connection that is cut while idle', () => {
     const admin = migratorPoolForTest();
     // An administrator (or a restart, or a failover) cuts every connection the app role holds.
     await admin.query(
-      `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'barakah_app' AND pid <> pg_backend_pid()`,
+      `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = 'barakah_app' AND datname = current_database() AND pid <> pg_backend_pid()`,
     );
     await admin.end();
     await new Promise((r) => setTimeout(r, 300)); // an unhandled idle-client error would be raised here and fail the run

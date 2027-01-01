@@ -18,6 +18,7 @@ import { MAX_ATTACHMENT_BYTES, toBase64 } from '@/components/attachments';
 import { api, newIdempotencyKey } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { ContactModal } from '@/components/contact-modal';
+import { CostAccountSelect } from '@/components/cost-account-select';
 import { DepartmentSelect } from '@/components/department-select';
 import { useSession } from '@/lib/session';
 import type { Contact, Requisition } from '@/lib/types';
@@ -52,6 +53,7 @@ export default function NewRequisitionPage() {
   const [newSupplierOpen, setNewSupplierOpen] = useState(false);
   const [neededBy, setNeededBy] = useState('');
   const [departmentId, setDepartmentId] = useState('');
+  const [accountId, setAccountId] = useState('');
   const [tried, setTried] = useState(false);
   const key = useRef(newIdempotencyKey());
   const s = useSubmit();
@@ -79,6 +81,7 @@ export default function NewRequisitionPage() {
           ...(payee ? { payeeContactId: payee } : {}),
           ...(neededBy ? { neededBy } : {}),
           ...(departmentId ? { departmentId } : {}),
+          ...(accountId ? { accountId } : {}),
         },
       });
       // The requisition exists now; its documents go on to it one by one. A failure here must not lose the requisition.
@@ -186,6 +189,7 @@ export default function NewRequisitionPage() {
               onChange={(e) => setNeededBy(e.target.value)}
             />
             <DepartmentSelect value={departmentId} onChange={setDepartmentId} />
+            <CostAccountSelect value={accountId} onChange={setAccountId} />
           </div>
           <TextAreaField
             label="Details"

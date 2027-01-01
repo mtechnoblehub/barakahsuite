@@ -15,6 +15,8 @@ import {
 import { useParams } from 'next/navigation';
 import { useState } from 'react';
 import { BackLink } from '@/components/back-link';
+import { GivingPlans } from '@/components/foundation/giving-plans';
+import { DonorStatement } from '@/components/foundation/donor-statement';
 import { DonationModal, DonorModal, type DonorDraft } from '@/components/foundation/forms';
 import { apiFile, saveFile } from '@/lib/api';
 import { fundTypeLabel, methodLabel, showDate } from '@/lib/foundation';
@@ -166,6 +168,8 @@ export default function DonorPage() {
               </div>
             )}
           </Card>
+          <GivingPlans donorId={d.donor.id} />
+          <DonorStatement donorId={d.donor.id} name={d.donor.name} />
           <DonorModal open={edit} onClose={() => setEdit(false)} donor={d.donor} />
           <DonationModal open={give} onClose={() => setGive(false)} donorId={d.donor.id} />
         </>

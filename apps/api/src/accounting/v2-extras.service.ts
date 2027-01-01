@@ -23,12 +23,22 @@ import {
 } from '@barakah/contracts';
 import type { z } from 'zod';
 import { AuditService } from '../audit/audit.service.js';
+import {
+  addRegisterEvent,
+  EntryUndoRegistry,
+  freshSource,
+  hasRegisterEvent,
+  undoRegisterEvent,
+  usedSince,
+  type UndoActor,
+  type UndoEntry,
+} from '../core/ledger/entry-undo.js';
 import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import { InventoryService, type InventoryActor } from '../inventory/inventory.service.js';
 import { StatementsService } from '../reports/statements.service.js';
 import { PostingRequestsService } from './posting-requests.service.js';
-import { bankCodeFor, fail, nextNumber } from './shared.js';
+import { accountNumbered, bankCodeFor, fail, nextNumber } from './shared.js';
 import { formatNaira } from '../notifications/format.js';
 
 interface Actor {
@@ -77,7 +87,20 @@ export class V2ExtrasService {
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(InventoryService) private readonly inventory: InventoryService,
     @Inject(PostingRequestsService) private readonly requests: PostingRequestsService,
+    @Inject(EntryUndoRegistry) undo: EntryUndoRegistry,
   ) {
+    undo.handle('production_overhead', {
+      can: hasRegisterEvent,
+      undo: (tx, _a, e) => this.undoOverhead(tx, e),
+    });
+    undo.handle(['stock_entry', 'production_complete'], {
+      can: async (tx, e) => Boolean(await this.batchOf(tx, e)),
+      undo: (tx, a, e, on) => this.undoBatchEntry(tx, a, e, on.date),
+    });
+    undo.handle(['intangible_spend', 'intangible_amortisation'], {
+      can: hasRegisterEvent,
+      undo: (tx, _a, e) => this.undoIntangible(tx, e),
+    });
     this.requests.handle('acquisition', (tx, a, i: z.infer<typeof createAcquisitionSchema>) =>
       this.recordAcquisitionIn(tx, a, i),
     );
@@ -86,18 +109,6 @@ export class V2ExtrasService {
       (tx, a, p: { id: string; input: z.infer<typeof linkAcquisitionSchema> }) =>
         this.linkAcquisitionIn(tx, a, p.id, p.input),
     );
-  }
-
-  private async accountByCode(tx: Tx, code: string) {
-    const r = (
-      await tx.query(
-        `SELECT id, code, name FROM accounts
-          WHERE code = $1 AND is_active AND NOT COALESCE((flags->>'header')::boolean, false)`,
-        [code],
-      )
-    ).rows[0];
-    if (!r) throw fail('ACCOUNT_MISSING', 422, `Required account ${code} is not active`);
-    return r as { id: string; code: string; name: string };
   }
 
   private async resolveBankCode(tx: Tx, bankAccountId?: string): Promise<string> {
@@ -274,6 +285,8 @@ export class V2ExtrasService {
              JOIN accounts a ON a.id = jl.account_id AND a.tenant_id = jl.tenant_id
             WHERE a.code IN ('3110', '3111', '3113', '3114')
               AND je.entry_date >= $1::date AND je.entry_date <= $2::date
+              -- a reserve kept as profit once its asset is gone is no loss
+              AND je.source_type <> 'revaluation_release'
             GROUP BY a.code, a.name
             ORDER BY a.code ASC`,
           [from, to],
@@ -357,6 +370,40 @@ export class V2ExtrasService {
         ],
       );
       return { id, number, version: 1, status: 'signed_off' as const };
+    });
+  }
+
+  /** The report exactly as it was signed off, whatever has been posted since. */
+  snapshot(tenantId: string, id: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const r = (
+        await tx.query(
+          `SELECT s.*, s.from_date::text AS fd, s.as_of_date::text AS ad, u.name AS signed_by, o.number AS restates_number
+             FROM report_snapshots s LEFT JOIN users u ON u.id = s.signed_off_by
+             LEFT JOIN report_snapshots o ON o.id = s.restates_id AND o.tenant_id = s.tenant_id
+            WHERE s.id = $1`,
+          [id],
+        )
+      ).rows[0];
+      if (!r) throw fail('SNAPSHOT_NOT_FOUND', 404, 'Signed-off report not found');
+      return {
+        id: r.id as string,
+        number: r.number as string,
+        statementType: r.statement_type as string,
+        periodLabel: r.period_label as string,
+        from: (r.fd as string | null) ?? null,
+        asOf: r.ad as string,
+        accountingFramework: r.accounting_framework as string,
+        version: Number(r.version),
+        status: r.status as 'signed_off' | 'restated',
+        restates: r.restates_id
+          ? { id: r.restates_id as string, number: r.restates_number as string }
+          : null,
+        restatementReason: (r.restatement_reason as string | null) ?? null,
+        signedOffBy: (r.signed_by as string | null) ?? null,
+        signedOffAt: r.signed_off_at as string,
+        payload: r.payload as Record<string, unknown>,
+      };
     });
   }
 
@@ -450,7 +497,7 @@ export class V2ExtrasService {
   /** Materials leave stock at what they cost, so a batch can only use what the business has. */
   createProductionBatch(a: InventoryActor, input: z.infer<typeof createProductionBatchSchema>) {
     return this.db.forTenant(a.tenantId, async (tx) => {
-      const wip = await this.accountByCode(tx, '1303');
+      const wip = await accountNumbered(tx, '1303');
       const product = await this.producedItem(tx, input.productItemId);
       const id = randomUUID();
       const number = await nextNumber(tx, a.tenantId, 'production_batch', 'PRD-');
@@ -523,17 +570,22 @@ export class V2ExtrasService {
       ).rows[0];
       if (!b) throw fail('BATCH_NOT_FOUND', 404, 'Production batch not found');
       if (b.status !== 'in_progress')
-        throw fail('BATCH_CLOSED', 409, 'Production batch is already completed');
+        throw fail(
+          'BATCH_CLOSED',
+          409,
+          `Production batch is already ${b.status === 'reversed' ? 'reversed' : 'completed'}`,
+        );
 
-      const wip = await this.accountByCode(tx, '1303');
-      const clearing = await this.accountByCode(tx, '1311');
+      const wip = await accountNumbered(tx, '1303');
+      const clearing = await accountNumbered(tx, '1311');
       const amt = BigInt(input.amountKobo);
 
       // TX084 (J14): Dr 1303 WIP / Cr 1311 Production overhead allocated clearing
+      const eventId = randomUUID();
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: input.date,
         sourceType: 'production_overhead',
-        sourceId: randomUUID(),
+        sourceId: eventId,
         currency: 'NGN',
         memo: `Overhead allocated to ${b.number}: ${input.description}`,
         postedBy: a.userId,
@@ -544,6 +596,13 @@ export class V2ExtrasService {
         ],
       });
 
+      await addRegisterEvent(tx, a, {
+        id: eventId,
+        kind: 'production_overhead',
+        ownerId: batchId,
+        amount: amt,
+        entryId: entry.id,
+      });
       const nextOh = BigInt(b.overhead_kobo) + amt;
       await tx.query(
         `UPDATE production_batches SET overhead_kobo = $2, updated_at = now() WHERE id = $1`,
@@ -564,7 +623,11 @@ export class V2ExtrasService {
       ).rows[0];
       if (!b) throw fail('BATCH_NOT_FOUND', 404, 'Production batch not found');
       if (b.status !== 'in_progress')
-        throw fail('BATCH_CLOSED', 409, 'Production batch is already completed');
+        throw fail(
+          'BATCH_CLOSED',
+          409,
+          `Production batch is already ${b.status === 'reversed' ? 'reversed' : 'completed'}`,
+        );
 
       const totalWip = BigInt(b.raw_materials_kobo) + BigInt(b.overhead_kobo);
       const waste = BigInt(input.abnormalWasteKobo ?? '0');
@@ -573,7 +636,7 @@ export class V2ExtrasService {
       }
       const goodOutput = totalWip - waste;
 
-      const wip = await this.accountByCode(tx, '1303');
+      const wip = await accountNumbered(tx, '1303');
       // TX085 (J14): Dr stock / Cr 1303 WIP
       let received: { id: string; journalEntryId: string | null } | null = null;
       let quantityMilli: bigint | null = null;
@@ -617,14 +680,14 @@ export class V2ExtrasService {
           ? await this.posting.post(tx, a.tenantId, {
               entryDate: input.date,
               sourceType: 'production_complete',
-              sourceId: batchId,
+              sourceId: await freshSource(tx, 'production_complete', batchId),
               currency: 'NGN',
               memo: `${waste > 0n ? 'Abnormal waste' : 'Rounding'} in ${b.number} (${b.product_name})`,
               postedBy: a.userId,
               journalType: 'J14',
               lines: [
                 {
-                  accountCode: (await this.accountByCode(tx, '5206')).code,
+                  accountCode: (await accountNumbered(tx, '5206')).code,
                   debit: writtenOff,
                 },
                 { accountCode: wip.code, credit: writtenOff },
@@ -635,7 +698,8 @@ export class V2ExtrasService {
       await tx.query(
         `UPDATE production_batches
             SET status = 'completed', completed_date = $2, finished_goods_kobo = $3, abnormal_waste_kobo = $4,
-                finished_stock_entry_id = $5, finished_quantity_milli = $6, product_item_id = COALESCE(product_item_id, $7), updated_at = now()
+                finished_stock_entry_id = $5, finished_quantity_milli = $6, product_item_id = COALESCE(product_item_id, $7),
+                waste_entry_id = $8, updated_at = now()
           WHERE id = $1`,
         [
           batchId,
@@ -645,6 +709,7 @@ export class V2ExtrasService {
           received?.id ?? null,
           quantityMilli?.toString() ?? null,
           input.productItemId ?? null,
+          entry?.id ?? null,
         ],
       );
 
@@ -655,6 +720,73 @@ export class V2ExtrasService {
         entryId: received?.journalEntryId ?? entry?.id ?? null,
       };
     });
+  }
+
+  private async undoOverhead(tx: Tx, e: UndoEntry) {
+    const v = await undoRegisterEvent(tx, e);
+    const b = (
+      await tx.query(`SELECT number, status FROM production_batches WHERE id = $1 FOR UPDATE`, [
+        v.ownerId,
+      ])
+    ).rows[0]!;
+    if (b.status !== 'in_progress')
+      throw usedSince(`${b.number} is finished. Reverse its finishing entry first`);
+    await tx.query(
+      `UPDATE production_batches SET overhead_kobo = overhead_kobo - $2, updated_at = now() WHERE id = $1`,
+      [v.ownerId, v.amount.toString()],
+    );
+    return {};
+  }
+
+  /** The batch an entry started or finished. A stock entry of its own is not one of these. */
+  private async batchOf(tx: Tx, e: UndoEntry, lock = false) {
+    return (
+      await tx.query(
+        `SELECT b.*, b.materials_stock_entry_id = s.id AS starts FROM production_batches b
+           LEFT JOIN stock_entries s ON s.id IN (b.materials_stock_entry_id, b.finished_stock_entry_id) AND s.journal_entry_id = $1
+          WHERE s.id IS NOT NULL OR b.waste_entry_id = $1 LIMIT 1 ${lock ? 'FOR UPDATE OF b' : ''}`,
+        [e.id],
+      )
+    ).rows[0];
+  }
+
+  /** Finishing a batch, or starting it: its stock goes back, and the other entry of the same step goes with it. */
+  private async undoBatchEntry(tx: Tx, a: UndoActor, e: UndoEntry, date: string) {
+    const b = await this.batchOf(tx, e, true);
+    if (!b) throw fail('BATCH_NOT_FOUND', 404, 'Production batch not found');
+    if (b.starts) {
+      if (b.status !== 'in_progress')
+        throw usedSince(`${b.number} is finished. Reverse its finishing entry first`);
+      if (BigInt(b.overhead_kobo) > 0n)
+        throw usedSince(`Reverse the production costs added to ${b.number} first`);
+      await this.inventory.undoStockEntryIn(tx, a, b.materials_stock_entry_id, {
+        date,
+        note: `${b.number} was reversed`,
+      });
+      await tx.query(
+        `UPDATE production_batches SET status = 'reversed', raw_materials_kobo = 0, updated_at = now() WHERE id = $1`,
+        [b.id],
+      );
+      return {};
+    }
+    const stock = b.finished_stock_entry_id
+      ? await this.inventory.undoStockEntryIn(tx, a, b.finished_stock_entry_id, {
+          date,
+          note: `${b.number} was opened again`,
+        })
+      : null;
+    await tx.query(
+      `UPDATE production_batches
+          SET status = 'in_progress', completed_date = NULL, finished_goods_kobo = 0, abnormal_waste_kobo = 0,
+              finished_stock_entry_id = NULL, finished_quantity_milli = NULL, waste_entry_id = NULL, updated_at = now()
+        WHERE id = $1`,
+      [b.id],
+    );
+    return {
+      also: [stock, b.waste_entry_id as string | null].filter(
+        (x): x is string => x !== null && x !== e.id,
+      ),
+    };
   }
 
   // ------------------------------------------------------------------ Intangible R&D Schedule (AT63, TX098-TX100)
@@ -694,12 +826,13 @@ export class V2ExtrasService {
       const amt = BigInt(input.amountKobo);
       // AT63: Only capitalise to 1609 when in 'development' AND recognition criteria are attested; otherwise expense to 6408!
       const capitalise = p.phase === 'development' && p.criteria_met === true;
-      const debitAcc = await this.accountByCode(tx, capitalise ? '1609' : '6408');
+      const debitAcc = await accountNumbered(tx, capitalise ? '1609' : '6408');
+      const eventId = randomUUID();
 
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: input.date,
         sourceType: 'intangible_spend',
-        sourceId: randomUUID(),
+        sourceId: eventId,
         currency: 'NGN',
         memo: `${p.number} (${capitalise ? 'capitalised development' : 'expensed R&D'}): ${input.description}`,
         postedBy: a.userId,
@@ -710,6 +843,14 @@ export class V2ExtrasService {
         ],
       });
 
+      await addRegisterEvent(tx, a, {
+        id: eventId,
+        kind: 'intangible_spend',
+        ownerId: projectId,
+        amount: amt,
+        capitalised: capitalise,
+        entryId: entry.id,
+      });
       if (capitalise) {
         await tx.query(
           `UPDATE intangible_projects SET capitalised_kobo = capitalised_kobo + $2::bigint, updated_at = now() WHERE id = $1`,
@@ -742,14 +883,15 @@ export class V2ExtrasService {
         );
       }
 
-      const expAcc = await this.accountByCode(tx, '6502');
-      const accumAcc = await this.accountByCode(tx, '1610');
+      const expAcc = await accountNumbered(tx, '6502');
+      const accumAcc = await accountNumbered(tx, '1610');
+      const eventId = randomUUID();
 
       // TX099 (J17): Dr 6502 Amortisation / Cr 1610 Accumulated development amortisation
       const entry = await this.posting.post(tx, a.tenantId, {
         entryDate: input.date,
         sourceType: 'intangible_amortisation',
-        sourceId: randomUUID(),
+        sourceId: eventId,
         currency: 'NGN',
         memo: `Development amortisation ${p.number}: ${p.title}`,
         postedBy: a.userId,
@@ -760,6 +902,13 @@ export class V2ExtrasService {
         ],
       });
 
+      await addRegisterEvent(tx, a, {
+        id: eventId,
+        kind: 'intangible_amortisation',
+        ownerId: projectId,
+        amount: amt,
+        entryId: entry.id,
+      });
       await tx.query(
         `UPDATE intangible_projects SET amortised_kobo = amortised_kobo + $2::bigint, phase = 'in_use', updated_at = now() WHERE id = $1`,
         [projectId, amt.toString()],
@@ -770,6 +919,31 @@ export class V2ExtrasService {
         entryId: entry.id,
       };
     });
+  }
+
+  private async undoIntangible(tx: Tx, e: UndoEntry) {
+    const v = await undoRegisterEvent(tx, e);
+    const p = (
+      await tx.query(`SELECT * FROM intangible_projects WHERE id = $1 FOR UPDATE`, [v.ownerId])
+    ).rows[0]!;
+    if (e.sourceType === 'intangible_amortisation') {
+      // with nothing amortised any more it is back in development, where it can take costs again
+      await tx.query(
+        `UPDATE intangible_projects
+            SET amortised_kobo = amortised_kobo - $2::bigint,
+                phase = CASE WHEN amortised_kobo = $2::bigint THEN 'development' ELSE phase END, updated_at = now()
+          WHERE id = $1`,
+        [v.ownerId, v.amount.toString()],
+      );
+      return {};
+    }
+    if (v.capitalised && BigInt(p.capitalised_kobo) - v.amount < BigInt(p.amortised_kobo))
+      throw usedSince(`Reverse the amortisation of ${p.number} first`);
+    await tx.query(
+      `UPDATE intangible_projects SET ${v.capitalised ? 'capitalised_kobo = capitalised_kobo' : 'expensed_kobo = expensed_kobo'} - $2::bigint, updated_at = now() WHERE id = $1`,
+      [v.ownerId, v.amount.toString()],
+    );
+    return {};
   }
 
   // ------------------------------------------------------------------ Group Acquisitions & Goodwill (IFRS 3)

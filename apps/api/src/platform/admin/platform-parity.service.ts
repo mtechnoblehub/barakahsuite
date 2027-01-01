@@ -374,7 +374,7 @@ export class PlatformParityService {
              COALESCE((
                SELECT count(*)::int
                  FROM bank_statement_lines l
-                WHERE (l.matched_journal_line_id IS NOT NULL OR l.booked_entry_id IS NOT NULL)
+                WHERE (l.matched_journal_line_id IS NOT NULL OR l.booked_entry_id IS NOT NULL OR l.parts_total = l.amount)
                   AND ($1::uuid IS NULL OR l.tenant_id = $1)
                   AND ($2::date IS NULL OR l.txn_date >= $2::date)
                   AND ($3::date IS NULL OR l.txn_date <= $3::date)
@@ -430,7 +430,7 @@ export class PlatformParityService {
                SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END) AS inflow_kobo,
                SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END) AS outflow_kobo,
                count(*)::int AS txn_count,
-               count(*) FILTER (WHERE matched_journal_line_id IS NOT NULL OR booked_entry_id IS NOT NULL)::int AS reconciled_count,
+               count(*) FILTER (WHERE matched_journal_line_id IS NOT NULL OR booked_entry_id IS NOT NULL OR parts_total = amount)::int AS reconciled_count,
                MAX(txn_date) AS last_txn_date
              FROM bank_statement_lines
              WHERE ($2::date IS NULL OR txn_date >= $2::date)
@@ -464,7 +464,7 @@ export class PlatformParityService {
              COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0)::text AS inflow_kobo,
              COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0)::text AS outflow_kobo,
              count(l.id)::int AS txn_count,
-             count(l.id) FILTER (WHERE l.matched_journal_line_id IS NOT NULL OR l.booked_entry_id IS NOT NULL)::int AS reconciled_count
+             count(l.id) FILTER (WHERE l.matched_journal_line_id IS NOT NULL OR l.booked_entry_id IS NOT NULL OR l.parts_total = l.amount)::int AS reconciled_count
            FROM bank_accounts b
            LEFT JOIN bank_statement_lines l
              ON l.bank_account_id = b.id
@@ -487,7 +487,7 @@ export class PlatformParityService {
              COALESCE(SUM(CASE WHEN l.amount > 0 THEN l.amount ELSE 0 END), 0)::text AS inflow_kobo,
              COALESCE(SUM(CASE WHEN l.amount < 0 THEN -l.amount ELSE 0 END), 0)::text AS outflow_kobo,
              count(*)::int AS txn_count,
-             count(*) FILTER (WHERE l.matched_journal_line_id IS NOT NULL OR l.booked_entry_id IS NOT NULL)::int AS reconciled_count
+             count(*) FILTER (WHERE l.matched_journal_line_id IS NOT NULL OR l.booked_entry_id IS NOT NULL OR l.parts_total = l.amount)::int AS reconciled_count
            FROM bank_statement_lines l
            WHERE ($1::uuid IS NULL OR l.tenant_id = $1)
              AND ($2::date IS NULL OR l.txn_date >= $2::date)

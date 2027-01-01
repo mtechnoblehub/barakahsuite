@@ -650,6 +650,9 @@ export const DEFAULT_MAPPINGS: Record<AccountMappingKey, string> = {
   DEFERRED_GRANT_LIABILITY: '2611',
   DIVIDEND_PAYABLE: '2612',
   SECURITY_DEPOSIT_RECEIVED: '2602',
+  SECURITY_DEPOSIT_PAID: '1404',
+  INVENTORY_ALLOWANCE: '1309',
+  INVENTORY_WRITE_DOWN: '5204',
   EMPLOYEE_BENEFIT_PAYABLE: '2211',
   EMPLOYEE_BENEFIT_EXPENSE: '6110',
   ROUNDING_DIFFERENCE: '6705',
@@ -658,6 +661,16 @@ export const DEFAULT_MAPPINGS: Record<AccountMappingKey, string> = {
   INVESTMENT_RISK_RESERVE: '3603',
   TRANSLATION_RESERVE: '3113',
   NCI_EQUITY: '3116',
+  RENT_RECEIVABLE: '1207',
+  INVESTMENT_INCOME_DUE: '1213',
+  GUARANTEE_OBLIGATION: '2607',
+  GUARANTEE_RECEIVABLE: '1202',
+  GUARANTEE_COST: '6704',
+  GUARANTOR_OWED: '2310',
+  PLEDGE_RECEIVED: '2613',
+  PLEDGE_PAID: '1218',
+  HAWALA_PAYABLE: '2114',
+  HAWALA_RECEIVABLE: '1202',
 };
 
 export const DEFAULT_ROLES: Array<{ key: string; name: string }> = [
@@ -672,6 +685,8 @@ export const DEFAULT_ROLES: Array<{ key: string; name: string }> = [
   { key: 'foundation_admin', name: 'Foundation Admin' },
   { key: 'read_only', name: 'Read-only' },
   { key: 'staff', name: 'Staff' },
+  { key: 'auditor', name: 'Auditor' },
+  { key: 'shariah_reviewer', name: 'Shariah Reviewer' },
 ];
 
 export const DEFAULT_SEQUENCES: Array<{ docType: string; prefix: string }> = [

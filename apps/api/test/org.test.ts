@@ -106,10 +106,10 @@ const audit = async (c: Co, action: string) =>
     .data as Array<Record<string, any>>;
 
 describe('roles', () => {
-  it('lists the eleven default roles and the permission catalogue', async () => {
+  it('lists the thirteen default roles and the permission catalogue', async () => {
     const c = await company();
     const roles = (await http.get('/org/roles').set(bearer(c.token)).expect(200)).body.roles;
-    expect(roles).toHaveLength(11);
+    expect(roles).toHaveLength(13);
     expect(roles.find((r: any) => r.key === 'owner')).toMatchObject({
       isSystem: true,
       permissionCount: 1,

@@ -9,6 +9,7 @@ import {
   Patch,
   Post,
   Put,
+  Query,
   Res,
 } from '@nestjs/common';
 import type { Response } from 'express';
@@ -80,13 +81,26 @@ export class ChartController {
   }
 
   @Put('account-mappings/:key')
-  @HttpCode(204)
   @RequirePermission('accounting:account:edit')
-  async setMapping(
+  setMapping(
     @Param('key') key: string,
     @Body(new ZodValidationPipe(setMappingSchema)) b: z.infer<typeof setMappingSchema>,
   ) {
-    await this.chart.setMapping(actor(), key, b.accountId);
+    return this.chart.setMapping(actor(), key, b);
+  }
+
+  /** What a change of rule would have done to the last 90 days. */
+  @Get('account-mappings/:key/trial')
+  @RequirePermission('accounting:account:edit')
+  tryRule(@Param('key') key: string, @Query('accountId', uuid) accountId: string) {
+    return this.chart.tryRule(actor().tenantId, key, accountId);
+  }
+
+  @Post('posting-rules/:id/cancel')
+  @HttpCode(204)
+  @RequirePermission('accounting:account:edit')
+  async cancelRule(@Param('id', uuid) id: string) {
+    await this.chart.cancelRule(actor(), id);
   }
 
   @Post('accounts')

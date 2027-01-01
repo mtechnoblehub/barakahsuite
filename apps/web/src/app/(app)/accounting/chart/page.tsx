@@ -1,4 +1,5 @@
 'use client';
+import { LINE_DIMENSIONS } from '@barakah/contracts';
 import {
   Alert,
   Badge,
@@ -41,6 +42,8 @@ const rulesOf = (a: ChartAccount) =>
     a.taxRate && `Tax: ${a.taxRate.name}`,
     a.validFrom && `From ${showDate(a.validFrom)}`,
     a.validTo && `Until ${showDate(a.validTo)}`,
+    a.requiredDimensions.length > 0 &&
+      `Must name: ${a.requiredDimensions.map((d) => LINE_DIMENSIONS[d].toLowerCase()).join(', ')}`,
   ]
     .filter(Boolean)
     .join(' · ');

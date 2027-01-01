@@ -1,5 +1,5 @@
 'use client';
-import { Alert, Badge, Button, Money, TextAreaField, useToast } from '@barakah/ui';
+import { Alert, Badge, Button, formatNaira, Money, TextAreaField, useToast } from '@barakah/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import Link from 'next/link';
 import { Fragment, useState } from 'react';
@@ -31,9 +31,13 @@ export const ledgerHref = (accountId: string, start?: string | null, end?: strin
     ...(end ? { end } : {}),
   })}`;
 
+const bare = (kobo: string) => formatNaira(kobo).replace('₦', '').trim();
 /** A negative figure is written in brackets, as accountants do. */
-const Amount = ({ kobo }: { kobo: string }) =>
-  kobo.startsWith('-') ? (
+const Amount = ({ kobo, sign = true }: { kobo: string; sign?: boolean }) =>
+  !sign ? (
+    // already in another currency, so it is neither converted again nor given the naira sign
+    <span className="money">{kobo.startsWith('-') ? `(${bare(kobo.slice(1))})` : bare(kobo)}</span>
+  ) : kobo.startsWith('-') ? (
     <>
       (<Money kobo={kobo.slice(1)} />)
     </>
@@ -58,6 +62,7 @@ export function StatementTable({
   main = 0,
   start,
   end,
+  sign = true,
 }: {
   caption: string;
   rows: Row[];
@@ -66,6 +71,8 @@ export function StatementTable({
   main?: number;
   start?: string;
   end?: string;
+  /** false for amounts that are not naira */
+  sign?: boolean;
 }) {
   return (
     <div className="table-wrap" tabIndex={0} role="region" aria-label={caption}>
@@ -116,7 +123,9 @@ export function StatementTable({
                     className="num-col"
                     data-testid={r.key && c === main ? TEST_ID[r.key] : undefined}
                   >
-                    {r.amounts && r.amounts[c] !== '' && <Amount kobo={r.amounts[c] ?? '0'} />}
+                    {r.amounts && r.amounts[c] !== '' && (
+                      <Amount kobo={r.amounts[c] ?? '0'} sign={sign} />
+                    )}
                   </td>
                 ))}
               </tr>
@@ -140,7 +149,8 @@ export function ProfitAndLoss({ d }: { d: Json }) {
   return (
     <>
       <p className="muted small" data-testid="pl-basis">
-        <Badge tone="info">{cash ? 'Cash basis' : 'Accrual basis'}</Badge> <Narrowed d={d} />{' '}
+        <Badge tone="info">{cash ? 'Cash basis' : 'Accrual basis'}</Badge>{' '}
+        {d.framework && <Badge tone="neutral">{d.framework.label}</Badge>} <Narrowed d={d} />{' '}
         {cash
           ? 'Sales count when customers pay and expenses when you pay. Cost of goods sold counts when the goods are sold, at their cost.'
           : 'Sales count when invoiced and expenses when incurred.'}
@@ -153,6 +163,12 @@ export function ProfitAndLoss({ d }: { d: Json }) {
         start={d.from}
         end={d.to}
       />
+      {d.discontinued && (
+        <p className="muted small">
+          {d.discontinued.names.join(', ')}: being given up, so shown as one line after tax and left
+          out of the lines above.
+        </p>
+      )}
       <div className="stats">
         {(
           [
@@ -200,6 +216,11 @@ export function BalanceSheet({ d }: { d: Json }) {
         </Alert>
       )}
       <StatementTable caption="Balance sheet" rows={d.rows} columns={d.columns} end={d.asOf} />
+      {d.managedForOthers && d.managedForOthers !== '0' && (
+        <p className="muted small">
+          Managed for others and not in this statement: <Amount kobo={d.managedForOthers} />
+        </p>
+      )}
     </>
   );
 }
@@ -436,7 +457,15 @@ export function ChangesInEquity({ d }: { d: Json }) {
   );
 }
 
-function Note({ note }: { note: { key: string; title: string; body: string } }) {
+interface StatementNote {
+  key: string;
+  title: string;
+  body: string;
+  /** the words of an earlier year, shown until this year has its own */
+  carried?: boolean;
+}
+
+function Note({ note, to }: { note: StatementNote; to?: string }) {
   const { can } = useSession();
   const toast = useToast();
   const qc = useQueryClient();
@@ -464,7 +493,7 @@ function Note({ note }: { note: { key: string; title: string; body: string } }) 
                 void s.run(async () => {
                   await api(`/accounting/reports/notes/${note.key}`, {
                     method: 'PUT',
-                    body: { body: body.trim() },
+                    body: { body: body.trim(), ...(to && { to }) },
                   });
                   await qc.invalidateQueries();
                   toast('Note saved');
@@ -492,6 +521,11 @@ function Note({ note }: { note: { key: string; title: string; body: string } }) 
           ) : (
             <p className="muted">Nothing written yet.</p>
           )}
+          {note.carried && note.body && (
+            <p className="muted small">
+              Carried over from an earlier year. Editing it changes this year only.
+            </p>
+          )}
           {mayEdit && (
             <Button
               small
@@ -517,8 +551,46 @@ export function StatementNotes({ d }: { d: Json }) {
           <p key={t}>{t}</p>
         ))}
       </section>
-      {d.notes.map((n: { key: string; title: string; body: string }) => (
-        <Note key={n.key} note={n} />
+      {d.disclosures && (
+        <section aria-label="What has to be disclosed">
+          <h3 className="flow-title">What {d.framework.label} asks for</h3>
+          <ul className="list">
+            {d.disclosures.map((x: Json) => (
+              <li key={x.key}>
+                <span>{x.label}</span>
+                <Badge tone={x.done ? 'success' : 'warning'}>{x.done ? 'Done' : 'To do'}</Badge>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {d.goingConcern && (
+        <section aria-label="Going concern">
+          <h3 className="flow-title">Going concern</h3>
+          <p>{d.goingConcern.conclusionText}.</p>
+          <p>
+            {d.goingConcern.basis} {d.goingConcern.plans}
+          </p>
+          <p className="muted small">Looked ahead until {d.goingConcern.coversUntil}.</p>
+        </section>
+      )}
+      {d.contingencies?.length > 0 && (
+        <section aria-label="Guarantees and pledges">
+          <h3 className="flow-title">Guarantees and pledges, not in the figures</h3>
+          <ul className="list">
+            {d.contingencies.map((x: Json) => (
+              <li key={`${x.contractNo}:${x.label}`}>
+                <span>
+                  {x.label}, {x.party}
+                </span>
+                <Money kobo={x.amountKobo} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {d.notes.map((n: StatementNote) => (
+        <Note key={`${n.key}:${d.to ?? ''}`} note={n} to={d.to} />
       ))}
       {d.schedules.length > 0 && (
         <>

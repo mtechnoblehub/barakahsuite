@@ -471,7 +471,7 @@ describe('Islamic contracts (AT09)', () => {
     expect(b.IJARAH_ASSETS).toBe('0');
     expect(b.MUDARABAH_INVESTMENT).toBe('0');
     await agrees(c);
-    // a guarantee is only a record
+    // a guarantee has its own events, and a payment on a debt is not one of them
     const g = await contract(c, 'kafala', 'provided', 100_000);
     await event(c, g, 'payment', 1000).expect(422);
   });

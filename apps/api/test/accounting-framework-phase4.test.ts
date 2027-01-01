@@ -257,6 +257,7 @@ describe('Appendix B: Aminu Global Enterprises', () => {
     expect(assets.totals).toMatchObject({ opening: '0', added: k(240_000), closing: k(240_000) });
     await P.put(c.token, '/accounting/reports/notes/policies', {
       body: 'Stock is counted monthly.',
+      to: YEAR_RANGE.to,
     }).expect(200);
     const again = await report(c, 'notes', YEAR_RANGE);
     expect(again.notes[0].body).toBe('Stock is counted monthly.');

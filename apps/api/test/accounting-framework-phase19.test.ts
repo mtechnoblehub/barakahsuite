@@ -163,20 +163,35 @@ describe('cost allocation, leases, CWIP & revaluations (phase 19)', () => {
       async (tx) =>
         (
           await tx.query(
-            `SELECT a.code, a.purchase_cost::text AS cost, a.acquisition_type, a.useful_life_months > 0 AS life
+            `SELECT a.id, a.code, a.purchase_cost::text AS cost, a.acquisition_type, a.useful_life_months > 0 AS life
                FROM fixed_assets a JOIN capital_wip_projects p ON p.asset_id = a.id WHERE p.id = $1`,
             [proj.id],
           )
         ).rows,
     );
     expect(made).toEqual([
-      { code: proj.number, cost: '30000000', acquisition_type: 'built', life: true },
+      {
+        id: expect.any(String),
+        code: proj.number,
+        cost: '30000000',
+        acquisition_type: 'built',
+        life: true,
+      },
     ]);
 
     // AT98: Upward revaluation goes to 3110 OCI reserve (not P&L)
-    await P.post(c.token, '/accounting/management/revaluations', {
+    const onAccount = await P.post(c.token, '/accounting/management/revaluations', {
       kind: 'revaluation_up',
       assetAccountId: buildings,
+      date: TODAY,
+      amountKobo: '5000000',
+      valuer: 'Knight Frank Nigeria',
+      basis: 'Open market value appraisal',
+    }).expect(422);
+    expect(onAccount.body.code).toBe('ASSET_REQUIRED');
+    await P.post(c.token, '/accounting/management/revaluations', {
+      kind: 'revaluation_up',
+      assetId: made[0].id,
       date: TODAY,
       amountKobo: '5000000',
       valuer: 'Knight Frank Nigeria',
@@ -188,7 +203,7 @@ describe('cost allocation, leases, CWIP & revaluations (phase 19)', () => {
     // Impairment posts to 6503 / 1513
     await P.post(c.token, '/accounting/management/revaluations', {
       kind: 'impairment',
-      assetAccountId: buildings,
+      assetId: made[0].id,
       date: TODAY,
       amountKobo: '2000000',
       valuer: 'Internal recoverable value review',

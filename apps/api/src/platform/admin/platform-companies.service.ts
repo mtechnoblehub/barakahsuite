@@ -865,7 +865,7 @@ export class PlatformCompaniesService {
         .query<{ asset_count: number; total_cost_kobo: string; total_nbv_kobo: string }>(
           `SELECT COUNT(*)::int AS asset_count,
                   COALESCE(SUM(purchase_cost), 0)::text AS total_cost_kobo,
-                  COALESCE(SUM(purchase_cost - accumulated_depreciation), 0)::text AS total_nbv_kobo
+                  COALESCE(SUM(purchase_cost + revaluation_kobo - impairment_kobo - accumulated_depreciation), 0)::text AS total_nbv_kobo
              FROM fixed_assets
             WHERE tenant_id = $1 AND status = 'active'`,
           [id],
@@ -889,7 +889,7 @@ export class PlatformCompaniesService {
                   fa.purchase_date::text,
                   fa.purchase_cost::text AS purchase_cost_kobo,
                   fa.accumulated_depreciation::text AS accumulated_depreciation_kobo,
-                  (fa.purchase_cost - fa.accumulated_depreciation)::text AS nbv_kobo,
+                  (fa.purchase_cost + fa.revaluation_kobo - fa.impairment_kobo - fa.accumulated_depreciation)::text AS nbv_kobo,
                   fa.status
              FROM fixed_assets fa
              LEFT JOIN asset_categories ac

@@ -241,14 +241,6 @@ export function VatSummary({ d }: { d: Json }) {
   );
 }
 
-const BUCKET_LABEL: Record<string, string> = {
-  current: 'Not yet due',
-  d1_30: '1–30 days late',
-  d31_60: '31–60 days late',
-  d61_90: '61–90 days late',
-  over_90: 'Over 90 days late',
-};
-
 export function Ageing({ d, who, from }: { d: Json; who: string; from: string }) {
   const cols = ['current', 'd1_30', 'd31_60', 'd61_90', 'over_90', 'total'] as const;
   const [open, setOpen] = useState<Record<string, boolean>>({});
@@ -263,11 +255,11 @@ export function Ageing({ d, who, from }: { d: Json; who: string; from: string })
           <thead>
             <tr>
               <th>{who}</th>
-              <th className="num-col">Current</th>
-              <th className="num-col">1–30 days</th>
-              <th className="num-col">31–60</th>
-              <th className="num-col">61–90</th>
-              <th className="num-col">Over 90</th>
+              {(d.bandLabels as string[]).map((b) => (
+                <th key={b} className="num-col">
+                  {b}
+                </th>
+              ))}
               <th className="num-col">Total</th>
             </tr>
           </thead>
@@ -324,9 +316,7 @@ export function Ageing({ d, who, from }: { d: Json; who: string; from: string })
                           <Link className="link" href={withFrom(`${docPath}/${x.id}`, from, label)}>
                             {x.number}
                           </Link>{' '}
-                          <span className="muted small">
-                            due {showDate(x.due)} · {BUCKET_LABEL[x.bucket] ?? x.bucket}
-                          </span>
+                          <span className="muted small">due {showDate(x.due)}</span>
                         </td>
                         {cols.map((c) => (
                           <td key={c} className="num-col muted">

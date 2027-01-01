@@ -414,7 +414,7 @@ export class AmanahService {
       `SELECT
          COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0)::text AS va_in,
          COALESCE(SUM(CASE WHEN amount < 0 THEN -amount ELSE 0 END), 0)::text AS va_out,
-         COUNT(*) FILTER (WHERE matched_journal_line_id IS NOT NULL OR booked_entry_id IS NOT NULL)::int AS recon_cnt,
+         COUNT(*) FILTER (WHERE matched_journal_line_id IS NOT NULL OR booked_entry_id IS NOT NULL OR parts_total = amount)::int AS recon_cnt,
          COUNT(*)::int AS elig_cnt
        FROM bank_statement_lines
       WHERE txn_date > ($1::date - INTERVAL '90 days') AND txn_date <= $1::date`,

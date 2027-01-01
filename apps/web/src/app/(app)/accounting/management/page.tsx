@@ -8,6 +8,7 @@ import {
   Money,
   PageHead,
   Skeleton,
+  TextField,
   useToast,
   plainLabel,
 } from '@barakah/ui';
@@ -17,6 +18,7 @@ import { useState } from 'react';
 import { PostingRequests, savedMessage, type MaybeRequested } from '@/components/posting-requests';
 import { ActionForm, type FormAction } from '@/components/action-form';
 import { AllocationProfileModal } from '@/components/allocation-profile-modal';
+import { LeasePlan } from '@/components/lease-plan';
 import { api } from '@/lib/api';
 import { useApi } from '@/lib/queries';
 import { useSession } from '@/lib/session';
@@ -26,12 +28,16 @@ import { lagosToday } from '@/lib/invoice-form';
 interface ManagementOverview {
   analytics: {
     label: string;
+    from: string;
+    to: string;
     cashKobo: string;
     receivablesKobo: string;
     inventoryKobo: string;
     payablesKobo: string;
     netWorkingCapitalKobo: string;
     projectedCashKobo: string;
+    /** money due in and out by 30, 60 and 90 days, and the cash that leaves */
+    expectedCash: Array<{ days: number; inKobo: string; outKobo: string; cashKobo: string }>;
     netRevenueKobo: string;
     variableCostsKobo: string;
     fixedCostsKobo: string;
@@ -57,6 +63,7 @@ interface ManagementOverview {
     profileName: string;
     date: string;
     amountKobo: string;
+    reversed: boolean;
   }>;
   leases: Array<{
     id: string;
@@ -68,6 +75,7 @@ interface ManagementOverview {
     rouCarryingKobo: string;
     carryingLiabilityKobo: string;
     status: string;
+    initialEntryId: string | null;
   }>;
   cwipProjects: Array<{
     id: string;
@@ -89,10 +97,55 @@ interface ManagementOverview {
     date: string;
     amountKobo: string;
     valuer: string;
+    assetId: string | null;
+    assetCode: string | null;
+    assetName: string | null;
+    entryId: string;
+    reversed: boolean;
   }>;
 }
 
 const today = () => lagosToday();
+
+const newLease: FormAction = {
+  title: 'New lease',
+  intro:
+    'A long lease goes in the books as something you may use and something you owe. Give a yearly rate and its value today is worked out from the payments, or type the value yourself.',
+  path: '/accounting/management/leases',
+  submit: 'Add lease',
+  done: 'Lease added to the books',
+  fields: [
+    { name: 'title', label: 'Leased asset description', min: 2 },
+    { name: 'lessorName', label: 'Lessor', min: 2, hint: 'Who you lease it from.' },
+    { name: 'commencementDate', label: 'Start date', kind: 'date' },
+    { name: 'termMonths', label: 'Length (months)', kind: 'number', value: '24' },
+    { name: 'monthlyPaymentKobo', label: 'Monthly payment (₦)', kind: 'money' },
+    {
+      name: 'paidIn',
+      label: 'When each month is paid',
+      kind: 'select',
+      value: 'arrears',
+      options: [
+        { value: 'arrears', label: 'At the end of the month' },
+        { value: 'advance', label: 'At the start of the month' },
+      ],
+    },
+    {
+      name: 'annualRateBp',
+      label: 'Yearly rate (%)',
+      kind: 'percent',
+      optional: true,
+      hint: 'Ask your accountant which rate to use. Leave blank if you type the value.',
+    },
+    {
+      name: 'initialValueKobo',
+      label: 'Value of the lease today (₦)',
+      kind: 'money',
+      optional: true,
+      hint: 'Leave blank to work it out from the rate.',
+    },
+  ],
+};
 
 export default function ManagementAccountingPage() {
   const { can } = useSession();
@@ -110,17 +163,20 @@ export default function ManagementAccountingPage() {
     { enabled: canApprove && can('assets:asset:read') },
   );
 
-  const q = useApi<ManagementOverview>('/accounting/management', undefined, { enabled: allowed });
+  const [from, setFrom] = useState(() => `${lagosToday().slice(0, 4)}-01-01`);
+  const [to, setTo] = useState(today);
+  const q = useApi<ManagementOverview>(
+    '/accounting/management',
+    { ...(from && { from }), ...(to && { to }) },
+    { enabled: allowed },
+  );
+  const assets = useApi<{
+    assets: Array<{ id: string; code: string; name: string; status: string }>;
+  }>('/assets', { limit: 200 }, { enabled: canApprove && can('assets:asset:read') });
 
   const [action, setAction] = useState<FormAction | null>(null);
   const [showProfile, setShowProfile] = useState(false);
-  const [showLease, setShowLease] = useState(false);
-  const [lTitle, setLTitle] = useState('');
-  const [lessor, setLessor] = useState('');
-  const [lDate, setLDate] = useState(today());
-  const [lMonths, setLMonths] = useState('24');
-  const [lValue, setLValue] = useState('');
-  const [lMonthly, setLMonthly] = useState('');
+  const [viewing, setViewing] = useState<string | null>(null);
 
   if (!allowed) {
     return <Alert tone="warning">You do not have permission to view management accounting.</Alert>;
@@ -133,14 +189,25 @@ export default function ManagementAccountingPage() {
         sub="Working capital, break-even and expected cash, with leases, capital projects, changes in asset value and costs shared between departments."
         actions={
           canApprove ? (
-            <Button variant="primary" onClick={() => setShowLease(true)}>
+            <Button variant="primary" onClick={() => setAction(newLease)}>
               New lease
             </Button>
           ) : undefined
         }
       />
-      {can('accounting:journal:read') && <PostingRequests kinds={['lease', 'revaluation']} />}
+      {can('accounting:journal:read') && (
+        <PostingRequests kinds={['lease', 'lease_change', 'lease_end', 'revaluation']} />
+      )}
 
+      <div className="toolbar">
+        <TextField
+          label="From"
+          type="date"
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+        />
+        <TextField label="To" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+      </div>
       {q.isPending ? (
         <Skeleton lines={5} />
       ) : q.isError ? (
@@ -159,16 +226,15 @@ export default function ManagementAccountingPage() {
                 <Money kobo={q.data.analytics.netWorkingCapitalKobo} />
               </strong>
               <p className="muted small">
-                Cash, stock and what customers owe you, less what you owe suppliers
+                Cash, stock and what customers owe you, less what you owe suppliers, on{' '}
+                {q.data.analytics.to}
               </p>
             </Card>
             <Card title="Expected cash">
               <strong>
                 <Money kobo={q.data.analytics.projectedCashKobo} />
               </strong>
-              <p className="muted small">
-                An estimate: cash, plus unpaid invoices, less unpaid bills
-              </p>
+              <p className="muted small">In 90 days, if everyone pays when it is due</p>
             </Card>
             <Card title="Break-even revenue">
               {q.data.analytics.breakEven.valid &&
@@ -180,7 +246,7 @@ export default function ManagementAccountingPage() {
                   <p className="muted small">
                     Kept from each sale after variable costs:{' '}
                     {((q.data.analytics.breakEven.contributionMarginRatioBp ?? 0) / 100).toFixed(1)}
-                    %
+                    %. Worked out from {q.data.analytics.from} to {q.data.analytics.to}.
                   </p>
                 </>
               ) : (
@@ -190,6 +256,41 @@ export default function ManagementAccountingPage() {
               )}
             </Card>
           </div>
+
+          <Card title="Expected cash, step by step">
+            <p className="muted small">
+              What is already owed to you and by you, by the date it is due. Anything overdue is
+              counted in the first 30 days. New sales and costs are not guessed.
+            </p>
+            <div className="table-wrap" tabIndex={0} role="region" aria-label="Expected cash">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>By</th>
+                    <th className="num-col">Money in</th>
+                    <th className="num-col">Money out</th>
+                    <th className="num-col">Cash left</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {q.data.analytics.expectedCash.map((x) => (
+                    <tr key={x.days}>
+                      <td>{x.days} days</td>
+                      <td className="num-col">
+                        <Money kobo={x.inKobo} />
+                      </td>
+                      <td className="num-col">
+                        <Money kobo={x.outKobo} />
+                      </td>
+                      <td className="num-col">
+                        <Money kobo={x.cashKobo} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
 
           <Card title="Leases">
             {q.data.leases.length === 0 ? (
@@ -228,68 +329,98 @@ export default function ManagementAccountingPage() {
                           <Money kobo={l.carryingLiabilityKobo} />
                         </td>
                         <td>
-                          <Badge tone={l.status === 'active' ? 'info' : 'success'}>
+                          <Badge
+                            tone={
+                              l.status === 'active'
+                                ? 'info'
+                                : l.status === 'reversed'
+                                  ? 'neutral'
+                                  : 'success'
+                            }
+                          >
                             {plainLabel(l.status)}
                           </Badge>
                         </td>
                         <td>
                           <div className="actions">
-                            {canPay && BigInt(l.carryingLiabilityKobo) > 0n && (
-                              <Button
-                                small
-                                variant="secondary"
-                                onClick={() =>
-                                  setAction({
-                                    title: `Pay ${l.number}`,
-                                    intro: l.title,
-                                    path: `/accounting/management/leases/${l.id}/payments`,
-                                    submit: 'Record payment',
-                                    done: 'Lease payment recorded',
-                                    fields: [
-                                      { name: 'date', label: 'Date', kind: 'date' },
-                                      {
-                                        name: 'principalKobo',
-                                        label: 'Part that reduces the lease owed (₦)',
-                                        kind: 'money',
-                                      },
-                                      {
-                                        name: 'costKobo',
-                                        label: 'Lease cost (₦)',
-                                        kind: 'money',
-                                        optional: true,
-                                        hint: 'The part of this payment that is an expense',
-                                      },
-                                      { name: 'bankAccountId', label: 'Paid from', kind: 'bank' },
-                                      { name: 'notes', label: 'Notes', optional: true },
-                                    ],
-                                  })
-                                }
+                            <Button
+                              allowReadOnly
+                              small
+                              variant="secondary"
+                              aria-label={`Payments of ${l.number}`}
+                              onClick={() => setViewing(l.id)}
+                            >
+                              Payments
+                            </Button>
+                            {l.initialEntryId && can('accounting:journal:read') && (
+                              <Link
+                                className="link"
+                                href={`/accounting/journal-entries/${l.initialEntryId}`}
                               >
-                                Pay
-                              </Button>
+                                See the entry
+                              </Link>
                             )}
-                            {canApprove && BigInt(l.rouCarryingKobo) > 0n && (
-                              <Button
-                                small
-                                variant="secondary"
-                                onClick={() =>
-                                  setAction({
-                                    title: `Depreciate ${l.number}`,
-                                    intro: `${l.title}, over ${l.termMonths} months`,
-                                    path: `/accounting/management/leases/${l.id}/depreciation`,
-                                    submit: 'Post depreciation',
-                                    done: 'Depreciation posted',
-                                    fields: [
-                                      { name: 'date', label: 'Date', kind: 'date' },
-                                      { name: 'amountKobo', label: 'Amount (₦)', kind: 'money' },
-                                      { name: 'notes', label: 'Notes', optional: true },
-                                    ],
-                                  })
-                                }
-                              >
-                                Depreciate
-                              </Button>
-                            )}
+                            {canPay &&
+                              l.status !== 'reversed' &&
+                              BigInt(l.carryingLiabilityKobo) > 0n && (
+                                <Button
+                                  small
+                                  variant="secondary"
+                                  onClick={() =>
+                                    setAction({
+                                      title: `Pay ${l.number}`,
+                                      intro: l.title,
+                                      path: `/accounting/management/leases/${l.id}/payments`,
+                                      submit: 'Record payment',
+                                      done: 'Lease payment recorded',
+                                      fields: [
+                                        { name: 'date', label: 'Date', kind: 'date' },
+                                        {
+                                          name: 'principalKobo',
+                                          label: 'Part that reduces the lease owed (₦)',
+                                          kind: 'money',
+                                        },
+                                        {
+                                          name: 'costKobo',
+                                          label: 'Lease cost (₦)',
+                                          kind: 'money',
+                                          optional: true,
+                                          hint: 'The part of this payment that is an expense',
+                                        },
+                                        { name: 'bankAccountId', label: 'Paid from', kind: 'bank' },
+                                        { name: 'notes', label: 'Notes', optional: true },
+                                      ],
+                                    })
+                                  }
+                                >
+                                  Pay
+                                </Button>
+                              )}
+                            {canApprove &&
+                              l.status !== 'reversed' &&
+                              l.status !== 'terminated' &&
+                              BigInt(l.rouCarryingKobo) > 0n && (
+                                <Button
+                                  small
+                                  variant="secondary"
+                                  onClick={() =>
+                                    setAction({
+                                      title: `Depreciate ${l.number}`,
+                                      intro: `${l.title}, over ${l.termMonths} months`,
+                                      path: `/accounting/management/leases/${l.id}/depreciation`,
+                                      submit: 'Post depreciation',
+                                      done: 'Depreciation posted',
+                                      fields: [
+                                        { name: 'date', label: 'Date', kind: 'date' },
+                                        { name: 'amountKobo', label: 'Amount (₦)', kind: 'money' },
+                                        { name: 'notes', label: 'Notes', optional: true },
+                                      ],
+                                    })
+                                  }
+                                >
+                                  Depreciate
+                                </Button>
+                              )}
                           </div>
                         </td>
                       </tr>
@@ -530,7 +661,9 @@ export default function ManagementAccountingPage() {
                   <tbody>
                     {q.data.allocationRuns.map((r) => (
                       <tr key={r.id}>
-                        <td>{r.number}</td>
+                        <td>
+                          {r.number} {r.reversed && <Badge tone="neutral">Reversed</Badge>}
+                        </td>
                         <td>{r.date}</td>
                         <td>{r.profileName}</td>
                         <td className="num-col">
@@ -553,8 +686,9 @@ export default function ManagementAccountingPage() {
                     setAction({
                       title: 'Revalue or impair an asset',
                       intro:
-                        'This changes the value of the asset account. Depreciation in the asset register stays as it was.',
+                        'This changes the value of the asset in the register and the books. Depreciation from then on uses the new value.',
                       path: '/accounting/management/revaluations',
+                      body: ({ about: _, ...sent }) => sent,
                       submit: 'Record',
                       done: 'New value recorded',
                       fields: [
@@ -569,10 +703,41 @@ export default function ManagementAccountingPage() {
                           ],
                         },
                         {
+                          name: 'about',
+                          label: 'What to change',
+                          kind: 'select',
+                          value: 'asset',
+                          options: [
+                            { value: 'asset', label: 'One asset in the register' },
+                            {
+                              value: 'account',
+                              label: 'An account with no assets in the register',
+                            },
+                          ],
+                        },
+                        {
+                          name: 'assetId',
+                          label: 'Asset',
+                          kind: 'select',
+                          options: (assets.data?.assets ?? [])
+                            .filter((x) => ['active', 'under_maintenance'].includes(x.status))
+                            .map((x) => ({ value: x.id, label: `${x.code} ${x.name}` })),
+                          when: (v) => v.about === 'asset',
+                        },
+                        {
                           name: 'assetAccountId',
                           label: 'Asset account',
                           kind: 'account',
                           types: ['asset'],
+                          when: (v) => v.about === 'account',
+                        },
+                        {
+                          name: 'monthsLeft',
+                          label: 'Months of use left',
+                          kind: 'number',
+                          optional: true,
+                          hint: 'Leave empty to keep the life it has now',
+                          when: (v) => v.about === 'asset',
                         },
                         { name: 'date', label: 'Date', kind: 'date' },
                         { name: 'amountKobo', label: 'Change in value (₦)', kind: 'money' },
@@ -605,11 +770,23 @@ export default function ManagementAccountingPage() {
                     {q.data.revaluations.map((r) => (
                       <tr key={r.id}>
                         <td>
-                          <strong>{r.number}</strong>
+                          {can('accounting:journal:read') ? (
+                            <Link
+                              className="link"
+                              href={`/accounting/journal-entries/${r.entryId}`}
+                            >
+                              {r.number}
+                            </Link>
+                          ) : (
+                            <strong>{r.number}</strong>
+                          )}{' '}
+                          {r.reversed && <Badge tone="neutral">Reversed</Badge>}
                         </td>
                         <td>{r.date}</td>
                         <td className="small">
-                          {r.assetAccountCode} {r.assetAccountName}
+                          {r.assetId
+                            ? `${r.assetCode} ${r.assetName}`
+                            : `${r.assetAccountCode} ${r.assetAccountName}`}
                         </td>
                         <td>
                           <Badge tone={r.kind === 'revaluation_up' ? 'success' : 'danger'}>
@@ -630,119 +807,7 @@ export default function ManagementAccountingPage() {
         </div>
       )}
 
-      {showLease && (
-        <Modal open title="New lease" onClose={() => setShowLease(false)}>
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submit.run(async () => {
-                const r = await api<MaybeRequested>('/accounting/management/leases', {
-                  method: 'POST',
-                  body: {
-                    title: lTitle.trim(),
-                    lessorName: lessor.trim(),
-                    commencementDate: lDate,
-                    termMonths: Number(lMonths) || 12,
-                    initialValueKobo: String(Math.round((Number(lValue) || 0) * 100)),
-                    monthlyPaymentKobo: String(Math.round((Number(lMonthly) || 0) * 100)),
-                  },
-                });
-                await qc.invalidateQueries();
-                setShowLease(false);
-                setLTitle('');
-                setLessor('');
-                toast(savedMessage(r, 'Lease added to the books'), 'success');
-              });
-            }}
-          >
-            {submit.message && <Alert tone="danger">{submit.message}</Alert>}
-            <label className="field" htmlFor="ls-title">
-              <span>Leased asset description</span>
-              <input
-                id="ls-title"
-                className="input"
-                required
-                value={lTitle}
-                onChange={(e) => setLTitle(e.target.value)}
-                placeholder="e.g. Lagos warehouse 3-year lease"
-              />
-            </label>
-            <label className="field" htmlFor="ls-lessor">
-              <span>Lessor</span>
-              <input
-                id="ls-lessor"
-                className="input"
-                required
-                value={lessor}
-                onChange={(e) => setLessor(e.target.value)}
-              />
-            </label>
-            <div className="row" style={{ gap: '0.75rem' }}>
-              <label className="field" htmlFor="ls-date">
-                <span>Start date</span>
-                <input
-                  id="ls-date"
-                  className="input"
-                  type="date"
-                  required
-                  value={lDate}
-                  onChange={(e) => setLDate(e.target.value)}
-                />
-              </label>
-              <label className="field" htmlFor="ls-term">
-                <span>Term (months)</span>
-                <input
-                  id="ls-term"
-                  className="input"
-                  type="number"
-                  required
-                  min="1"
-                  max="360"
-                  value={lMonths}
-                  onChange={(e) => setLMonths(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="row" style={{ gap: '0.75rem' }}>
-              <label className="field" htmlFor="ls-val">
-                <span>Value of the lease today (₦)</span>
-                <input
-                  id="ls-val"
-                  className="input"
-                  type="number"
-                  required
-                  min="0.01"
-                  step="0.01"
-                  value={lValue}
-                  onChange={(e) => setLValue(e.target.value)}
-                />
-              </label>
-              <label className="field" htmlFor="ls-mo">
-                <span>Monthly payment (₦)</span>
-                <input
-                  id="ls-mo"
-                  className="input"
-                  type="number"
-                  required
-                  min="0.01"
-                  step="0.01"
-                  value={lMonthly}
-                  onChange={(e) => setLMonthly(e.target.value)}
-                />
-              </label>
-            </div>
-            <div className="actions">
-              <Button type="button" variant="secondary" onClick={() => setShowLease(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" loading={submit.pending}>
-                Add lease
-              </Button>
-            </div>
-          </form>
-        </Modal>
-      )}
+      {viewing && <LeasePlan id={viewing} onAction={setAction} onClose={() => setViewing(null)} />}
       {action && <ActionForm key={action.path} action={action} onClose={() => setAction(null)} />}
       {showProfile && <AllocationProfileModal onClose={() => setShowProfile(false)} />}
     </>

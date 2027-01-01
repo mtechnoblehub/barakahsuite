@@ -447,6 +447,15 @@
       "createContact": "Ƙirƙiri abokin ciniki ko mai kawo kaya",
       "listPayments": "Jera biyan kuɗin da aka karɓa",
       "getPayment": "Biya ɗaya da takardun kuɗin da ya biya",
+      "createJournal": "Ƙirƙiri daftarin jarida. Aika Idempotency-Key a header, don kada a rubuta shi sau biyu",
+      "submitJournal": "Aika jarida don wani ya amince da ita",
+      "postJournal": "Shigar da jaridar da aka amince da ita",
+      "getJournal": "Jarida ɗaya da matsayinta",
+      "listEntries": "Jera shigarwar littattafai, sabbi a farko",
+      "getEntry": "Shigarwa ɗaya tare da layukanta",
+      "reverseEntry": "Juya shigarwa",
+      "listBalances": "Ragowar kowane asusu a wata rana",
+      "getStatement": "Rahoto: trial-balance, profit-and-loss, balance-sheet, cash-flow ko changes-in-equity",
       "note": "Cikakken bayani filin-filin, tare da siffar buƙata da amsa, yana cikin <link>bayanin OpenAPI</link>. Shigo da shi cikin Postman, Insomnia ko na'urar samar da code."
     },
     "webhooks": {

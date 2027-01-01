@@ -12,11 +12,12 @@ import type {
   maintenanceLogSchema,
   transferAssetSchema,
   updateAssetCategorySchema,
+  assetComponentSchema,
   updateFixedAssetSchema,
 } from '@barakah/contracts';
 import { day, money, readTable } from '../accounting/imports.logic.js';
 import type { ImportResult } from '../accounting/imports.service.js';
-import { fail, lagosDate } from '../accounting/shared.js';
+import { accountNumbered, ensureMapped, fail, lagosDate } from '../accounting/shared.js';
 import { AuditService } from '../audit/audit.service.js';
 import { Clock } from '../common/clock.js';
 import { DomainError } from '../common/domain-error.js';
@@ -24,9 +25,11 @@ import { PostingEngine } from '../core/ledger/posting.engine.js';
 import { DbService, type Tx } from '../db/db.service.js';
 import type { TableDoc } from '../reports/table-doc.js';
 import {
+  assetValue,
+  depreciationOf,
   disposalOutcome,
   isFutureMonth,
-  monthlyDepreciation,
+  monthsLeft,
   periodEndDate,
   residualFromBps,
   type DepreciationMethod,
@@ -382,8 +385,7 @@ export class AssetsService {
       return {
         more,
         assets: pageRows.map((x) => {
-          const cost = BigInt(x.purchase_cost);
-          const accum = BigInt(x.accumulated_depreciation);
+          const value = assetValue(x);
           return {
             id: x.id as string,
             code: x.code as string,
@@ -393,12 +395,14 @@ export class AssetsService {
             categoryName: x.category_name as string,
             purchaseDate: isoDate(x.purchase_date),
             capitalisationDate: isoDate(x.capitalisation_date),
-            purchaseCost: cost.toString(),
+            purchaseCost: String(x.purchase_cost),
+            revaluation: value.revaluation.toString(),
+            impairment: value.impairment.toString(),
             residualValue: String(x.residual_value),
             usefulLifeMonths: Number(x.useful_life_months),
             depreciationMethod: x.depreciation_method as DepreciationMethod,
-            accumulatedDepreciation: accum.toString(),
-            netBookValue: (cost > accum ? cost - accum : 0n).toString(),
+            accumulatedDepreciation: value.accumulated.toString(),
+            netBookValue: value.carrying.toString(),
             supplierName: (x.supplier_name as string | null) ?? null,
             branchId: (x.branch_id as string | null) ?? null,
             branchName: (x.branch_name as string | null) ?? null,
@@ -429,6 +433,14 @@ export class AssetsService {
     );
     const x = r.rows[0];
     if (!x) throw fail('ASSET_NOT_FOUND', 404, 'Fixed asset not found');
+    const parts = await tx.query(
+      `SELECT * FROM fixed_assets WHERE parent_id = $1 ORDER BY lower(code)`,
+      [id],
+    );
+    const parent = x.parent_id
+      ? (await tx.query(`SELECT id, code, name FROM fixed_assets WHERE id = $1`, [x.parent_id]))
+          .rows[0]
+      : null;
     const [depLines, transfers, maint] = await Promise.all([
       tx.query(
         `SELECT dl.*, dr.period_year, dr.period_month, dr.run_date::text AS run_date
@@ -455,8 +467,7 @@ export class AssetsService {
       ),
     ]);
 
-    const cost = BigInt(x.purchase_cost);
-    const accum = BigInt(x.accumulated_depreciation);
+    const value = assetValue(x);
     return {
       id: x.id as string,
       code: x.code as string,
@@ -466,12 +477,14 @@ export class AssetsService {
       categoryName: x.category_name as string,
       purchaseDate: isoDate(x.purchase_date),
       capitalisationDate: isoDate(x.capitalisation_date),
-      purchaseCost: cost.toString(),
+      purchaseCost: String(x.purchase_cost),
+      revaluation: value.revaluation.toString(),
+      impairment: value.impairment.toString(),
       residualValue: String(x.residual_value),
       usefulLifeMonths: Number(x.useful_life_months),
       depreciationMethod: x.depreciation_method as DepreciationMethod,
-      accumulatedDepreciation: accum.toString(),
-      netBookValue: (cost > accum ? cost - accum : 0n).toString(),
+      accumulatedDepreciation: value.accumulated.toString(),
+      netBookValue: value.carrying.toString(),
       supplierId: (x.supplier_id as string | null) ?? null,
       supplierName: (x.supplier_name as string | null) ?? null,
       billId: (x.bill_id as string | null) ?? null,
@@ -491,6 +504,18 @@ export class AssetsService {
       disposalReason: (x.disposal_reason as string | null) ?? null,
       disposalJournalId: (x.disposal_journal_id as string | null) ?? null,
       notes: (x.notes as string | null) ?? null,
+      parent: parent
+        ? { id: parent.id as string, code: parent.code as string, name: parent.name as string }
+        : null,
+      components: parts.rows.map((p) => ({
+        id: p.id as string,
+        code: p.code as string,
+        name: p.name as string,
+        purchaseCost: String(p.purchase_cost),
+        netBookValue: assetValue(p).carrying.toString(),
+        usefulLifeMonths: Number(p.dep_life_months ?? p.useful_life_months),
+        status: p.status as string,
+      })),
       depreciationHistory: depLines.rows.map((d) => ({
         id: d.id as string,
         period: `${d.period_year}-${String(d.period_month).padStart(2, '0')}`,
@@ -822,6 +847,262 @@ export class AssetsService {
       summary: `Fixed asset ${code} (${i.name}) registered. ${i.notes}`,
     });
     return { id, code };
+  }
+
+  /** The account an asset's cost sits in, and the asset itself, locked. */
+  private async valuedAsset(tx: Tx, id: string) {
+    const x = (
+      await tx.query(
+        `SELECT a.*, c.asset_class, COALESCE(c.asset_account_id, (SELECT m.account_id FROM account_mappings m
+                  WHERE m.key = CASE WHEN c.asset_class = 'intangible' THEN 'INTANGIBLE_COST' ELSE 'FIXED_ASSET_COST' END)) AS cost_account_id
+           FROM fixed_assets a JOIN asset_categories c ON c.id = a.category_id WHERE a.id = $1 FOR UPDATE OF a`,
+        [id],
+      )
+    ).rows[0];
+    if (!x) throw fail('ASSET_NOT_FOUND', 404, 'Fixed asset not found');
+    return x;
+  }
+
+  /** Assets in use whose cost sits in an account: a change in its value has to say which of them it is about. */
+  async inAccount(tx: Tx, accountId: string): Promise<number> {
+    const r = await tx.query(
+      `SELECT COUNT(*) AS n FROM fixed_assets a JOIN asset_categories c ON c.id = a.category_id
+        WHERE a.status IN ('active','under_maintenance')
+          AND COALESCE(c.asset_account_id, (SELECT m.account_id FROM account_mappings m
+                WHERE m.key = CASE WHEN c.asset_class = 'intangible' THEN 'INTANGIBLE_COST' ELSE 'FIXED_ASSET_COST' END)) = $1`,
+      [accountId],
+    );
+    return Number(r.rows[0].n);
+  }
+
+  /**
+   * A valuation or an impairment reaches the register here. From this day what the asset is worth, less its value at the
+   * end, is spread over the months it has left; what was depreciated before stays as it was.
+   */
+  async remeasure(
+    tx: Tx,
+    i: {
+      assetId: string;
+      kind: 'revaluation_up' | 'impairment';
+      amount: bigint;
+      date: string;
+      monthsLeft?: number;
+    },
+  ) {
+    const x = await this.valuedAsset(tx, i.assetId);
+    if (x.status !== 'active' && x.status !== 'under_maintenance')
+      throw fail('ASSET_CLOSED', 409, `${x.code} is no longer in use`);
+    if (i.date < isoDate(x.capitalisation_date))
+      throw fail('INVALID_DATE', 422, `${x.code} was not in use yet on ${i.date}`);
+    const before = assetValue(x);
+    const up = i.kind === 'revaluation_up';
+    if (!up && i.amount > before.carrying)
+      throw fail(
+        'EXCEEDS_CARRYING',
+        422,
+        `${x.code} is only worth ${formatNaira(before.carrying)} in the books`,
+      );
+    const months = i.monthsLeft ?? monthsLeft(x) ?? (up ? null : 1);
+    if (months === null)
+      throw fail(
+        'LIFE_REQUIRED',
+        422,
+        `${x.code} is fully depreciated. Say how many more months it will be used`,
+      );
+    const base = up ? before.carrying + i.amount : before.carrying - i.amount;
+    await tx.query(
+      `UPDATE fixed_assets
+          SET revaluation_kobo = revaluation_kobo + $2, impairment_kobo = impairment_kobo + $3,
+              dep_base_kobo = $4, dep_life_months = $5, updated_at = now()
+        WHERE id = $1`,
+      [
+        i.assetId,
+        (up ? i.amount : 0n).toString(),
+        (up ? 0n : i.amount).toString(),
+        base.toString(),
+        months,
+      ],
+    );
+    return {
+      code: x.code as string,
+      name: x.name as string,
+      branchId: (x.branch_id as string | null) ?? undefined,
+      costAccountId: x.cost_account_id as string,
+      baseAfter: base,
+      baseBefore: (x.dep_base_kobo as string | null) ?? null,
+      lifeBefore: (x.dep_life_months as number | null) ?? null,
+    };
+  }
+
+  /** Takes a change in value back. Depreciation already recorded stays, and later months follow the value before. */
+  async undoRemeasure(
+    tx: Tx,
+    r: {
+      assetId: string;
+      kind: 'revaluation_up' | 'impairment';
+      amount: bigint;
+      baseAfter: bigint;
+      baseBefore: string | null;
+      lifeBefore: number | null;
+    },
+  ) {
+    const x = await this.valuedAsset(tx, r.assetId);
+    if (x.status !== 'active' && x.status !== 'under_maintenance')
+      throw fail('ASSET_CLOSED', 409, `${x.code} is no longer in use, so its value cannot change`);
+    const up = r.kind === 'revaluation_up';
+    const now = assetValue(x);
+    if (up && now.gross - r.amount - now.impairment < now.accumulated)
+      throw fail(
+        'USED_SINCE',
+        409,
+        `More of ${x.code} has been depreciated than it would be worth without this change`,
+      );
+    // costs added to the asset since then belong to its basis too
+    const base =
+      r.baseBefore === null
+        ? null
+        : (BigInt(r.baseBefore) + BigInt(x.dep_base_kobo) - r.baseAfter).toString();
+    await tx.query(
+      `UPDATE fixed_assets
+          SET revaluation_kobo = revaluation_kobo - $2, impairment_kobo = impairment_kobo - $3,
+              dep_base_kobo = $4, dep_life_months = $5, updated_at = now()
+        WHERE id = $1`,
+      [
+        r.assetId,
+        (up ? r.amount : 0n).toString(),
+        (up ? 0n : r.amount).toString(),
+        base,
+        r.lifeBefore,
+      ],
+    );
+  }
+
+  /** Takes an asset a project ended as out of the register, as long as nothing else has happened to it. */
+  async removeBuilt(tx: Tx, id: string, cost: bigint) {
+    const x = await this.valuedAsset(tx, id);
+    const touched = await tx.query(
+      `SELECT 1 FROM depreciation_lines WHERE asset_id = $1
+       UNION ALL SELECT 1 FROM asset_transfers WHERE asset_id = $1
+       UNION ALL SELECT 1 FROM asset_maintenance_logs WHERE asset_id = $1
+       UNION ALL SELECT 1 FROM asset_revaluations WHERE asset_id = $1
+       UNION ALL SELECT 1 FROM attachments WHERE entity_type = 'fixed_asset' AND entity_id = $1 LIMIT 1`,
+      [id],
+    );
+    if (touched.rowCount || BigInt(x.purchase_cost) !== cost || x.status !== 'active')
+      throw fail(
+        'USED_SINCE',
+        409,
+        `${x.code} has been depreciated or changed since. Dispose of the asset instead`,
+      );
+    await tx.query(`UPDATE capital_wip_projects SET asset_id = NULL WHERE asset_id = $1`, [id]);
+    await tx.query(`DELETE FROM fixed_assets WHERE id = $1`, [id]);
+    await this.audit.record(tx, {
+      module: 'assets',
+      action: 'asset_removed',
+      entityType: 'fixed_asset',
+      entityId: id,
+      summary: `Fixed asset ${x.code} (${x.name}) taken out of the register`,
+    });
+  }
+
+  /**
+   * Gives a part of an asset a cost and a life of its own. Its share of the depreciation goes with it, both stay in the
+   * same accounts, and so nothing in the books changes.
+   */
+  async addComponent(a: AssetsActor, id: string, i: z.infer<typeof assetComponentSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const x = await this.valuedAsset(tx, id);
+      assertBranchAllowed(a.branchScope, x.branch_id as string | null);
+      if (x.status !== 'active' && x.status !== 'under_maintenance')
+        throw fail('ASSET_CLOSED', 409, `${x.code} is no longer in use`);
+      if (x.parent_id) throw fail('IS_A_PART', 409, `${x.code} is a part of another asset already`);
+      const v = assetValue(x);
+      if (v.revaluation !== 0n || v.impairment !== 0n || x.dep_base_kobo !== null)
+        throw fail(
+          'ASSET_REVALUED',
+          409,
+          `The value of ${x.code} was changed after it was bought, so it can no longer be split`,
+        );
+      const cost = BigInt(i.cost);
+      const whole = BigInt(x.purchase_cost);
+      if (cost >= whole)
+        throw fail(
+          'INVALID_COST',
+          422,
+          `A part must cost less than the whole asset, which is ${formatNaira(whole)}`,
+        );
+      const share = (n: bigint) => (n * cost) / whole;
+      const accumulated = share(v.accumulated);
+      const residual = share(BigInt(x.residual_value));
+      const code = i.code.toUpperCase();
+      if (
+        (await tx.query(`SELECT 1 FROM fixed_assets WHERE lower(btrim(code)) = lower($1)`, [code]))
+          .rowCount
+      )
+        throw fail('DUPLICATE_ASSET_CODE', 409, 'Another fixed asset already uses this code');
+      const partId = randomUUID();
+      await tx.query(
+        `INSERT INTO fixed_assets
+           (id, tenant_id, code, name, category_id, purchase_date, capitalisation_date, purchase_cost, residual_value,
+            useful_life_months, depreciation_method, accumulated_depreciation, dep_base_kobo, dep_life_months,
+            supplier_id, bill_id, branch_id, location, custodian_id, capitalisation_journal_id, created_by,
+            acquisition_type, donor_name, status, parent_id)
+         SELECT $2, tenant_id, $3, $4, category_id, purchase_date, capitalisation_date, $5, $6, $7, 'straight_line', $8, $9, $7,
+                supplier_id, bill_id, branch_id, location, custodian_id, capitalisation_journal_id, $10,
+                acquisition_type, donor_name, status, id
+           FROM fixed_assets WHERE id = $1`,
+        [
+          id,
+          partId,
+          code,
+          i.name,
+          cost.toString(),
+          residual.toString(),
+          i.monthsLeft,
+          accumulated.toString(),
+          (cost - accumulated).toString(),
+          a.userId,
+        ],
+      );
+      await tx.query(
+        `UPDATE fixed_assets SET purchase_cost = purchase_cost - $2, residual_value = residual_value - $3,
+                accumulated_depreciation = accumulated_depreciation - $4, updated_at = now() WHERE id = $1`,
+        [id, cost.toString(), residual.toString(), accumulated.toString()],
+      );
+      await this.audit.record(tx, {
+        module: 'assets',
+        action: 'asset_part_added',
+        entityType: 'fixed_asset',
+        entityId: id,
+        summary: `${code} (${i.name}) split from ${x.code} at a cost of ${formatNaira(cost)}`,
+      });
+      return this.getAssetIn(tx, id);
+    });
+  }
+
+  /** Joins a part back to its asset, as long as nothing has happened to the part since it was split. */
+  async joinComponent(a: AssetsActor, id: string, partId: string) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const x = await this.valuedAsset(tx, id);
+      assertBranchAllowed(a.branchScope, x.branch_id as string | null);
+      const part = await this.valuedAsset(tx, partId);
+      if (part.parent_id !== id)
+        throw fail('NOT_A_PART', 404, `${part.code} is not a part of ${x.code}`);
+      if (x.status !== 'active' && x.status !== 'under_maintenance')
+        throw fail('ASSET_CLOSED', 409, `${x.code} is no longer in use`);
+      const cost = BigInt(part.purchase_cost);
+      if (x.dep_base_kobo !== null)
+        throw fail('ASSET_REVALUED', 409, `The value of ${x.code} was changed since the split`);
+      const accumulated = BigInt(part.accumulated_depreciation);
+      const residual = BigInt(part.residual_value);
+      await this.removeBuilt(tx, partId, cost);
+      await tx.query(
+        `UPDATE fixed_assets SET purchase_cost = purchase_cost + $2, residual_value = residual_value + $3,
+                accumulated_depreciation = accumulated_depreciation + $4, updated_at = now() WHERE id = $1`,
+        [id, cost.toString(), residual.toString(), accumulated.toString()],
+      );
+      return this.getAssetIn(tx, id);
+    });
   }
 
   async updateAsset(a: AssetsActor, id: string, i: z.infer<typeof updateFixedAssetSchema>) {
@@ -1211,20 +1492,12 @@ export class AssetsService {
 
         let totalAmount = 0n;
         for (const x of assets.rows) {
-          const cost = BigInt(x.purchase_cost);
-          const residual = BigInt(x.residual_value);
-          const accum = BigInt(x.accumulated_depreciation);
-          const charge = monthlyDepreciation({
-            purchaseCost: cost,
-            residualValue: residual,
-            usefulLifeMonths: Number(x.useful_life_months),
-            method: x.depreciation_method as DepreciationMethod,
-            accumulatedDepreciation: accum,
-          });
+          const value = assetValue(x);
+          const charge = depreciationOf(x);
           if (charge <= 0n) continue;
 
-          const accumAfter = accum + charge;
-          const nbvAfter = cost - accumAfter;
+          const accumAfter = value.accumulated + charge;
+          const nbvAfter = value.carrying - charge;
           const depExpCode = await this.accountCodeById(
             tx,
             x.dep_expense_account_id as string | null,
@@ -1385,6 +1658,16 @@ export class AssetsService {
       if (x.status === 'disposed' || x.status === 'written_off') {
         throw fail('ALREADY_DISPOSED', 409, `This asset is already ${x.status}`);
       }
+      const parts = await tx.query(
+        `SELECT code FROM fixed_assets WHERE parent_id=$1 AND status IN ('active','under_maintenance') ORDER BY code`,
+        [id],
+      );
+      if (parts.rowCount)
+        throw fail(
+          'HAS_PARTS',
+          409,
+          `Dispose of its parts first, or join them back: ${parts.rows.map((r) => r.code).join(', ')}`,
+        );
       const capDate = isoDate(x.capitalisation_date);
       if (i.disposalDate < capDate) {
         throw fail(
@@ -1394,11 +1677,10 @@ export class AssetsService {
         );
       }
 
-      const cost = BigInt(x.purchase_cost);
-      const accum = BigInt(x.accumulated_depreciation);
+      const { gross: cost, accumulated: accum, revaluation, impairment } = assetValue(x);
       const proceeds = i.mode === 'written_off' ? 0n : (i.proceeds ?? 0n);
       const { gainLoss } = disposalOutcome({
-        purchaseCost: cost,
+        purchaseCost: cost - impairment,
         accumulatedDepreciation: accum,
         proceeds,
       });
@@ -1428,6 +1710,13 @@ export class AssetsService {
           accountCode: accumCode,
           debit: accum,
           memo: `Reverse accumulated depreciation — ${x.code}`,
+        });
+      }
+      if (impairment > 0n) {
+        lines.push({
+          accountCode: (await accountNumbered(tx, '1513')).code,
+          debit: impairment,
+          memo: `Reverse accumulated impairment — ${x.code}`,
         });
       }
       if (gainLoss < 0n) {
@@ -1460,6 +1749,25 @@ export class AssetsService {
         postedBy: a.userId,
         lines,
       });
+
+      if (revaluation > 0n) {
+        // The gain in value was never income. With the asset gone it is kept profit, no longer a reserve.
+        await ensureMapped(tx, a.tenantId, ['RETAINED_EARNINGS']);
+        await this.posting.post(tx, a.tenantId, {
+          entryDate: i.disposalDate,
+          sourceType: 'revaluation_release',
+          sourceId: id,
+          branchId: (x.branch_id as string | null) ?? undefined,
+          currency: 'NGN',
+          memo: `Revaluation reserve of ${x.code} (${x.name}) moved to retained earnings`,
+          postedBy: a.userId,
+          journalType: 'J46',
+          lines: [
+            { accountCode: (await accountNumbered(tx, '3110')).code, debit: revaluation },
+            { accountKey: 'RETAINED_EARNINGS', credit: revaluation },
+          ],
+        });
+      }
 
       await tx.query(
         `UPDATE fixed_assets
@@ -1600,7 +1908,7 @@ export class AssetsService {
 
         if (capitalise) {
           await tx.query(
-            `UPDATE fixed_assets SET purchase_cost = purchase_cost + $2, updated_at=now() WHERE id=$1`,
+            `UPDATE fixed_assets SET purchase_cost = purchase_cost + $2, dep_base_kobo = dep_base_kobo + $2, updated_at=now() WHERE id=$1`,
             [id, cost.toString()],
           );
         }
@@ -1645,8 +1953,8 @@ export class AssetsService {
         tx.query(
           `SELECT c.name AS category_name,
                   COUNT(a.id)::int AS count,
-                  COALESCE(SUM(a.purchase_cost), 0) AS cost,
-                  COALESCE(SUM(a.accumulated_depreciation), 0) AS accum_dep
+                  COALESCE(SUM(a.purchase_cost + a.revaluation_kobo), 0) AS cost,
+                  COALESCE(SUM(a.accumulated_depreciation + a.impairment_kobo), 0) AS accum_dep
              FROM fixed_assets a
              JOIN asset_categories c ON c.id = a.category_id
             WHERE a.status IN ('active', 'under_maintenance')
@@ -1657,8 +1965,8 @@ export class AssetsService {
         tx.query(
           `SELECT status,
                   COUNT(*)::int AS count,
-                  COALESCE(SUM(purchase_cost), 0) AS cost,
-                  COALESCE(SUM(accumulated_depreciation), 0) AS accum_dep
+                  COALESCE(SUM(purchase_cost + revaluation_kobo), 0) AS cost,
+                  COALESCE(SUM(accumulated_depreciation + impairment_kobo), 0) AS accum_dep
              FROM fixed_assets
             WHERE ($1::uuid[] IS NULL OR branch_id IS NULL OR branch_id = ANY($1))
             GROUP BY status ORDER BY status`,
