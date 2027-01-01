@@ -900,3 +900,29 @@ export const decideProfitBasisSchema = z
     date: isoDate.optional(),
   })
   .strict();
+
+export const generateFinancingScheduleSchema = z
+  .object({
+    instalmentsCount: z.coerce.number().int().min(1).max(240),
+    firstDueDate: isoDate,
+    frequency: z.enum(['monthly', 'quarterly', 'semi_annual', 'annual']).default('monthly'),
+  })
+  .strict();
+
+export const payFinancingInstalmentSchema = z
+  .object({
+    amountKobo: kobo.refine((v) => BigInt(v) > 0n, 'Amount must be greater than zero'),
+    paidDate: isoDate,
+    notes: text(300),
+  })
+  .strict();
+
+export const restructureFinancingSchema = z
+  .object({
+    action: z.enum(['hardship_deferral', 'restructure']),
+    reason: z.string().trim().min(3, 'Explain the hardship or restructuring terms').max(500),
+    deferMonths: z.coerce.number().int().min(1).max(36).optional(),
+    newInstalmentsCount: z.coerce.number().int().min(1).max(240).optional(),
+    newFirstDueDate: isoDate.optional(),
+  })
+  .strict();

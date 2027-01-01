@@ -4,11 +4,15 @@ import type {
   createAumHoldingSchema,
   createInvestmentPoolSchema,
   createQuasiEquitySchema,
+  createTakafulOperatorFundSchema,
+  createUnitFundSchema,
   poolMovementSchema,
   poolReserveSchema,
   poolTransferSchema,
   quasiEquityMovementSchema,
   recordAumFeeSchema,
+  recordTakafulOperatorTxnSchema,
+  recordUnitFundTxnSchema,
   releasePoolReserveSchema,
   updateAumHoldingSchema,
 } from '@barakah/contracts';
@@ -847,6 +851,289 @@ export class IslamicInstitutionalService {
         ],
       );
       return { holdingId, status: input.status ?? 'active', postedGlLines: 0 };
+    });
+  }
+
+  // ---------------------------------------------------------------- Tier 3B: Takaful Operator Perspective (AAOIFI FAS 43)
+
+  listTakafulFunds(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const funds = (
+        await tx.query(`SELECT * FROM takaful_operator_funds ORDER BY created_at DESC`)
+      ).rows;
+      const txns = (
+        await tx.query(
+          `SELECT * FROM takaful_operator_transactions ORDER BY txn_date DESC, created_at DESC LIMIT 200`,
+        )
+      ).rows;
+      return {
+        funds: funds.map((f) => ({
+          id: f.id as string,
+          code: f.code as string,
+          name: f.name as string,
+          model: f.model as string,
+          wakalaFeeBp: Number(f.wakala_fee_bp),
+          surplusShareParticipantBp: Number(f.surplus_share_participant_bp),
+          tabarruBalanceKobo: String(f.tabarru_balance_kobo),
+          wakalaFeeEarnedKobo: String(f.wakala_fee_earned_kobo),
+          qardSupportKobo: String(f.qard_support_kobo),
+          status: f.status as string,
+        })),
+        transactions: txns,
+      };
+    });
+  }
+
+  createTakafulFund(a: Actor, input: z.infer<typeof createTakafulOperatorFundSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO takaful_operator_funds
+           (id, tenant_id, code, name, model, wakala_fee_bp, surplus_share_participant_bp, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          id,
+          a.tenantId,
+          input.code.toUpperCase(),
+          input.name,
+          input.model,
+          input.wakalaFeeBp,
+          input.surplusShareParticipantBp,
+          a.userId,
+        ],
+      );
+      return { id, code: input.code.toUpperCase(), name: input.name, status: 'active' as const };
+    });
+  }
+
+  recordTakafulTransaction(
+    a: Actor,
+    fundId: string,
+    input: z.infer<typeof recordTakafulOperatorTxnSchema>,
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const f = (
+        await tx.query(`SELECT * FROM takaful_operator_funds WHERE id = $1 FOR UPDATE`, [fundId])
+      ).rows[0];
+      if (!f) throw fail('TAKAFUL_FUND_NOT_FOUND', 404, 'Takaful risk fund not found');
+      const amt = BigInt(input.amountKobo);
+      let tabarruDelta = 0n;
+      let wakalaFee = 0n;
+      let qardDelta = 0n;
+      let participantShare = 0n;
+      let operatorShare = 0n;
+
+      if (input.txnType === 'contribution') {
+        wakalaFee = (amt * BigInt(Number(f.wakala_fee_bp))) / 10_000n;
+        tabarruDelta = amt - wakalaFee;
+      } else if (input.txnType === 'claim_paid') {
+        tabarruDelta = -amt;
+      } else if (input.txnType === 'qard_support') {
+        tabarruDelta = amt;
+        qardDelta = amt;
+      } else if (input.txnType === 'qard_repayment') {
+        const curQard = BigInt(f.qard_support_kobo as string);
+        if (amt > curQard)
+          throw fail('EXCEEDS_QARD_SUPPORT', 422, 'Repayment exceeds Qard support balance');
+        tabarruDelta = -amt;
+        qardDelta = -amt;
+      } else if (input.txnType === 'surplus_distribution') {
+        const curTabarru = BigInt(f.tabarru_balance_kobo as string);
+        if (amt > curTabarru)
+          throw fail(
+            'INSUFFICIENT_SURPLUS',
+            422,
+            'Surplus distribution exceeds Tabarru risk fund balance',
+          );
+        participantShare = (amt * BigInt(Number(f.surplus_share_participant_bp))) / 10_000n;
+        operatorShare = amt - participantShare;
+        tabarruDelta = -amt;
+      }
+
+      const txnId = randomUUID();
+      await tx.query(
+        `INSERT INTO takaful_operator_transactions
+           (id, tenant_id, fund_id, txn_type, txn_date, amount_kobo, wakala_fee_kobo, net_tabarru_kobo,
+            participant_share_kobo, operator_share_kobo, counterparty, description, created_by)
+         VALUES ($1,$2,$3,$4,$5::date,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [
+          txnId,
+          a.tenantId,
+          fundId,
+          input.txnType,
+          input.txnDate,
+          amt.toString(),
+          wakalaFee.toString(),
+          tabarruDelta.toString(),
+          participantShare.toString(),
+          operatorShare.toString(),
+          input.counterparty ?? null,
+          input.description,
+          a.userId,
+        ],
+      );
+
+      const updated = (
+        await tx.query(
+          `UPDATE takaful_operator_funds
+              SET tabarru_balance_kobo = tabarru_balance_kobo + $2::bigint,
+                  wakala_fee_earned_kobo = wakala_fee_earned_kobo + $3::bigint,
+                  qard_support_kobo = qard_support_kobo + $4::bigint,
+                  updated_at = now()
+            WHERE id = $1
+            RETURNING tabarru_balance_kobo::text, wakala_fee_earned_kobo::text, qard_support_kobo::text`,
+          [fundId, tabarruDelta.toString(), wakalaFee.toString(), qardDelta.toString()],
+        )
+      ).rows[0]!;
+
+      return {
+        transactionId: txnId,
+        wakalaFeeKobo: wakalaFee.toString(),
+        netTabarruDeltaKobo: tabarruDelta.toString(),
+        participantShareKobo: participantShare.toString(),
+        operatorShareKobo: operatorShare.toString(),
+        tabarruBalanceKobo: updated.tabarru_balance_kobo as string,
+        wakalaFeeEarnedKobo: updated.wakala_fee_earned_kobo as string,
+        qardSupportKobo: updated.qard_support_kobo as string,
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------- Tier 3B: Islamic Fund Manager Unitized NAV (AAOIFI FAS 14)
+
+  listUnitFunds(tenantId: string) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const funds = (await tx.query(`SELECT * FROM islamic_unit_funds ORDER BY created_at DESC`))
+        .rows;
+      const txns = (
+        await tx.query(
+          `SELECT * FROM islamic_unit_transactions ORDER BY txn_date DESC, created_at DESC LIMIT 200`,
+        )
+      ).rows;
+      return {
+        funds: funds.map((f) => ({
+          id: f.id as string,
+          code: f.code as string,
+          name: f.name as string,
+          currency: f.currency as string,
+          totalUnitsMilli: String(f.total_units_milli),
+          navKobo: String(f.nav_kobo),
+          navPerUnitKobo: String(f.nav_per_unit_kobo),
+          managementFeeBp: Number(f.management_fee_bp),
+          status: f.status as string,
+        })),
+        transactions: txns,
+      };
+    });
+  }
+
+  createUnitFund(a: Actor, input: z.infer<typeof createUnitFundSchema>) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO islamic_unit_funds
+           (id, tenant_id, code, name, currency, initial_nav_per_unit_kobo, nav_per_unit_kobo,
+            management_fee_bp, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8)`,
+        [
+          id,
+          a.tenantId,
+          input.code.toUpperCase(),
+          input.name,
+          input.currency.toUpperCase(),
+          input.initialNavPerUnitKobo,
+          input.managementFeeBp,
+          a.userId,
+        ],
+      );
+      return {
+        id,
+        code: input.code.toUpperCase(),
+        navPerUnitKobo: input.initialNavPerUnitKobo,
+        status: 'active' as const,
+      };
+    });
+  }
+
+  recordUnitFundTransaction(
+    a: Actor,
+    fundId: string,
+    input: z.infer<typeof recordUnitFundTxnSchema>,
+  ) {
+    return this.db.forTenant(a.tenantId, async (tx) => {
+      const f = (
+        await tx.query(`SELECT * FROM islamic_unit_funds WHERE id = $1 FOR UPDATE`, [fundId])
+      ).rows[0];
+      if (!f) throw fail('UNIT_FUND_NOT_FOUND', 404, 'Islamic unit fund not found');
+
+      let totalUnits = BigInt(f.total_units_milli as string);
+      let nav = BigInt(f.nav_kobo as string);
+      let navPerUnit = BigInt(f.nav_per_unit_kobo as string);
+      const amt = BigInt(input.amountKobo);
+      let unitsDelta = 0n;
+
+      if (input.txnType === 'subscription') {
+        // units_milli = (amount_kobo * 1000) / nav_per_unit_kobo
+        unitsDelta = (amt * 1000n) / navPerUnit;
+        totalUnits += unitsDelta;
+        nav += amt;
+      } else if (input.txnType === 'redemption') {
+        unitsDelta = -((amt * 1000n) / navPerUnit);
+        if (totalUnits + unitsDelta < 0n || amt > nav)
+          throw fail('INSUFFICIENT_UNITS', 422, 'Redemption exceeds fund units or NAV');
+        totalUnits += unitsDelta;
+        nav -= amt;
+      } else if (input.txnType === 'nav_valuation') {
+        // Mark total NAV to market; recompute NAV per unit = (nav * 1000) / total_units_milli
+        nav = amt;
+        if (totalUnits > 0n) {
+          navPerUnit = (nav * 1000n) / totalUnits;
+          if (navPerUnit <= 0n) navPerUnit = 1n;
+        }
+      } else if (input.txnType === 'dividend_distribution') {
+        if (amt > nav) throw fail('INSUFFICIENT_NAV', 422, 'Dividend exceeds fund NAV');
+        nav -= amt;
+        if (totalUnits > 0n) {
+          navPerUnit = (nav * 1000n) / totalUnits;
+          if (navPerUnit <= 0n) navPerUnit = 1n;
+        }
+      }
+
+      const txnId = randomUUID();
+      await tx.query(
+        `INSERT INTO islamic_unit_transactions
+           (id, tenant_id, fund_id, txn_type, txn_date, investor_name, amount_kobo, units_milli,
+            nav_per_unit_kobo, notes, created_by)
+         VALUES ($1,$2,$3,$4,$5::date,$6,$7,$8,$9,$10,$11)`,
+        [
+          txnId,
+          a.tenantId,
+          fundId,
+          input.txnType,
+          input.txnDate,
+          input.investorName ?? null,
+          amt.toString(),
+          unitsDelta.toString(),
+          navPerUnit.toString(),
+          input.notes ?? null,
+          a.userId,
+        ],
+      );
+
+      await tx.query(
+        `UPDATE islamic_unit_funds
+            SET total_units_milli = $2, nav_kobo = $3, nav_per_unit_kobo = $4, updated_at = now()
+          WHERE id = $1`,
+        [fundId, totalUnits.toString(), nav.toString(), navPerUnit.toString()],
+      );
+
+      return {
+        transactionId: txnId,
+        unitsDeltaMilli: unitsDelta.toString(),
+        totalUnitsMilli: totalUnits.toString(),
+        navKobo: nav.toString(),
+        navPerUnitKobo: navPerUnit.toString(),
+      };
     });
   }
 }

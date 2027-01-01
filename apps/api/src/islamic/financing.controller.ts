@@ -17,8 +17,11 @@ import {
   createFinancingContractSchema,
   decideProfitBasisSchema,
   financingPartySchema,
+  generateFinancingScheduleSchema,
+  payFinancingInstalmentSchema,
   profitBasisSchema,
   recordFinancingEventSchema,
+  restructureFinancingSchema,
   reverseFinancingEventSchema,
 } from '@barakah/contracts';
 import { z } from 'zod';
@@ -201,5 +204,62 @@ export class FinancingController {
       id,
       check(reverseFinancingEventSchema, body),
     );
+  }
+
+  @Post('contracts/:id/schedule')
+  @RequirePermission('islamic:financing:edit')
+  generateSchedule(@Param('id', uuid) id: string, @Body() body: unknown) {
+    const a = actor();
+    return this.financing.generateSchedule(
+      a.tenantId,
+      a.userId,
+      id,
+      check(generateFinancingScheduleSchema, body),
+    );
+  }
+
+  @Get('contracts/:id/schedule')
+  @RequirePermission('islamic:financing:read')
+  getSchedule(@Param('id', uuid) id: string, @Query('asOf') asOf?: string) {
+    return this.financing.getSchedule(actor().tenantId, id, asOf);
+  }
+
+  @Post('contracts/:id/instalments/:instId/pay')
+  @HttpCode(200)
+  @RequirePermission('islamic:financing:create')
+  payInstalment(
+    @Param('id', uuid) id: string,
+    @Param('instId', uuid) instId: string,
+    @Body() body: unknown,
+  ) {
+    const a = actor();
+    return this.financing.payInstalment(
+      a.tenantId,
+      a.userId,
+      id,
+      instId,
+      check(payFinancingInstalmentSchema, body),
+    );
+  }
+
+  @Post('contracts/:id/restructure')
+  @HttpCode(200)
+  @RequirePermission('islamic:financing:approve')
+  restructure(@Param('id', uuid) id: string, @Body() body: unknown) {
+    const a = actor();
+    return this.financing.restructureContract(
+      a.tenantId,
+      a.userId,
+      id,
+      check(restructureFinancingSchema, body),
+    );
+  }
+
+  @Post('contracts/:id/sync-memo')
+  @HttpCode(200)
+  @RequirePermission('islamic:financing:edit')
+  syncMemo(@Param('id', uuid) id: string) {
+    const a = actor();
+    return this.financing.syncMemo(a.tenantId, a.userId, id);
   }
 }

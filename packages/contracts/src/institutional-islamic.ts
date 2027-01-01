@@ -118,3 +118,59 @@ export const updateAumHoldingSchema = z
     notes: z.string().trim().max(1000).optional(),
   })
   .strict();
+
+export const createTakafulOperatorFundSchema = z
+  .object({
+    code: z.string().trim().min(2).max(24),
+    name: z.string().trim().min(2).max(150),
+    model: z.enum(['wakala', 'mudarabah', 'hybrid']).default('wakala'),
+    wakalaFeeBp: z.coerce.number().int().min(0).max(5000).default(1500),
+    surplusShareParticipantBp: z.coerce.number().int().min(0).max(10000).default(7000),
+  })
+  .strict();
+
+export const recordTakafulOperatorTxnSchema = z
+  .object({
+    txnType: z.enum([
+      'contribution',
+      'claim_paid',
+      'qard_support',
+      'qard_repayment',
+      'surplus_distribution',
+    ]),
+    txnDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD'),
+    amountKobo: z
+      .string()
+      .regex(/^\d{1,15}$/)
+      .refine((v) => BigInt(v) > 0n, 'Amount must be greater than zero'),
+    counterparty: z.string().trim().max(150).optional(),
+    description: z.string().trim().min(2).max(400),
+  })
+  .strict();
+
+export const createUnitFundSchema = z
+  .object({
+    code: z.string().trim().min(2).max(24),
+    name: z.string().trim().min(2).max(150),
+    currency: z.string().trim().length(3).default('NGN'),
+    initialNavPerUnitKobo: z
+      .string()
+      .regex(/^\d{1,15}$/)
+      .refine((v) => BigInt(v) > 0n, 'Initial NAV per unit must be positive')
+      .default('10000'),
+    managementFeeBp: z.coerce.number().int().min(0).max(1000).default(150),
+  })
+  .strict();
+
+export const recordUnitFundTxnSchema = z
+  .object({
+    txnType: z.enum(['subscription', 'redemption', 'nav_valuation', 'dividend_distribution']),
+    txnDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD'),
+    investorName: z.string().trim().max(150).optional(),
+    amountKobo: z
+      .string()
+      .regex(/^\d{1,15}$/)
+      .refine((v) => BigInt(v) > 0n, 'Amount must be greater than zero'),
+    notes: z.string().trim().max(400).optional(),
+  })
+  .strict();

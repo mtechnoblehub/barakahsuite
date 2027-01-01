@@ -12,10 +12,13 @@ import {
   type FinancingSideRule,
   financingType,
   type financingPartySchema,
+  type generateFinancingScheduleSchema,
   type JournalType,
+  type payFinancingInstalmentSchema,
   type PostTo,
   type profitBasisSchema,
   type recordFinancingEventSchema,
+  type restructureFinancingSchema,
   type reverseFinancingEventSchema,
   sharePartnership,
   splitPayment,
@@ -402,6 +405,7 @@ export class FinancingService {
         `UPDATE financing_contracts SET status='active', shariah_approved_by=$2, shariah_reference=$3, approved_by=$4, approved_at=now(), updated_at=now() WHERE id=$1`,
         [id, input.shariahApprovedBy, input.shariahReference, userId],
       );
+      await this.syncMemoIn(tx, tenantId, userId, id);
       await this.log(
         tx,
         'financing.approved',
@@ -501,6 +505,13 @@ export class FinancingService {
       await tx.query(
         `UPDATE financing_contracts SET status=$2, close_reason=$3, closed_at=now(), updated_at=now() WHERE id=$1`,
         [id, status, why],
+      );
+      await tx.query(
+        `UPDATE memorandum_records
+            SET status = $2, closed_by = $3, closed_at = now(), close_reason = $4, updated_at = now()
+          WHERE id = (SELECT memo_record_id FROM financing_contracts WHERE id = $1)
+            AND status = 'open'`,
+        [id, status === 'cancelled' ? 'cancelled' : 'cleared', userId, why],
       );
       await this.log(
         tx,
@@ -1346,6 +1357,417 @@ export class FinancingService {
         `${b.basis_no}: ${input.reason}`,
       );
       return { status: 'reversed' };
+    });
+  }
+
+  // ------------------------------------------------------------- Tier 3B: Instalment Schedules, Hardship/Restructuring & M01/M02 Memo Sync
+
+  private addMonthsIso(iso: string, months: number): string {
+    const [y, m, d] = iso.split('-').map(Number);
+    const dt = new Date(Date.UTC(y!, m! - 1 + months, d!));
+    return dt.toISOString().slice(0, 10);
+  }
+
+  private async syncMemoIn(tx: Tx, tenantId: string, userId: string, contractId: string) {
+    const row = (
+      await tx.query(
+        `SELECT c.*, p.name AS party_name
+           FROM financing_contracts c
+           JOIN financing_parties p ON p.id = c.party_id AND p.tenant_id = c.tenant_id
+          WHERE c.id = $1`,
+        [contractId],
+      )
+    ).rows[0];
+    if (!row) throw fail('NOT_FOUND', 404, 'Financing contract not found.');
+    const registerCode = row.side === 'provided' || row.type === 'kafalah' ? 'M01' : 'M02';
+    const totalCommitment = BigInt(row.amount_kobo as string) + BigInt(row.profit_kobo as string);
+    const existingMemoId = (row.memo_record_id as string | null) ?? null;
+    const recordDate =
+      row.start_date instanceof Date
+        ? row.start_date.toISOString().slice(0, 10)
+        : String(row.start_date).slice(0, 10);
+    const maturityDate =
+      row.end_date instanceof Date
+        ? row.end_date.toISOString().slice(0, 10)
+        : row.end_date
+          ? String(row.end_date).slice(0, 10)
+          : null;
+
+    if (existingMemoId) {
+      await tx.query(
+        `UPDATE memorandum_records
+            SET amount_minor = $2, maturity_date = $3::date, title = $4, updated_at = now()
+          WHERE id = $1`,
+        [
+          existingMemoId,
+          totalCommitment.toString(),
+          maturityDate,
+          `${row.contract_no}: ${row.title}`,
+        ],
+      );
+      return { memoId: existingMemoId, registerCode, amountMinor: totalCommitment.toString() };
+    }
+
+    const memoId = randomUUID();
+    const ref = `${registerCode}-${row.contract_no}`;
+    await tx.query(
+      `INSERT INTO memorandum_records
+         (id, tenant_id, register_code, reference, title, counterparty, record_date, maturity_date,
+          currency, amount_minor, status, notes, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8::date,'NGN',$9,'open',$10,$11)
+       ON CONFLICT (tenant_id, reference) DO UPDATE SET
+         amount_minor = EXCLUDED.amount_minor,
+         maturity_date = EXCLUDED.maturity_date,
+         updated_at = now()`,
+      [
+        memoId,
+        tenantId,
+        registerCode,
+        ref,
+        `${row.contract_no}: ${row.title}`,
+        row.party_name as string,
+        recordDate,
+        maturityDate,
+        totalCommitment.toString(),
+        `Auto-synced from ${row.type} (${row.side}) contract ${row.contract_no}`,
+        userId,
+      ],
+    );
+    const actual = (
+      await tx.query<{ id: string }>(`SELECT id FROM memorandum_records WHERE reference = $1`, [
+        ref,
+      ])
+    ).rows[0]!;
+    await tx.query(`UPDATE financing_contracts SET memo_record_id = $2 WHERE id = $1`, [
+      contractId,
+      actual.id,
+    ]);
+    return { memoId: actual.id, registerCode, amountMinor: totalCommitment.toString() };
+  }
+
+  syncMemo(tenantId: string, userId: string, contractId: string) {
+    return this.db.forTenant(tenantId, (tx) => this.syncMemoIn(tx, tenantId, userId, contractId));
+  }
+
+  generateSchedule(
+    tenantId: string,
+    userId: string,
+    contractId: string,
+    input: z.infer<typeof generateFinancingScheduleSchema>,
+  ) {
+    const stepMonths =
+      input.frequency === 'quarterly'
+        ? 3
+        : input.frequency === 'semi_annual'
+          ? 6
+          : input.frequency === 'annual'
+            ? 12
+            : 1;
+    return this.db.forTenant(tenantId, async (tx) => {
+      const c = await this.lock(tx, contractId);
+      if (c.status === 'closed' || c.status === 'cancelled')
+        throw fail(
+          'INVALID_STATE',
+          409,
+          'Cannot generate schedule for a closed or cancelled contract.',
+        );
+
+      await tx.query(`DELETE FROM financing_instalments WHERE contract_id = $1 AND paid_kobo = 0`, [
+        contractId,
+      ]);
+
+      const principal = BigInt(c.amount_kobo);
+      const profit = BigInt(c.profit_kobo);
+      const n = BigInt(input.instalmentsCount);
+      const baseP = principal / n;
+      const remP = principal - baseP * n;
+      const basePr = profit / n;
+      const remPr = profit - basePr * n;
+
+      const created: Array<{
+        id: string;
+        instalmentNo: number;
+        dueDate: string;
+        principalKobo: string;
+        profitKobo: string;
+        totalKobo: string;
+      }> = [];
+
+      for (let i = 0; i < input.instalmentsCount; i++) {
+        const isLast = i === input.instalmentsCount - 1;
+        const pAmt = isLast ? baseP + remP : baseP;
+        const prAmt = isLast ? basePr + remPr : basePr;
+        const total = pAmt + prAmt;
+        const id = randomUUID();
+        const dueDate = this.addMonthsIso(input.firstDueDate, i * stepMonths);
+        await tx.query(
+          `INSERT INTO financing_instalments
+             (id, tenant_id, contract_id, instalment_no, due_date, principal_kobo, profit_kobo, total_kobo)
+           VALUES ($1,$2,$3,$4,$5::date,$6,$7,$8)`,
+          [
+            id,
+            tenantId,
+            contractId,
+            i + 1,
+            dueDate,
+            pAmt.toString(),
+            prAmt.toString(),
+            total.toString(),
+          ],
+        );
+        created.push({
+          id,
+          instalmentNo: i + 1,
+          dueDate,
+          principalKobo: pAmt.toString(),
+          profitKobo: prAmt.toString(),
+          totalKobo: total.toString(),
+        });
+      }
+
+      await this.log(
+        tx,
+        'financing.schedule_generated',
+        'financing_contract',
+        contractId,
+        `${c.contract_no}: ${input.instalmentsCount} ${input.frequency} instalments generated`,
+      );
+      return { contractId, count: created.length, instalments: created };
+    });
+  }
+
+  getSchedule(tenantId: string, contractId: string, asOf?: string) {
+    const refDate = asOf ?? new Date().toISOString().slice(0, 10);
+    return this.db.forTenant(tenantId, async (tx) => {
+      const rows = (
+        await tx.query(
+          `SELECT id, instalment_no, due_date::text AS due_date, principal_kobo::text,
+                  profit_kobo::text, total_kobo::text, paid_kobo::text, status, paid_date::text, notes
+             FROM financing_instalments
+            WHERE contract_id = $1
+            ORDER BY instalment_no ASC`,
+          [contractId],
+        )
+      ).rows;
+
+      let overdueTotal = 0n;
+      let overdueCount = 0;
+      const instalments = rows.map((r) => {
+        const total = BigInt(r.total_kobo as string);
+        const paid = BigInt(r.paid_kobo as string);
+        const remaining = total > paid ? total - paid : 0n;
+        const isOverdue =
+          remaining > 0n &&
+          r.status !== 'deferred' &&
+          r.status !== 'restructured' &&
+          (r.due_date as string) < refDate;
+        if (isOverdue) {
+          overdueTotal += remaining;
+          overdueCount += 1;
+        }
+        return {
+          id: r.id as string,
+          instalmentNo: Number(r.instalment_no),
+          dueDate: r.due_date as string,
+          principalKobo: r.principal_kobo as string,
+          profitKobo: r.profit_kobo as string,
+          totalKobo: r.total_kobo as string,
+          paidKobo: r.paid_kobo as string,
+          remainingKobo: remaining.toString(),
+          status: isOverdue ? 'overdue' : (r.status as string),
+          paidDate: (r.paid_date as string | null) ?? null,
+          notes: (r.notes as string | null) ?? null,
+        };
+      });
+
+      return {
+        contractId,
+        asOf: refDate,
+        overdueCount,
+        overdueTotalKobo: overdueTotal.toString(),
+        instalments,
+      };
+    });
+  }
+
+  payInstalment(
+    tenantId: string,
+    userId: string,
+    contractId: string,
+    instalmentId: string,
+    input: z.infer<typeof payFinancingInstalmentSchema>,
+  ) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const row = (
+        await tx.query(
+          `SELECT * FROM financing_instalments WHERE id = $1 AND contract_id = $2 FOR UPDATE`,
+          [instalmentId, contractId],
+        )
+      ).rows[0];
+      if (!row) throw fail('NOT_FOUND', 404, 'Instalment not found.');
+      const total = BigInt(row.total_kobo as string);
+      const alreadyPaid = BigInt(row.paid_kobo as string);
+      const pay = BigInt(input.amountKobo);
+      if (alreadyPaid + pay > total)
+        throw fail('EXCEEDS_INSTALMENT', 422, 'Payment exceeds remaining instalment amount.');
+      const newPaid = alreadyPaid + pay;
+      const nextStatus = newPaid === total ? 'paid' : 'partially_paid';
+      await tx.query(
+        `UPDATE financing_instalments
+            SET paid_kobo = $2, status = $3, paid_date = $4::date, notes = COALESCE($5, notes), updated_at = now()
+          WHERE id = $1`,
+        [instalmentId, newPaid.toString(), nextStatus, input.paidDate, input.notes ?? null],
+      );
+      await this.log(
+        tx,
+        'financing.instalment_paid',
+        'financing_contract',
+        contractId,
+        `Instalment #${row.instalment_no} paid ${naira(pay)} (${nextStatus})`,
+      );
+      return { instalmentId, paidKobo: newPaid.toString(), status: nextStatus };
+    });
+  }
+
+  restructureContract(
+    tenantId: string,
+    userId: string,
+    contractId: string,
+    input: z.infer<typeof restructureFinancingSchema>,
+  ) {
+    return this.db.forTenant(tenantId, async (tx) => {
+      const c = await this.lock(tx, contractId);
+      if (c.status !== 'active')
+        throw fail(
+          'INVALID_STATE',
+          409,
+          'Only active financing contracts can be deferred or restructured.',
+        );
+
+      if (input.action === 'hardship_deferral') {
+        const months = input.deferMonths ?? 3;
+        const openInst = (
+          await tx.query(
+            `SELECT id, due_date::text AS due_date FROM financing_instalments
+              WHERE contract_id = $1 AND status IN ('pending', 'overdue', 'partially_paid', 'deferred')`,
+            [contractId],
+          )
+        ).rows;
+        for (const inst of openInst) {
+          const shifted = this.addMonthsIso(inst.due_date as string, months);
+          await tx.query(
+            `UPDATE financing_instalments
+                SET due_date = $2::date, status = 'deferred', notes = $3, updated_at = now()
+              WHERE id = $1`,
+            [inst.id, shifted, `Deferred ${months}mo (zero penalty): ${input.reason}`],
+          );
+        }
+        await tx.query(
+          `UPDATE financing_contracts
+              SET hardship_status = 'approved_deferral', hardship_reason = $2, updated_at = now()
+            WHERE id = $1`,
+          [contractId, input.reason],
+        );
+        await this.log(
+          tx,
+          'financing.hardship_deferred',
+          'financing_contract',
+          contractId,
+          `${c.contract_no} deferred by ${months} months with zero penalty: ${input.reason}`,
+        );
+        return {
+          contractId,
+          action: 'hardship_deferral',
+          shiftedCount: openInst.length,
+          additionalPenaltyKobo: '0',
+        };
+      }
+
+      // Full restructuring: re-amortize remaining unpaid principal & remaining agreed profit (never increases profit!)
+      const unpaidRows = (
+        await tx.query(
+          `SELECT id, principal_kobo::text, profit_kobo::text, total_kobo::text, paid_kobo::text
+             FROM financing_instalments
+            WHERE contract_id = $1 AND status <> 'paid'`,
+          [contractId],
+        )
+      ).rows;
+      let remPrincipal = 0n;
+      let remProfit = 0n;
+      for (const r of unpaidRows) {
+        const t = BigInt(r.total_kobo as string);
+        const p = BigInt(r.principal_kobo as string);
+        const pr = BigInt(r.profit_kobo as string);
+        const paid = BigInt(r.paid_kobo as string);
+        const rem = t > paid ? t - paid : 0n;
+        const pShare = t > 0n ? (rem * p) / t : 0n;
+        remPrincipal += pShare;
+        remProfit += rem - pShare;
+      }
+      if (remPrincipal + remProfit <= 0n)
+        throw fail('NOTHING_TO_RESTRUCTURE', 409, 'No unpaid balance remains to restructure.');
+
+      await tx.query(
+        `DELETE FROM financing_instalments WHERE contract_id = $1 AND status <> 'paid'`,
+        [contractId],
+      );
+      const count = input.newInstalmentsCount ?? Math.max(unpaidRows.length, 6);
+      const firstDue = input.newFirstDueDate ?? new Date().toISOString().slice(0, 10);
+      const maxNoRow = (
+        await tx.query<{ m: number }>(
+          `SELECT COALESCE(MAX(instalment_no), 0)::int AS m FROM financing_instalments WHERE contract_id = $1`,
+          [contractId],
+        )
+      ).rows[0]!;
+      const startNo = maxNoRow.m;
+      const n = BigInt(count);
+      const baseP = remPrincipal / n;
+      const leftP = remPrincipal - baseP * n;
+      const basePr = remProfit / n;
+      const leftPr = remProfit - basePr * n;
+
+      for (let i = 0; i < count; i++) {
+        const isLast = i === count - 1;
+        const pAmt = isLast ? baseP + leftP : baseP;
+        const prAmt = isLast ? basePr + leftPr : basePr;
+        await tx.query(
+          `INSERT INTO financing_instalments
+             (id, tenant_id, contract_id, instalment_no, due_date, principal_kobo, profit_kobo, total_kobo, notes)
+           VALUES ($1,$2,$3,$4,$5::date,$6,$7,$8,$9)`,
+          [
+            randomUUID(),
+            tenantId,
+            contractId,
+            startNo + i + 1,
+            this.addMonthsIso(firstDue, i),
+            pAmt.toString(),
+            prAmt.toString(),
+            (pAmt + prAmt).toString(),
+            `Restructured (zero compounding): ${input.reason}`,
+          ],
+        );
+      }
+
+      await tx.query(
+        `UPDATE financing_contracts
+            SET hardship_status = 'restructured', hardship_reason = $2, restructured_at = now(), updated_at = now()
+          WHERE id = $1`,
+        [contractId, input.reason],
+      );
+      await this.log(
+        tx,
+        'financing.restructured',
+        'financing_contract',
+        contractId,
+        `${c.contract_no} restructured over ${count} instalments with zero additional profit: ${input.reason}`,
+      );
+      return {
+        contractId,
+        action: 'restructure',
+        newInstalmentsCount: count,
+        remainingTotalKobo: (remPrincipal + remProfit).toString(),
+        additionalProfitKobo: '0',
+      };
     });
   }
 }

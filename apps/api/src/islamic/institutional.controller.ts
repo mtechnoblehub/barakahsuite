@@ -13,11 +13,15 @@ import {
   createAumHoldingSchema,
   createInvestmentPoolSchema,
   createQuasiEquitySchema,
+  createTakafulOperatorFundSchema,
+  createUnitFundSchema,
   poolMovementSchema,
   poolReserveSchema,
   poolTransferSchema,
   quasiEquityMovementSchema,
   recordAumFeeSchema,
+  recordTakafulOperatorTxnSchema,
+  recordUnitFundTxnSchema,
   releasePoolReserveSchema,
   updateAumHoldingSchema,
 } from '@barakah/contracts';
@@ -141,5 +145,55 @@ export class IslamicInstitutionalController {
     body: z.infer<typeof updateAumHoldingSchema>,
   ) {
     return this.svc.updateAumHolding(actor(), id, body);
+  }
+
+  @Get('takaful-funds')
+  @RequirePermission('islamic:financing:read')
+  listTakafulFunds() {
+    return this.svc.listTakafulFunds(actor().tenantId);
+  }
+
+  @Post('takaful-funds')
+  @RequirePermission('islamic:financing:approve')
+  createTakafulFund(
+    @Body(new ZodValidationPipe(createTakafulOperatorFundSchema))
+    body: z.infer<typeof createTakafulOperatorFundSchema>,
+  ) {
+    return this.svc.createTakafulFund(actor(), body);
+  }
+
+  @Post('takaful-funds/:id/transactions')
+  @RequirePermission('islamic:financing:approve')
+  recordTakafulTxn(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(recordTakafulOperatorTxnSchema))
+    body: z.infer<typeof recordTakafulOperatorTxnSchema>,
+  ) {
+    return this.svc.recordTakafulTransaction(actor(), id, body);
+  }
+
+  @Get('unit-funds')
+  @RequirePermission('islamic:financing:read')
+  listUnitFunds() {
+    return this.svc.listUnitFunds(actor().tenantId);
+  }
+
+  @Post('unit-funds')
+  @RequirePermission('islamic:financing:approve')
+  createUnitFund(
+    @Body(new ZodValidationPipe(createUnitFundSchema))
+    body: z.infer<typeof createUnitFundSchema>,
+  ) {
+    return this.svc.createUnitFund(actor(), body);
+  }
+
+  @Post('unit-funds/:id/transactions')
+  @RequirePermission('islamic:financing:approve')
+  recordUnitFundTxn(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(recordUnitFundTxnSchema))
+    body: z.infer<typeof recordUnitFundTxnSchema>,
+  ) {
+    return this.svc.recordUnitFundTransaction(actor(), id, body);
   }
 }
