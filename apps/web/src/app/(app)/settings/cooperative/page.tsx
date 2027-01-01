@@ -36,6 +36,17 @@ interface CoopOverview {
     ajoKobo: string;
     combinedKobo: string;
   };
+  ajoGroups?: Array<{
+    id: string;
+    name: string;
+    amountKobo: string;
+    every: string;
+    startsOn: string;
+    status: string;
+    myTurn: number;
+    myContributedKobo: string;
+    myPayoutKobo: string;
+  }>;
   entries: Array<{
     id: string;
     kind: 'savings' | 'ajo_collection';
@@ -231,6 +242,54 @@ export default function OrganizationCooperativePage() {
               </div>
             )}
           </Card>
+
+          {(q.data.ajoGroups?.length ?? 0) > 0 && (
+            <Card title="My Ajo / Esusu Groups (Managed by Barakah Suite Admin)">
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Group</th>
+                      <th>Cadence</th>
+                      <th>My turn</th>
+                      <th className="num-col">Per round</th>
+                      <th className="num-col">Contributed</th>
+                      <th className="num-col">Payout received</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {q.data.ajoGroups!.map((g) => (
+                      <tr key={g.id}>
+                        <td>
+                          <strong>{g.name}</strong>
+                          <div className="muted small">Started {showDate(g.startsOn)}</div>
+                        </td>
+                        <td style={{ textTransform: 'capitalize' }}>{g.every}</td>
+                        <td>
+                          <Badge tone="info">Turn #{g.myTurn}</Badge>
+                        </td>
+                        <td className="num-col">
+                          <Money kobo={g.amountKobo} />
+                        </td>
+                        <td className="num-col">
+                          <Money kobo={g.myContributedKobo} />
+                        </td>
+                        <td className="num-col">
+                          <Money kobo={g.myPayoutKobo} />
+                        </td>
+                        <td>
+                          <Badge tone={g.status === 'active' ? 'success' : 'neutral'}>
+                            {g.status}
+                          </Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
         </>
       )}
 

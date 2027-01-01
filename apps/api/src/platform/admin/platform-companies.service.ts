@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { DomainError } from '../../common/domain-error.js';
 import {
@@ -1372,6 +1373,268 @@ export class PlatformCompaniesService {
         status: r.rows[0].status as string,
         memberNo: r.rows[0].member_no as string,
       };
+    });
+  }
+
+  // ------------------------------------------------------------------ Central Barakah Cooperative Ajo / Esusu
+
+  async listCentralAjoGroups() {
+    return this.db.tx(async (tx) => {
+      const [groupsQ, membersQ, paymentsQ] = await Promise.all([
+        tx.query(
+          `SELECT id, name, amount_kobo::text, every, starts_on::text AS starts_on, status, created_at
+             FROM barakah_coop_ajo_groups
+            ORDER BY created_at DESC`,
+        ),
+        tx.query(
+          `SELECT m.group_id, m.tenant_id, m.turn, t.name AS company_name, cm.member_no
+             FROM barakah_coop_ajo_members m
+             JOIN tenants t ON t.id = m.tenant_id
+             LEFT JOIN barakah_coop_memberships cm ON cm.tenant_id = m.tenant_id
+            ORDER BY m.group_id, m.turn ASC`,
+        ),
+        tx.query(
+          `SELECT id, group_id, tenant_id, round, kind, amount_kobo::text, payment_date::text AS payment_date,
+                  reference, notes
+             FROM barakah_coop_ajo_payments
+            ORDER BY payment_date DESC, created_at DESC`,
+        ),
+      ]);
+
+      const groups = groupsQ.rows.map((g) => {
+        const gId = g.id as string;
+        const amt = BigInt(g.amount_kobo as string);
+        const mems = membersQ.rows.filter((m) => m.group_id === gId);
+        const pays = paymentsQ.rows.filter((p) => p.group_id === gId);
+        const rounds = mems.map((m) => {
+          const roundNo = Number(m.turn);
+          const roundPays = pays.filter((p) => Number(p.round) === roundNo);
+          const collected = roundPays
+            .filter((p) => p.kind === 'contribution')
+            .reduce((acc, p) => acc + BigInt(p.amount_kobo as string), 0n);
+          const paidOut = roundPays
+            .filter((p) => p.kind === 'payout')
+            .reduce((acc, p) => acc + BigInt(p.amount_kobo as string), 0n);
+          const expected = amt * BigInt(mems.length);
+          return {
+            round: roundNo,
+            collectorTenantId: m.tenant_id as string,
+            collectorName: m.company_name as string,
+            expectedKobo: expected.toString(),
+            collectedKobo: collected.toString(),
+            paidOutKobo: paidOut.toString(),
+            availableToPayOutKobo: (collected > paidOut ? collected - paidOut : 0n).toString(),
+          };
+        });
+        return {
+          id: gId,
+          name: g.name as string,
+          amountKobo: amt.toString(),
+          every: g.every as 'week' | 'fortnight' | 'month',
+          startsOn: g.starts_on as string,
+          status: g.status as 'active' | 'completed' | 'cancelled',
+          members: mems.map((m) => ({
+            tenantId: m.tenant_id as string,
+            companyName: m.company_name as string,
+            memberNo: (m.member_no as string | null) ?? null,
+            turn: Number(m.turn),
+          })),
+          rounds,
+        };
+      });
+
+      return { groups };
+    });
+  }
+
+  async createCentralAjoGroup(
+    staff: StaffProfile,
+    input: {
+      name: string;
+      amountKobo: string;
+      every: 'week' | 'fortnight' | 'month';
+      startsOn: string;
+      tenantIds: string[];
+    },
+    ip?: string,
+  ) {
+    return this.db.tx(async (tx) => {
+      const uniqueIds = [...new Set(input.tenantIds)];
+      if (uniqueIds.length !== input.tenantIds.length)
+        throw new DomainError(
+          'DUPLICATE_MEMBER',
+          422,
+          'Each organization can appear only once in an Ajo group',
+        );
+      const activeQ = await tx.query<{ tenant_id: string }>(
+        `SELECT tenant_id FROM barakah_coop_memberships WHERE tenant_id = ANY($1::uuid[]) AND status = 'active'`,
+        [uniqueIds],
+      );
+      if (activeQ.rowCount !== uniqueIds.length)
+        throw new DomainError(
+          'INACTIVE_COOP_MEMBER',
+          422,
+          'Every organization in an Ajo group must be an active Barakah Cooperative member',
+        );
+
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO barakah_coop_ajo_groups (id, name, amount_kobo, every, starts_on, created_by)
+         VALUES ($1,$2,$3,$4,$5::date,$6)`,
+        [id, input.name.trim(), input.amountKobo, input.every, input.startsOn, staff.id],
+      );
+      for (const [idx, tid] of uniqueIds.entries()) {
+        await tx.query(
+          `INSERT INTO barakah_coop_ajo_members (group_id, tenant_id, turn) VALUES ($1,$2,$3)`,
+          [id, tid, idx + 1],
+        );
+      }
+      await this.audit.record(tx, staff, {
+        action: 'cooperative.ajo_group_created',
+        entityType: 'barakah_coop_ajo_group',
+        entityId: id,
+        summary: `Created central Ajo group "${input.name}" with ${uniqueIds.length} member organizations`,
+        ip,
+      });
+      return {
+        id,
+        name: input.name.trim(),
+        memberCount: uniqueIds.length,
+        status: 'active' as const,
+      };
+    });
+  }
+
+  async recordCentralAjoPayment(
+    staff: StaffProfile,
+    groupId: string,
+    input: {
+      tenantId: string;
+      round: number;
+      kind: 'contribution' | 'payout';
+      amountKobo: string;
+      paymentDate: string;
+      reference?: string;
+      notes?: string;
+    },
+    ip?: string,
+  ) {
+    return this.db.tx(async (tx) => {
+      const g = (
+        await tx.query(`SELECT * FROM barakah_coop_ajo_groups WHERE id = $1 FOR UPDATE`, [groupId])
+      ).rows[0];
+      if (!g) throw new DomainError('NOT_FOUND', 404, 'Ajo group not found');
+      if (g.status !== 'active')
+        throw new DomainError(
+          'GROUP_NOT_ACTIVE',
+          409,
+          'Payments can only be recorded on active Ajo groups',
+        );
+
+      const mems = (
+        await tx.query<{ tenant_id: string; turn: number }>(
+          `SELECT tenant_id, turn FROM barakah_coop_ajo_members WHERE group_id = $1 ORDER BY turn`,
+          [groupId],
+        )
+      ).rows;
+      if (input.round < 1 || input.round > mems.length)
+        throw new DomainError('INVALID_ROUND', 422, `Round must be between 1 and ${mems.length}`);
+      if (!mems.some((m) => m.tenant_id === input.tenantId))
+        throw new DomainError(
+          'NOT_IN_GROUP',
+          409,
+          'That organization is not a member of this Ajo group',
+        );
+
+      const amt = BigInt(input.amountKobo);
+      if (input.kind === 'contribution') {
+        const alreadyQ = await tx.query<{ paid: string }>(
+          `SELECT COALESCE(SUM(amount_kobo), 0)::text AS paid
+             FROM barakah_coop_ajo_payments
+            WHERE group_id = $1 AND round = $2 AND tenant_id = $3 AND kind = 'contribution'`,
+          [groupId, input.round, input.tenantId],
+        );
+        const already = BigInt(alreadyQ.rows[0]!.paid);
+        const perMember = BigInt(g.amount_kobo as string);
+        if (already + amt > perMember)
+          throw new DomainError(
+            'OVERPAYMENT',
+            409,
+            'Contribution exceeds what this organization owes for this round',
+          );
+      } else {
+        const turnHolder = mems.find((m) => Number(m.turn) === input.round)!;
+        if (turnHolder.tenant_id !== input.tenantId)
+          throw new DomainError(
+            'NOT_THEIR_TURN',
+            409,
+            `Only the Turn ${input.round} organization can collect the Round ${input.round} payout`,
+          );
+        const potQ = await tx.query<{ collected: string; paid_out: string }>(
+          `SELECT COALESCE(SUM(amount_kobo) FILTER (WHERE kind = 'contribution'), 0)::text AS collected,
+                  COALESCE(SUM(amount_kobo) FILTER (WHERE kind = 'payout'), 0)::text AS paid_out
+             FROM barakah_coop_ajo_payments
+            WHERE group_id = $1 AND round = $2`,
+          [groupId, input.round],
+        );
+        const available = BigInt(potQ.rows[0]!.collected) - BigInt(potQ.rows[0]!.paid_out);
+        if (amt > available)
+          throw new DomainError(
+            'INSUFFICIENT_ROUND_POT',
+            409,
+            'Payout cannot exceed the total contributions collected in this round',
+          );
+      }
+
+      const id = randomUUID();
+      await tx.query(
+        `INSERT INTO barakah_coop_ajo_payments
+           (id, group_id, tenant_id, round, kind, amount_kobo, payment_date, reference, notes, recorded_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7::date,$8,$9,$10)`,
+        [
+          id,
+          groupId,
+          input.tenantId,
+          input.round,
+          input.kind,
+          amt.toString(),
+          input.paymentDate,
+          input.reference ?? null,
+          input.notes ?? null,
+          staff.id,
+        ],
+      );
+      await this.audit.record(tx, staff, {
+        action: `cooperative.ajo_${input.kind}`,
+        entityType: 'barakah_coop_ajo_group',
+        entityId: groupId,
+        summary: `Recorded Ajo ${input.kind} of ${amt} kobo for round ${input.round}`,
+        ip,
+      });
+      return { id, groupId, round: input.round, kind: input.kind, amountKobo: amt.toString() };
+    });
+  }
+
+  async updateCentralAjoGroupStatus(
+    staff: StaffProfile,
+    groupId: string,
+    status: 'active' | 'completed' | 'cancelled',
+    ip?: string,
+  ) {
+    return this.db.tx(async (tx) => {
+      const r = await tx.query(
+        `UPDATE barakah_coop_ajo_groups SET status = $2, updated_at = now() WHERE id = $1 RETURNING id, status`,
+        [groupId, status],
+      );
+      if (r.rowCount === 0) throw new DomainError('NOT_FOUND', 404, 'Ajo group not found');
+      await this.audit.record(tx, staff, {
+        action: 'cooperative.ajo_group_status',
+        entityType: 'barakah_coop_ajo_group',
+        entityId: groupId,
+        summary: `Updated central Ajo group status to ${status}`,
+        ip,
+      });
+      return { id: groupId, status };
     });
   }
 }

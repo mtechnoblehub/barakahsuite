@@ -156,7 +156,7 @@ export default function BillPage({ params }: { params: Promise<{ id: string }> }
                   setDisputing(true);
                 }}
               >
-                Dispute
+                Flag dispute
               </Button>
             )}
             {owing && can('accounting:payment:create') && (

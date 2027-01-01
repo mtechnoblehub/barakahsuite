@@ -47,6 +47,40 @@ const coopMemberStatusBody = z
   })
   .strict();
 
+const createAjoGroupBody = z
+  .object({
+    name: z.string().trim().min(2).max(120),
+    amountKobo: z
+      .string()
+      .regex(/^\d{1,15}$/)
+      .refine((v) => BigInt(v) > 0n, 'Amount must be greater than zero'),
+    every: z.enum(['week', 'fortnight', 'month']).default('month'),
+    startsOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD'),
+    tenantIds: z.array(z.string().uuid()).min(2, 'Add at least 2 member organizations').max(50),
+  })
+  .strict();
+
+const recordAjoPaymentBody = z
+  .object({
+    tenantId: z.string().uuid(),
+    round: z.coerce.number().int().min(1).max(50),
+    kind: z.enum(['contribution', 'payout']),
+    amountKobo: z
+      .string()
+      .regex(/^\d{1,15}$/)
+      .refine((v) => BigInt(v) > 0n, 'Amount must be greater than zero'),
+    paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD'),
+    reference: z.string().trim().max(120).optional(),
+    notes: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+const updateAjoGroupStatusBody = z
+  .object({
+    status: z.enum(['active', 'completed', 'cancelled']),
+  })
+  .strict();
+
 const paging = {
   limit: z.coerce.number().int().min(1).max(100).default(25),
   offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
@@ -208,6 +242,46 @@ export class PlatformCompaniesController {
     need(req.staff!, 'companies:status');
     forbidFinancier(req.staff);
     return this.companies.updateCooperativeMember(req.staff!, tenantId, body, req.ip);
+  }
+
+  @Get('cooperative/ajo-groups')
+  listCentralAjoGroups(@Req() req: StaffRequest) {
+    need(req.staff!, 'companies:read');
+    forbidFinancier(req.staff);
+    return this.companies.listCentralAjoGroups();
+  }
+
+  @Post('cooperative/ajo-groups')
+  createCentralAjoGroup(
+    @Body(new ZodValidationPipe(createAjoGroupBody)) body: z.infer<typeof createAjoGroupBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:status');
+    forbidFinancier(req.staff);
+    return this.companies.createCentralAjoGroup(req.staff!, body, req.ip);
+  }
+
+  @Post('cooperative/ajo-groups/:id/payments')
+  recordCentralAjoPayment(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(recordAjoPaymentBody)) body: z.infer<typeof recordAjoPaymentBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:status');
+    forbidFinancier(req.staff);
+    return this.companies.recordCentralAjoPayment(req.staff!, id, body, req.ip);
+  }
+
+  @Patch('cooperative/ajo-groups/:id')
+  updateCentralAjoGroupStatus(
+    @Param('id', uuid) id: string,
+    @Body(new ZodValidationPipe(updateAjoGroupStatusBody))
+    body: z.infer<typeof updateAjoGroupStatusBody>,
+    @Req() req: StaffRequest,
+  ) {
+    need(req.staff!, 'companies:status');
+    forbidFinancier(req.staff);
+    return this.companies.updateCentralAjoGroupStatus(req.staff!, id, body.status, req.ip);
   }
 
   @Get('companies/:id/activity')

@@ -381,6 +381,19 @@ export class RefinementsService {
           `SELECT *, contribution_date::text AS d FROM barakah_coop_savings ORDER BY contribution_date DESC, created_at DESC LIMIT 100`,
         )
       ).rows;
+      const [ajoGroupsQ, ajoPaysQ] = await Promise.all([
+        tx.query(
+          `SELECT g.id, g.name, g.amount_kobo::text, g.every, g.starts_on::text AS starts_on, g.status, m.turn
+             FROM barakah_coop_ajo_groups g
+             JOIN barakah_coop_ajo_members m ON m.group_id = g.id
+            ORDER BY g.created_at DESC`,
+        ),
+        tx.query(
+          `SELECT group_id, round, kind, amount_kobo::text, payment_date::text AS payment_date, reference
+             FROM barakah_coop_ajo_payments
+            ORDER BY payment_date DESC, created_at DESC`,
+        ),
+      ]);
       const totalSavings = savings
         .filter((s) => s.kind === 'savings')
         .reduce((acc, s) => acc + BigInt(s.amount_kobo), 0n);
@@ -404,6 +417,26 @@ export class RefinementsService {
           ajoKobo: totalAjo.toString(),
           combinedKobo: (totalSavings + totalAjo).toString(),
         },
+        ajoGroups: ajoGroupsQ.rows.map((g) => {
+          const pays = ajoPaysQ.rows.filter((p) => p.group_id === g.id);
+          const myContributed = pays
+            .filter((p) => p.kind === 'contribution')
+            .reduce((acc, p) => acc + BigInt(p.amount_kobo as string), 0n);
+          const myPayout = pays
+            .filter((p) => p.kind === 'payout')
+            .reduce((acc, p) => acc + BigInt(p.amount_kobo as string), 0n);
+          return {
+            id: g.id as string,
+            name: g.name as string,
+            amountKobo: String(g.amount_kobo),
+            every: g.every as string,
+            startsOn: g.starts_on as string,
+            status: g.status as string,
+            myTurn: Number(g.turn),
+            myContributedKobo: myContributed.toString(),
+            myPayoutKobo: myPayout.toString(),
+          };
+        }),
         entries: savings.map((s) => ({
           id: s.id as string,
           kind: s.kind as 'savings' | 'ajo_collection',
